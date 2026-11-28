@@ -257,7 +257,17 @@ class Fetcher:
                 # 跳过无效号码（CWL API 可能返回"摇奖用球/套"等非数字数据）
                 if not nums or not re.search(r'\d', str(nums)):
                     continue
-                out.append({"period": period_int, "lottery": name, "nums": nums, "time": _norm_draw_date(item.get("date", ""))})
+                row = {"period": period_int, "lottery": name, "nums": nums,
+                       "time": _norm_draw_date(item.get("date", ""))}
+                # JS-20261127-02：官方API本就返回奖池/销售额/各奖级中奖注数，
+                # 以前只存4字段把这4项丢了。这里补存（拿不到就是None，不编），
+                # 旧数据没有这些字段，读取方一律用 .get() 兜底。
+                for src, dst in (("poolmoney", "奖池"), ("sales", "销售额"),
+                                 ("addmoney2", "派奖"), ("prizegrades", "奖级明细")):
+                    val = item.get(src)
+                    if val not in (None, ""):
+                        row[dst] = val
+                out.append(row)
             # 🔍 诊断：大乐透抓取数据
             if name == "大乐透":
                 raw_count = len(data.get("result", []))
@@ -1189,6 +1199,12 @@ class Fetcher:
                         if existing_valid and not new_valid:
                             diag["bad_period"] += 1
                             continue
+                        # JS-20261127-06：降级源只有期号/号码，没有奖池类字段——
+                        # 整条替换前先把本地已有值继承过来，不许抹掉。
+                        # 官方源带来了新值时以新值为准（见 tests/unit/test_fetcher_save_pool.py）
+                        for _k in ("奖池", "销售额", "派奖", "奖级明细"):
+                            if _k not in item and _k in existing:
+                                item[_k] = existing[_k]
                     od[item["period"]] = item
                 od = {k: v for k, v in od.items() if is_valid_period(name, k)}
                 merged = sorted(od.values(), key=lambda x: x["period"])

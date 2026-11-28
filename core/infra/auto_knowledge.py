@@ -438,10 +438,9 @@ from core.infra.exp_box_extractor import (  # noqa: F401 — re-export
 
 
 def _get_conversation_log_path() -> str:
-    import os as _os
-    return _os.path.join(
-        _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
-        "金水谣数据", "log", "ai_conversations.jsonl")
+    # JS-20261120：与写入方共用单一真源，避免两边路径不一致导致知识提取读空
+    from core.ai.conversation_log import get_log_file
+    return get_log_file()
 
 
 def _read_last_processed_line() -> int:

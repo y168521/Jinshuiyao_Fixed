@@ -39,6 +39,7 @@ from .handlers import quant as h_quant
 from .handlers import keys as h_keys
 from .handlers import chainmap as h_chainmap
 from .handlers import pipeline as h_pipeline
+from .handlers import aiclip as h_aiclip
 
 
 class GuideHandler(http.server.SimpleHTTPRequestHandler):
@@ -452,6 +453,16 @@ class GuideHandler(http.server.SimpleHTTPRequestHandler):
             h_prediction.handle_lottery_prize_judge(self)
             return
 
+        # /api/lottery/crowd-ticket — 避撞单注组号/检查（不提高中奖率）
+        if parsed.path == '/api/lottery/crowd-ticket':
+            h_prediction.handle_crowd_ticket(self, parsed)
+            return
+
+        # /api/lottery/pool-reference?lot= — 最新奖池/销售额/派奖参考
+        if parsed.path == '/api/lottery/pool-reference':
+            h_prediction.handle_pool_reference(self, parsed)
+            return
+
         # /open?file=xxx — 打开文件（返回JSON，前端fetch静默调用）
         # 注意：/open 路由必须在 / 之前检查，否则 / 路径中的 return 会导致此处死代码
         if parsed.path == '/open':
@@ -505,6 +516,44 @@ class GuideHandler(http.server.SimpleHTTPRequestHandler):
 
         if parsed.path == '/api/daily-report':
             h_static.handle_daily_report(self)
+            return
+
+        # /aiclip — AI剪辑工具本地素材上传页
+        if parsed.path == '/aiclip':
+            h_aiclip.handle_page(self)
+            return
+        # /api/aiclip/list — 已导入素材列表
+        if parsed.path == '/api/aiclip/list':
+            h_aiclip.handle_list(self)
+            return
+        # /api/aiclip/scene-frame?name=...&plan=... — 分段小图（只认方案登记的）
+        if parsed.path == '/api/aiclip/scene-frame':
+            h_aiclip.handle_scene_frame(self, parsed)
+            return
+
+        # /api/aiclip/plans — 以前的方案列表
+        if parsed.path == '/api/aiclip/plans':
+            h_aiclip.handle_plans(self)
+            return
+        # /api/aiclip/plan?id= — 重看某张方案小纸条
+        if parsed.path == '/api/aiclip/plan':
+            h_aiclip.handle_plan_view(self, parsed)
+            return
+        # /api/aiclip/job?id= — 查后台出片进度
+        if parsed.path == '/api/aiclip/job':
+            h_aiclip.handle_job(self, parsed)
+            return
+        # /api/aiclip/outputs — 最近的成片
+        if parsed.path == '/api/aiclip/outputs':
+            h_aiclip.handle_outputs(self)
+            return
+        # /api/aiclip/file?name= — 网页播放成片
+        if parsed.path == '/api/aiclip/file':
+            h_aiclip.handle_file(self, parsed)
+            return
+        # /api/aiclip/hotwords — 读词表（网页编辑用）
+        if parsed.path == '/api/aiclip/hotwords':
+            h_aiclip.handle_hotwords(self, parsed)
             return
 
         # 已知页面路由（批量查表）
@@ -564,6 +613,41 @@ class GuideHandler(http.server.SimpleHTTPRequestHandler):
             _cl = 0
         if _cl > MAX_BODY:
             self._send_json({"ok": False, "error": "请求体过大（上限 %d 字节）" % MAX_BODY}, 413)
+            return
+
+        # /api/aiclip/* — AI剪辑工具本地素材上传（分片，每片<MAX_BODY）
+        if parsed.path == '/api/aiclip/upload':
+            h_aiclip.handle_upload(self, parsed)
+            return
+        if parsed.path == '/api/aiclip/upload-abort':
+            h_aiclip.handle_upload_abort(self, parsed)
+            return
+        if parsed.path == '/api/aiclip/delete':
+            h_aiclip.handle_delete(self, parsed)
+            return
+        # /api/aiclip/plan — 出一张方案小纸条（不动刀）
+        if parsed.path == '/api/aiclip/plan':
+            h_aiclip.handle_plan(self, parsed)
+            return
+        # /api/aiclip/scene-marks — 看小图标产品 → 字幕跟着画面走
+        if parsed.path == '/api/aiclip/scene-marks':
+            h_aiclip.handle_scene_marks(self, parsed)
+            return
+        # /api/aiclip/render — 确认后出片（后台跑，返回任务号）
+        if parsed.path == '/api/aiclip/render':
+            h_aiclip.handle_render(self, parsed)
+            return
+        # /api/aiclip/output-delete?name= — 成片移进本机回收站
+        if parsed.path == '/api/aiclip/output-delete':
+            h_aiclip.handle_output_delete(self, parsed)
+            return
+        # /api/aiclip/hotwords — 保存词表（不用手改配置文件）
+        if parsed.path == '/api/aiclip/hotwords':
+            h_aiclip.handle_hotwords(self, parsed)
+            return
+        # /api/aiclip/plan-delete?id= — 旧方案移进本机回收站
+        if parsed.path == '/api/aiclip/plan-delete':
+            h_aiclip.handle_plan_delete(self, parsed)
             return
 
         # /api/route — 任务智能路由（POST 同样支持，复用 GET 的判断逻辑）
@@ -838,6 +922,11 @@ class GuideHandler(http.server.SimpleHTTPRequestHandler):
         # /api/error-report — 前端JS错误上报（仅本机，写入日志文件）
         if parsed.path == '/api/error-report':
             h_error_report.handle_error_report(self)
+            return
+
+        # /api/lottery/crowd-ticket — 避撞单注组号/检查（POST，JS-20261127-02）
+        if parsed.path == '/api/lottery/crowd-ticket':
+            h_prediction.handle_crowd_ticket(self, parsed)
             return
 
         self._send_json({"error": "未知接口"}, 404)

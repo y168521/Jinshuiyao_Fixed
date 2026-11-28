@@ -99,6 +99,35 @@ _NON_LLM_HINTS = ("Image", "VL-", "Embedding", "Reranker", "ASR", "T2V", "I2V",
 _MODEL_HUB_URL = "https://siliconflow.cn/models"
 
 
+def parse_price_fields(d):
+    """兼容官网新旧价格字段，返回 (input_price, output_price)。
+
+    【为什么需要】官网对免费老模型仍用旧字段 price:"0"（无 inputPrice/outputPrice），
+    老代码只读新字段 → 读成 (None, None) → 判为收费 → dry-run 报"免费 0 个"，
+    实际上官网有 20+ 免费模型。三种字段统一在这里解析：
+      - 新体系 inputPrice / outputPrice
+      - 旧体系 price（单一价，input=output 同值）
+      - 都没有 → (None, None) 保守判收费，不误把收费模型放进免费池
+    """
+    def fnum(v):
+        if v is None or v == "":
+            return None
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return None
+
+    inp = fnum(d.get("inputPrice"))
+    out = fnum(d.get("outputPrice"))
+    if inp is not None or out is not None:
+        return inp, out
+    # 新字段都不存在 → 试旧字段 price（单一价，input/output 同值）
+    legacy = fnum(d.get("price"))
+    if legacy is not None:
+        return legacy, legacy
+    return None, None
+
+
 def _fetch_official_prices():
     """抓官方模型广场页, 提取 {model_id: {input, output, json_mode, context_len}}。
 
@@ -164,9 +193,10 @@ def _fetch_official_prices():
                         name = d.get("modelName")
                         if not name:
                             continue
+                        inp, outp = parse_price_fields(d)  # 兼容新旧价格字段
                         out[name] = {
-                            "input": fnum(d.get("inputPrice")),
-                            "output": fnum(d.get("outputPrice")),
+                            "input": inp,
+                            "output": outp,
                             "json_mode": bool(d.get("jsonModeSupport")),
                             "context_len": fnum(d.get("contextLen")),
                             "sub_type": d.get("subType"),

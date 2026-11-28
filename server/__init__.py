@@ -14,6 +14,21 @@ import os
 import sys
 import threading
 
+# 【同步盘守卫】必须放在所有本项目 import 之前：把 .pyc 缓存赶出坚果云同步树。
+# 服务每次重启都会重新生成一批 .pyc，不重定向就会持续占上传流量（JS-20261120）。
+# 细节：连"import 守卫模块"自己也不许在同步树留缓存 —— 先临时禁写，
+# 装好重定向后再恢复，之后所有 import 的缓存都落到本机。
+try:
+    _orig_dwb = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        import pycache_guard
+        pycache_guard.install()
+    finally:
+        sys.dont_write_bytecode = _orig_dwb
+except Exception:
+    pass  # 缓存策略出问题也绝不许拖垮服务启动
+
 # 从子模块导出关键常量
 from .config import SERVER_VERSION, PORT  # noqa: F401
 from .config import (

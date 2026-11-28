@@ -36,8 +36,13 @@ logger = logging.getLogger(__name__)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KNOWLEDGE_DIR = os.path.join(BASE_DIR, "knowledge")
-MIROFISH_DB_PATH = os.path.join(KNOWLEDGE_DIR, "mirofish_db.json")
-VECTOR_INDEX_PATH = os.path.join(KNOWLEDGE_DIR, "vector_index.json")
+MIROFISH_DB_PATH = os.path.join(KNOWLEDGE_DIR, "mirofish_db.json")  # 数据真源，留同步树
+# JS-20261120：向量索引是生成物（可由 mirofish_db.json 重建），写到本机运行目录，不进同步树
+try:
+    from config.path_resolver import get_local_runtime_dir
+    VECTOR_INDEX_PATH = os.path.join(get_local_runtime_dir("index"), "vector_index.json")
+except Exception:
+    VECTOR_INDEX_PATH = os.path.join(KNOWLEDGE_DIR, "vector_index.json")
 
 # 构建/重建串行锁，防止多线程并发重建导致重复 IO / 半写
 _BUILD_LOCK = threading.RLock()

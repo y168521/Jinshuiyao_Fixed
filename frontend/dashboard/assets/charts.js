@@ -597,7 +597,7 @@ function renderAttackDefense(data, homeName, awayName) {
   if (attackDefenseChart) attackDefenseChart.dispose();
 
   var style = getComputedStyle(document.documentElement);
-  var accent = style.getPropertyValue('--accent').trim() || '#00d4aa';
+  var accent = style.getPropertyValue('--accent').trim() || '#2D8B7E';
   var accent2 = style.getPropertyValue('--accent2').trim() || '#5bc0de';
   var muted = style.getPropertyValue('--muted').trim() || '#8b949e';
   var rule = style.getPropertyValue('--rule').trim() || '#30363d';

@@ -33,6 +33,19 @@ logger = logging.getLogger(__name__)
 _DEFAULT_DATA_DIR = None
 _DEFAULT_BACKUP_SUBDIR = "backups"
 
+
+def _get_default_backup_dir():
+    """备份 zip 默认输出目录（JS-20261120：改到本机，不进坚果云同步树）。
+
+    写入(backup_all)/列表(list_backups)/恢复前备份(_backup_current_data) 共用此单一真源，
+    避免"只改写入不改读取 → 看不到备份、无法恢复"。
+    """
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        return get_local_runtime_dir("backups")
+    except Exception:
+        return os.path.join(_get_default_data_dir(), _DEFAULT_BACKUP_SUBDIR)
+
 # JS-20260925-07：备份过程中单个文件失效（如 .bak 轮转让它瞬间消失）
 # 允许跳过的上限。超过则 ERROR 提示备份可能不完整——
 # “全都跳过还假装成功”是最危险的静默失败。
@@ -123,9 +136,9 @@ def backup_all(data_dir: Optional[str] = None, output_dir: Optional[str] = None)
     if not os.path.isdir(data_dir):
         raise FileNotFoundError("数据目录不存在: {}".format(data_dir))
 
-    # 确定输出目录
+    # 确定输出目录（本机运行目录，不进同步树）
     if output_dir is None:
-        output_dir = os.path.join(data_dir, _DEFAULT_BACKUP_SUBDIR)
+        output_dir = _get_default_backup_dir()
     output_dir = os.path.abspath(output_dir)
     os.makedirs(output_dir, exist_ok=True)
 
@@ -323,7 +336,7 @@ def list_backups(backup_dir: Optional[str] = None) -> List[Dict]:
         ...     print(f"{b['filename']} ({b['size_mb']:.2f} MB)")
     """
     if backup_dir is None:
-        backup_dir = os.path.join(_get_default_data_dir(), _DEFAULT_BACKUP_SUBDIR)
+        backup_dir = _get_default_backup_dir()
 
     backup_dir = os.path.abspath(backup_dir)
 
@@ -381,7 +394,7 @@ def _backup_current_data(data_dir: str) -> str:
         Exception: 备份失败时抛出
     """
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = os.path.join(data_dir, _DEFAULT_BACKUP_SUBDIR)
+    backup_dir = _get_default_backup_dir()
     os.makedirs(backup_dir, exist_ok=True)
 
     zip_filename = "pre_restore_safe_{}.zip".format(timestamp)

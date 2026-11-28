@@ -350,9 +350,18 @@ def _dtg_check_akshare():
 
 def _dtg_check_stock_cache(jinshuiyao_dir: str):
     # JS-20261021-04：原路径是 `<jinshuiyao_dir>/../domains/stock/cache`，
-    # 而股票缓存实际写在 `金水谣数据/stock/cache`（fetcher 里写死的相对路径），
     # 老的拼法永远找不到 → 一直报"无本地缓存"假绿。改成正真实路径。
-    cache_dir = os.path.normpath(os.path.join(os.path.dirname(jinshuiyao_dir), "金水谣数据", "stock", "cache"))
+    # JS-20261120：缓存已改到本机运行目录；本机优先，旧同步树路径兜底（兼容尚未迁移的数据）。
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        cache_dir = get_local_runtime_dir(os.path.join("cache", "stock"))
+    except Exception:
+        cache_dir = os.path.normpath(os.path.join(os.path.dirname(jinshuiyao_dir), "金水谣数据", "stock", "cache"))
+    if not os.path.isdir(cache_dir) or not os.listdir(cache_dir):
+        # 本机为空时回看旧路径，避免迁移期假绿
+        old = os.path.normpath(os.path.join(os.path.dirname(jinshuiyao_dir), "金水谣数据", "stock", "cache"))
+        if os.path.isdir(old) and os.listdir(old):
+            cache_dir = old
     if not os.path.exists(cache_dir):
         return "pass", "无本地缓存（首次运行或缓存已清理）", None
     try:
@@ -456,8 +465,18 @@ def _dtg_check_fund_cache(jinshuiyao_dir: str):
     判据：带 source=mock → fail；无来源标记的旧格式 → warn；
     超时未更新 → warn；全部真实且新鲜 → pass。
     """
-    cache_dir = os.path.normpath(
-        os.path.join(os.path.dirname(jinshuiyao_dir), "金水谣数据", "fund", "cache"))
+    # JS-20261120：缓存已改到本机运行目录；本机优先，旧同步树路径兜底
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        cache_dir = get_local_runtime_dir(os.path.join("cache", "fund"))
+    except Exception:
+        cache_dir = os.path.normpath(
+            os.path.join(os.path.dirname(jinshuiyao_dir), "金水谣数据", "fund", "cache"))
+    if not os.path.isdir(cache_dir) or not os.listdir(cache_dir):
+        old = os.path.normpath(
+            os.path.join(os.path.dirname(jinshuiyao_dir), "金水谣数据", "fund", "cache"))
+        if os.path.isdir(old) and os.listdir(old):
+            cache_dir = old
     if not os.path.exists(cache_dir):
         return "pass", "无基金缓存目录（尚未取过数）", None
     try:

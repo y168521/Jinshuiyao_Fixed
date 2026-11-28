@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>避撞单注 · 金水谣</title>
+<link rel="stylesheet" href="_shared/css/tokens.css">
+<link rel="stylesheet" href="_shared/css/theme.css">
+<style>
+  body{background:var(--js-deep);color:var(--js-ink);font-family:var(--js-font-sans);
+    margin:0;padding:24px;line-height:1.6}
+  .wrap{max-width:960px;margin:0 auto}
+  .hero{border:1px solid var(--js-gold-border);border-radius:var(--js-radius-lg);
+    background:var(--js-card-bg);padding:20px 24px;margin-bottom:18px}
+  .hero h1{font-size:var(--js-fs-h1);margin:0 0 8px;color:var(--js-gold);font-weight:500}
+  .hero p{margin:4px 0;color:var(--js-ink-mid);font-size:var(--js-fs-body)}
+  .iron{border-left:3px solid var(--js-gold);padding:8px 12px;margin-top:12px;
+    background:var(--js-gold-soft);font-size:var(--js-fs-body-s);color:var(--js-ink-mid)}
+  .sec{border:1px solid var(--js-gold-border);border-radius:var(--js-radius-lg);
+    background:var(--js-card-bg);padding:18px 22px;margin-bottom:16px}
+  .sec h2{font-size:var(--js-fs-h2);margin:0 0 14px;color:var(--js-ink);font-weight:500}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  select,input,button{font-family:var(--js-font-sans);font-size:var(--js-fs-body)}
+  select,input{border:1px solid var(--js-gold-border);border-radius:var(--js-radius-sm);
+    background:var(--js-deep);color:var(--js-ink);padding:8px 10px}
+  input{flex:1;min-width:220px}
+  button{cursor:pointer;border:none;border-radius:var(--js-radius-sm);
+    padding:8px 16px;background:var(--js-gold);color:var(--js-deep);font-weight:500}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .btn-ice{background:var(--js-ice);color:var(--js-deep)}
+  .card{border:1px solid var(--js-gold-border);border-radius:var(--js-radius-md);
+    background:var(--js-deep);padding:12px 14px;margin-top:10px}
+  .nums{font-family:var(--js-font-mono);font-size:16px;color:var(--js-ice);letter-spacing:1px}
+  .risk-高{color:var(--js-copper)}.risk-中{color:var(--js-gold)}.risk-低{color:var(--js-jade)}
+  .tag{display:inline-block;border-radius:var(--js-radius-pill);padding:2px 10px;
+    font-size:var(--js-fs-caption);border:1px solid var(--js-gold-border)}
+  .tip{color:var(--js-ink-dim);font-size:var(--js-fs-body-s);margin:6px 0 0}
+  .pool{border-top:1px dashed var(--js-gold-border);margin-top:14px;padding-top:12px;
+    color:var(--js-ink-mid);font-size:var(--js-fs-body-s)}
+  .hint{color:var(--js-ink-faint);font-size:var(--js-fs-caption)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <h1>避撞单注</h1>
+    <p>按彩种规则单独组一注，自动避开大众扎堆的形态（极端和值、多连号、全挤生日小号区）。</p>
+    <p>也可以把手上一注号码贴进来，看看撞号风险。</p>
+    <div class="iron" id="ironText">铁律：本工具不提高中奖率。任何一注的中奖概率由玩法定死，这里只减少"万一中了跟一堆人分奖"的风险。</div>
+  </div>
+
+  <div class="sec">
+    <h2>一、组一注 / 检查一注</h2>
+    <div class="row">
+      <select id="lot"></select>
+      <select id="action">
+        <option value="gen">组避撞单注</option>
+        <option value="check">检查我手上的号码</option>
+      </select>
+      <input id="nums" placeholder="检查时填号码，如 01,05,12,20,28,32+09" style="display:none">
+      <input id="count" type="number" value="1" min="1" max="20" style="max-width:90px;flex:none" title="组几注">
+      <button id="go">开始</button>
+    </div>
+    <div id="result"></div>
+  </div>
+
+  <div class="sec">
+    <h2>二、当前奖池参考</h2>
+    <div class="row"><button id="poolBtn" class="btn-ice">查最新奖池</button></div>
+    <div id="poolResult" class="pool">点上面按钮查看。没有记录时会如实说没有，不编数字。</div>
+  </div>
+
+  <div class="sec">
+    <h2>为什么这么避开</h2>
+    <p class="tip">用真实开奖数据算过：双色球 889 期里，全生日号（全≤31）开奖占 66.4%、含连号占 66%、极端和值只占 9%、投注单直线 0%。</p>
+    <p class="tip">所以不一刀切避开生日号——那会放弃 2/3 的开奖可能。只避开开奖少见、选的人却多的极端形态，代价小。</p>
+    <p class="hint">来源：tools/verify_avoid_crowd.py（本机真实数据实算）；公开研究见新西兰奥塔哥大学 4 亿号码分析、国内彩票奖级规则。</p>
+  </div>
+</div>
+<script>
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function init(){
+  var sel=document.getElementById('lot');
+  fetch('/api/lottery/crowd-ticket').then(function(r){return r.json()}).then(function(d){
+    var lots=(d&&d.lots)||['双色球','大乐透','七乐彩','七星彩','福彩3D','排列三','快乐8'];
+    lots.forEach(function(name){var o=document.createElement('option');o.value=name;o.textContent=name;sel.appendChild(o)});
+  }).catch(function(){
+    ['双色球','大乐透','七乐彩','七星彩','福彩3D','排列三','快乐8'].forEach(function(name){
+      var o=document.createElement('option');o.value=name;o.textContent=name;sel.appendChild(o)});
+  });
+  document.getElementById('action').addEventListener('change',function(){
+    var check=this.value==='check';
+    document.getElementById('nums').style.display=check?'block':'none';
+    document.getElementById('count').style.display=check?'none':'block';
+  });
+  document.getElementById('go').addEventListener('click',run);
+  document.getElementById('poolBtn').addEventListener('click',pool);
+}
+function run(){
+  var btn=document.getElementById('go');btn.disabled=true;
+  var action=document.getElementById('action').value;
+  var body={action:action,lot:document.getElementById('lot').value,
+    nums:document.getElementById('nums').value.trim(),
+    n:parseInt(document.getElementById('count').value||'1',10)};
+  fetch('/api/lottery/crowd-ticket',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(d){
+    btn.disabled=false;
+    var box=document.getElementById('result');box.innerHTML='';
+    if(!d.ok){box.innerHTML='<div class="card">出错：'+esc(d.error)+'</div>';return}
+    (d.rows||[]).forEach(function(row){
+      var rep=row['报告']||{};var lv=rep['风险']||'-';
+      var el=document.createElement('div');el.className='card';
+      var tips=(rep['提示']||[]).map(function(t){return '<p class="tip">· '+esc(t)+'</p>'}).join('');
+      el.innerHTML='<div class="nums">'+esc(row.nums)+'</div>'+
+        '<div style="margin-top:6px"><span class="tag risk-'+esc(lv)+'">撞号风险 '+esc(lv)+'</span></div>'+tips;
+      box.appendChild(el);
+    });
+    var note=document.createElement('p');note.className='hint';note.textContent=d.note||'';
+    box.appendChild(note);
+  }).catch(function(e){btn.disabled=false;document.getElementById('result').innerHTML='<div class="card">连不上服务器：'+esc(e)+'</div>'});
+}
+function pool(){
+  var lot=document.getElementById('lot').value;
+  fetch('/api/lottery/pool-reference?lot='+encodeURIComponent(lot)).then(function(r){return r.json()}).then(function(d){
+    var el=document.getElementById('poolResult');
+    if(!d.ok){el.textContent='查不到：'+(d.error||'未知');return}
+    var html='<div>第'+esc(d.period)+'期 · '+esc(d.text)+'</div>';
+    var grades=d.fields&&d.fields['奖级明细'];
+    if(grades&&grades.length){
+      html+='<div style="margin-top:8px">官方公布的单注奖金：</div>';
+      var names=['一等奖','二等奖','三等奖','四等奖','五等奖','六等奖','七等奖'];
+      grades.forEach(function(g){
+        var nm=names[Number(g.type)-1]||('奖级'+g.type);
+        html+='<div class="tip">· '+esc(nm)+'：'+esc(g.typenum)+'注，单注 '+esc(g.typemoney)+' 元</div>';
+      });
+      html+='<div class="hint" style="margin-top:6px">单注奖金来自官方开奖公告，是真实值；“奖池余额”≠“当期奖金池”，不用它去除。</div>';
+    }else{
+      html+='<div class="hint" style="margin-top:6px">该期没有存奖级明细，浮动奖奖金不猜。</div>';
+    }
+    el.innerHTML=html;
+  }).catch(function(e){document.getElementById('poolResult').textContent='连不上服务器：'+e});
+}
+init();
+</script>
+</body>
+</html>

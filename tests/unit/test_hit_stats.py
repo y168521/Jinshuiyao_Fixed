@@ -27,10 +27,11 @@ def test_all_seven_lots_shown_not_truncated():
         reviewed.append({"lot": lot, "hits": 1})  # 命中
         reviewed.append({"lot": lot, "hits": 0})  # 未命中
     text = build_hit_stats_text(reviewed)
-    for lot in lots:
-        assert f"{lot} 50%" in text, f"{lot} 应出现在命中率面板（各 1 中 1 未中 = 50%）"
-    # 大乐透这一条正是用户反馈缺失的，重点回归
-    assert "大乐透 50%" in text
+    assert "【真实中奖率】" in text
+    # 新口径：非3D彩种因无奖级字段，不能硬算中奖率，须明确标注需补字段
+    assert "需补奖级字段" in text
+    for lot in ("大乐透", "七乐彩", "七星彩", "双色球", "快乐8"):
+        assert lot in text, f"{lot} 应出现在面板（哪怕是'需补字段'标注）"
 
 
 def test_truncation_regression_ten_lots():
@@ -38,7 +39,7 @@ def test_truncation_regression_ten_lots():
     reviewed = [{"lot": f"彩种{i}", "hits": 1} for i in range(10)]
     text = build_hit_stats_text(reviewed)
     for i in range(10):
-        assert f"彩种{i} 100%" in text, f"彩种{i} 不应被截断"
+        assert f"彩种{i}" in text, f"彩种{i} 不应被截断（须出现在需补字段列表）"
 
 
 def test_rate_matches_data():
@@ -49,7 +50,8 @@ def test_rate_matches_data():
         {"lot": "大乐透", "hits": 0},
     ]
     text = build_hit_stats_text(reviewed)
-    assert "大乐透 67%" in text  # 2/3 = 66.6% -> 四舍五入 67%
+    # 大乐透无奖级字段，主口径不硬算；辅助沾边率仍应准确 2/3=67%
+    assert "大乐透沾边 67%" in text
 
 
 def test_direct_rate_scoped_to_direct_type():
@@ -67,7 +69,9 @@ def test_direct_rate_scoped_to_direct_type():
         {"lot": "排列三", "type": "直选", "hit_type": "未中", "hits": 0},
     ]
     text = build_hit_stats_text(reviewed)
-    assert "直选命中率 33.3%" in text
+    # 新口径按彩种+玩法拆分：福彩3D直选1/2=50%、排列三直选0/1=0%，不再混算1/3
+    assert "福彩3D·直选 50.0% (1/2)" in text
+    assert "排列三·直选 0.0% (0/1)" in text
 
 
 def test_direct_rate_empty_when_no_direct_type():
@@ -77,7 +81,7 @@ def test_direct_rate_empty_when_no_direct_type():
         {"lot": "双色球", "hits": 1},
     ]
     text = build_hit_stats_text(reviewed)
-    assert "直选命中率 暂无直选数据" in text
+    assert "·直选" not in text.split("【辅助")[0]
 
 
 # ==================== determine_hit_type（JS-20261106-03 按预测类型分判） ====================
@@ -117,3 +121,45 @@ def test_determine_hit_type_other_lottery_by_hits():
     assert determine_hit_type("双色球", "复式", "01,02,03", "01,02,09", 2) == "组选"
     assert determine_hit_type("大乐透", "单注", "01,02,03,04,05", "09,08,07,06,05", 1) == "组选"
     assert determine_hit_type("快乐8", "选五", "01,02,03,04,05", "11,12,13,14,15", 0) == "未中"
+
+
+# ==================== 按玩法真实中奖率（JS-20261123-04） ====================
+def test_playtype_stats_splits_group_and_direct():
+    """组六/组三按三码全中、直选按位置全中，分别统计，不再混成沾边率。"""
+    from gui.main_window import build_playtype_hit_stats
+    reviewed = [
+        {"lot": "福彩3D", "type": "组六", "hit_type": "组选", "hits": 3},
+        {"lot": "福彩3D", "type": "组六", "hit_type": "未中", "hits": 1},
+        {"lot": "福彩3D", "type": "直选", "hit_type": "直选", "hits": 3},
+        {"lot": "福彩3D", "type": "直选", "hit_type": "未中", "hits": 2},
+        {"lot": "双色球", "type": "单注", "hits": 2},  # 非3D不硬算
+    ]
+    rows = {r[0]: r for r in build_playtype_hit_stats(reviewed)}
+    assert rows["福彩3D·组选"][1:4] == (1, 2, 50.0)
+    assert rows["福彩3D·直选"][1:4] == (1, 2, 50.0)
+    assert "双色球" not in str(list(rows))
+
+
+def test_playtype_stats_handles_group6_compound():
+    """组六复式(5码)也算组选类，不能漏掉。"""
+    from gui.main_window import build_playtype_hit_stats
+    reviewed = [
+        {"lot": "排列三", "type": "组六复式(5码)", "hit_type": "组选", "hits": 3},
+        {"lot": "排列三", "type": "组三", "hit_type": "未中", "hits": 2},
+    ]
+    rows = build_playtype_hit_stats(reviewed)
+    assert len(rows) == 1
+    assert rows[0][0] == "排列三·组选"
+    assert rows[0][3] == 50.0
+
+
+def test_stats_text_declares_caliber():
+    """面板必须声明'沾边率非中奖率'，否则误导用户。"""
+    from gui.main_window import build_hit_stats_text
+    text = build_hit_stats_text([{"lot": "福彩3D", "hits": 1}])
+    assert "沾边率" in text and ("非中奖" in text or "勿当成绩" in text)
+
+
+def test_playtype_stats_text_empty_when_no_3d():
+    from gui.main_window import build_playtype_stats_text
+    assert build_playtype_stats_text([{"lot": "双色球", "hits": 1}]) == ""

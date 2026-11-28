@@ -12,7 +12,22 @@ import threading
 import shutil
 import stat
 
-# ── pyc 缓存策略（2026-08-04 优化：秒开） ──
+# ── pyc 缓存策略（2026-08-04 优化：秒开；2026-11-20 搬出同步盘） ──
+# 秒开靠缓存，但缓存不该写进坚果云同步树占流量。这里在最早时机把
+# 字节码缓存目录重定向到本机运行目录（pycache_guard），秒开照旧、流量归零。
+# 连 import 守卫模块自己也不许留缓存：先临时禁写，装好重定向再恢复。
+try:
+    _orig_dwb = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        import pycache_guard
+        pycache_guard.install()
+    finally:
+        sys.dont_write_bytecode = _orig_dwb
+except Exception:
+    pass
+
+# 以下为原有策略说明：
 # 之前双保险是"禁止生成 pyc + 每次启动清空 __pycache__"，代价是 410+ 个 .py
 # 每次全量重编译，启动明显变慢（坚果云同步 + 后台审查Pipeline 双重拖累）。
 # 现在改为：允许写字节码缓存 + 仅当源码最新 mtime 与标记不一致时才清空重编译。

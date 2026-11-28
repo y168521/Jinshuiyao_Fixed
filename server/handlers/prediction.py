@@ -558,3 +558,80 @@ def handle_lottery_prize_judge(handler):
         handler._send_json({"ok": True, "lot": lot, "result": res})
     except Exception as e:
         handler._send_json({"ok": False, "error": f"官方奖级判定失败: {e}"}, 500)
+
+
+# ============================================================================
+# 避撞单注（JS-20261127-02）：组号/检查 + 奖池参考
+# 铁律：不提高中奖率，只减分奖人数；没数据就说没有，不编。
+# ============================================================================
+def handle_crowd_ticket(handler, parsed=None):
+    """POST /api/lottery/crowd-ticket — 组一注或检查一注
+
+    body: {"action":"gen"|"check", "lot":彩种, "nums":号码(check时用), "n":注数}
+    """
+    import json as _json
+    from urllib.parse import parse_qs
+    try:
+        if getattr(handler, "command", "GET") == "POST":
+            length = int(handler.headers.get("Content-Length") or 0)
+            body = _json.loads(handler.rfile.read(length).decode("utf-8")) if length else {}
+        else:
+            q = parse_qs(getattr(parsed, "query", "") or "")
+            body = {k: v[0] for k, v in q.items()}
+    except Exception:
+        body = {}
+    lot = str(body.get("lot", ""))[:40]
+    action = str(body.get("action", "gen"))
+    try:
+        from engines.crowd_avoid import gen_single, check_crowd, CROWD_NOTE
+        from config import LOTTERY_RULES
+        if lot not in LOTTERY_RULES:
+            handler._send_json({"ok": False, "error": "不认识的彩种，请从列表选",
+                                "lots": list(LOTTERY_RULES)}, 400)
+            return
+        if action == "check":
+            nums = str(body.get("nums", ""))
+            if not nums:
+                handler._send_json({"ok": False, "error": "请填要检查的号码"}, 400)
+                return
+            rows = [{"nums": nums, "报告": check_crowd(lot, nums)}]
+        else:
+            n = max(1, min(20, int(body.get("n", 1))))
+            rows = []
+            for _ in range(n):
+                nums, rep = gen_single(lot)
+                rows.append({"nums": nums, "报告": rep})
+        handler._send_json({"ok": True, "rows": rows,
+                            "note": CROWD_NOTE,
+                            "lots": list(LOTTERY_RULES)})
+    except Exception as e:
+        handler._send_json({"ok": False, "error": "处理失败：%s" % str(e)[:200]}, 500)
+
+
+def handle_pool_reference(handler, parsed):
+    """GET /api/lottery/pool-reference?lot=双色球 — 最新奖池/销售额/派奖参考"""
+    # JS-20261127-07：导入与校验不许包在"except: pass"里——
+    # 之前导入失败会被静默吞掉，下一处用 os/_json 直接 NameError，查都查不到。
+    from urllib.parse import parse_qs
+    import json as _json
+    import os
+    from utils.lottery_prize import pool_summary
+    from config import LOTTERY_RULES
+    q = parse_qs(getattr(parsed, "query", "") or "")
+    lot = (q.get("lot") or [""])[0]
+    if lot not in LOTTERY_RULES:
+        handler._send_json({"ok": False, "error": "不认识的彩种"}, 400)
+        return
+    # 读该彩种最新一期开奖数据（可能没有奖池字段 → 诚实说未记录）
+    try:
+        path = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))), "金水谣数据", "lot_data",
+            "%s.json" % lot)
+        rows = _json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else []
+        last = rows[-1] if rows else {}
+        handler._send_json({"ok": True, "period": last.get("period"),
+                            "text": pool_summary(lot, last),
+                            "fields": {k: last.get(k) for k in ("奖池", "销售额", "派奖", "奖级明细")
+                                       if k in last}})
+    except Exception as e:
+        handler._send_json({"ok": False, "error": str(e)[:200]}, 500)

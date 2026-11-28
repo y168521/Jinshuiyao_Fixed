@@ -111,6 +111,9 @@ KNOWN_GUIDE_PAGES = {
     '/compare-tech':     os.path.join(HTML_DIR, 'compare-tech.html'),
     '/math-model':       os.path.join(HTML_DIR, 'math-model.html'),
     '/prediction-reference': os.path.join(HTML_DIR, 'prediction-reference.html'),
+    # JS-20261128-12：/aiclip 页面路由已在 server/router.py 注册（h_aiclip.handle_page），
+    # 门户里的「AI剪辑工具」按钮指向它——检查器表必须同步，否则误报死链。
+    '/aiclip':           os.path.join(HTML_DIR, 'aiclip.html'),
 }
 
 KNOWN_EXTERNAL_PAGES = {

@@ -2,7 +2,7 @@
   var data = window.TREND_DATA;
   if (!data) { document.getElementById('panels').innerHTML = '<p style="padding:2rem;color:#7a8499">暂无走势数据，请先运行预测系统生成数据</p>'; return; }
 
-  var ACCENT = '#00d4aa', DANGER = '#ff6b6b', GOLD = '#ffd93d', BLUE = '#60a5fa', PURPLE = '#b197fc';
+  var ACCENT = '#2D8B7E', DANGER = '#C8755A', GOLD = '#C9A96E', BLUE = '#5BC0DE', PURPLE = '#162840';
   var MUTED = '#7a8499', BORDER = '#1e2a40', CARD = '#131a2a', TEXT = '#e4e8f1';
 
   var now = new Date();
@@ -133,7 +133,7 @@
         grid: { top: 10, bottom: 30, left: 60, right: 60 },
         xAxis: { type: 'category', data: Array.from({length:10},function(_,i){return i;}), name:'号码', axisLine:{lineStyle:{color:BORDER}}, axisLabel:{color:MUTED}, nameTextStyle:{color:MUTED} },
         yAxis: { type: 'category', data: pos, axisLine:{lineStyle:{color:BORDER}}, axisLabel:{color:MUTED} },
-        visualMap: { min: 0, max: 15, calculable: true, orient: 'horizontal', right: 10, top: 'center', inRange: { color: ['#131a2a','#1a5c4a','#00d4aa'] }, textStyle: { color: MUTED } },
+        visualMap: { min: 0, max: 15, calculable: true, orient: 'horizontal', right: 10, top: 'center', inRange: { color: ['#131a2a','#1a5c4a','#2D8B7E'] }, textStyle: { color: MUTED } },
         series: [{ type: 'heatmap', data: heatData, label: { show: true, color: TEXT, fontSize: 11 } }] });
 
       // Miss

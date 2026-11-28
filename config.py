@@ -59,6 +59,16 @@ if os.path.exists(CONFIG_RULE_PATH):
 
 EXCLUDED_LOTS = ["排列五"]
 
+# ===== 智能大脑灵动升级开关（JS-20261117-01 / JS-20261121 代码真正落地）=====
+# 【诚实边界】这些只改善"系统运转质量"（账本真实、权重会流动、冷号有限加权、
+# 历史欠账可补学），不改变中奖概率——彩票是独立随机事件，不存在"更容易中"的选号。
+# 想要回退到旧行为：把 SMART_BRAIN_DYNAMIC_ENABLED 改为 False 即可，数据不受影响。
+SMART_BRAIN_DYNAMIC_ENABLED = True          # 总开关：动态权重 + 真实对账 + 冷号突破 + 补学
+SMART_BRAIN_EXPLORATION_FLOOR = 0.10        # 探索下限：每个方案至少保留的权重，防塌缩到一个方案
+SMART_BRAIN_COLD_BONUS_CAP = 0.20           # 冷号加权上限：单个号码最多加 0.2，防过度偏置
+SMART_BRAIN_COLD_TOP_N = 3                  # 只给最冷的 N 个号码加权，不普遍撒
+SMART_BRAIN_WEIGHT_SMOOTH = 0.3             # 动态权重滑动混合系数（新旧权重平滑，防跳变）
+
 # 大盘彩诚实降级（JS-20260727 十七模型元分析缺口#3 闭环）：
 # 依据诚实回测(walk-forward)+随机基准接线的实测定论——预测无超越随机的能力，
 # 生成预测时必须强制附带该警示（domains/lottery/domain.py generate() 读取），前端须展示。

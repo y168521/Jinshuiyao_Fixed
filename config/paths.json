@@ -1,7 +1,8 @@
 {
   "python_candidates": [
-    {"path": "C:\\Users\\Administrator\\Nutstore\\1\\我的坚果云\\模型\\venv_314\\Scripts\\python.exe", "label": "项目 venv_314 Python (推荐,含requests)"},
-    {"path": "%LOCALAPPDATA%\\Jinshuiyao\\venv\\Scripts\\python.exe", "label": "本机自建虚拟环境 Python (推荐,换机免改)"},
+    {"path": "%JINSHUIYAO_PYTHON%", "label": "本机环境变量指定(最高优先,换机免改; 设为本机python.exe绝对路径)"},
+    {"path": "E:\\Project_Env\\jinshuiyao_env\\Scripts\\python.exe", "label": "本机E盘venv(当前笔记本; 不存在会自动跳过,不影响其他机器)"},
+    {"path": "%LOCALAPPDATA%\\Jinshuiyao\\venv\\Scripts\\python.exe", "label": "本机标准venv(换机免改)"},
     {"path": "%LocalAppData%\\Programs\\Python\\Python314\\python.exe", "label": "Python 3.14 (AppData)"},
     {"path": "%LocalAppData%\\Programs\\Python\\Python38\\python.exe", "label": "Python 3.8 (AppData)"},
     {"path": "C:\\Users\\Administrator\\.workbuddy\\binaries\\python\\versions\\3.13.12\\python.exe", "label": "WorkBuddy 内置 Python 3.13"}

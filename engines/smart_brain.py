@@ -15,10 +15,52 @@ import json
 import os
 import math
 import logging
+import threading
 from collections import defaultdict
 from utils.safe_json import safe_load_json, safe_write_json
 
+try:
+    import config
+except ImportError:
+    config = None
+
 logger = logging.getLogger(__name__)
+
+
+def _dynamic_enabled():
+    """灵动升级总开关；config 缺失或异常时默认关闭，保持旧行为不添乱。"""
+    try:
+        return bool(getattr(config, "SMART_BRAIN_DYNAMIC_ENABLED", False))
+    except Exception:
+        return False
+
+
+def _cfg(name, default):
+    """安全读取 config 数值参数（缺失/非法时用默认值）。"""
+    try:
+        return getattr(config, name, default)
+    except Exception:
+        return default
+
+
+def _split_digits(nums_str):
+    """稳健拆号：兼容 '01,02,03' 与逐位玩法连写 '612'(=6,1,2)。
+
+    【为什么】3D/排列三/七星彩是逐位玩法，历史里存在 612/186 这种直选连写号。
+    老逻辑 int('612')=612 会造出越界脏 key，污染 digit_bias（买 0-9 的池里
+    混进三位数）。这里对逐位彩种逐字符拆；对其他彩种只收明确分隔的单号。
+    """
+    out = []
+    for part in str(nums_str or "").replace('+', ',').replace(']', ',').replace('[', ',').split(','):
+        part = part.strip()
+        if not part:
+            continue
+        if part.isdigit() and len(part) == 1:
+            out.append(int(part))
+        elif part.isdigit() and len(part) > 1:
+            # 连写号：逐字符拆（如 612 → 6,1,2）
+            out.extend(int(ch) for ch in part if ch.isdigit())
+    return out
 
 class SmartBrain:
     """智能大脑 - 越跑越稳的自适应预测引擎"""
@@ -40,6 +82,9 @@ class SmartBrain:
         # 跨实例自愈基准时间（_ensure_fresh 据此判定文件是否已更新）
         self._history_loaded_at = self._mtime(self.pred_file)
         self._state_loaded_at = self._mtime(self.STATE_FILE)
+
+        # 线程锁：服务线程化后多实例可能并发写同一个 brain_state.json，串行化防互相覆盖
+        self._state_lock = threading.RLock()
 
         logger.info("智能大脑就绪 (学习记录: %d条)", len(self.history))
 
@@ -315,6 +360,19 @@ class SmartBrain:
         total_score = sum(weights.values())
         weights = {s: v / total_score for s, v in weights.items()}
 
+        # 【灵动升级】探索下限 + 滑动混合：开关打开时保证每个方案都有最低权重，
+        # 且新旧权重平滑过渡，防止表现好的方案把其它方案权重吃光（塌缩=不再探索）。
+        if _dynamic_enabled():
+            floor = float(_cfg("SMART_BRAIN_EXPLORATION_FLOOR", 0.10))
+            n = len(weights)
+            # 下限总和不能超过1，留余量给按表现分配
+            floor = min(floor, 0.9 / max(1, n))
+            floor_weights = {s: floor for s in weights}
+            remain = 1.0 - floor * n
+            for s in weights:
+                floor_weights[s] += remain * weights[s]
+            weights = floor_weights
+
         # 缓存
         self.state.setdefault("strategy_weights", {})[lot] = weights
 
@@ -394,38 +452,23 @@ class SmartBrain:
 
         # 统计每个数字的出现次数和命中次数
         digit_pred_count = defaultdict(int)   # 预测中出现的次数
-        digit_hit_count = defaultdict(int)    # 命中中出现的次数
+        digit_hit_count = defaultdict(int)    # 真实命中次数
 
         for p in lot_reviews:
-            nums_str = p.get('nums', '')
-            hits = p.get('hits', 0)
-
-            # 提取预测中的数字
-            pred_digits = set()
-            for part in nums_str.replace('+', ',').replace(']', ',').replace('[', ',').split(','):
-                part = part.strip()
-                if part.isdigit():
-                    pred_digits.add(int(part))
-
+            pred_digits = set(d for d in _split_digits(p.get('nums', '')) if rmin <= d <= rmax)
             for d in pred_digits:
-                if rmin <= d <= rmax:
-                    digit_pred_count[d] += 1
+                digit_pred_count[d] += 1
 
-        # 从复盘记录反推命中数字（简化：用命中率估算）
-        # 如果一条记录命中>=1，假设预测中最前面的数字命中
-        for p in lot_reviews:
-            if p.get('hits', 0) > 0:
-                nums_str = p.get('nums', '')
-                digits = []
-                for part in nums_str.replace('+', ',').replace(']', ',').replace('[', ',').split(','):
-                    part = part.strip()
-                    if part.isdigit() and rmin <= int(part) <= rmax:
-                        digits.append(int(part))
-
-                # 简化：前N个数字有更高命中概率
-                hit_estimate = min(p.get('hits', 1), len(digits))
-                for d in digits[:max(1, hit_estimate)]:
+            # 【灵动升级·真实对账】用 actual 与预测求交集，而不是"假设前 N 个命中"。
+            # 只有真正开出的号码才算命中；连写在首位的号没开出就不该被升权。
+            actual = p.get('actual')
+            if actual:
+                actual_digits = set(d for d in _split_digits(actual) if rmin <= d <= rmax)
+                for d in pred_digits & actual_digits:
                     digit_hit_count[d] += 1
+            elif _dynamic_enabled():
+                # 开关打开且有历史，但没有 actual 字段 → 保守不臆测命中（宁可不算，不假账）
+                logger.debug("[%s] 复盘记录缺 actual 字段，跳过该条命中统计", lot)
 
         # 计算偏差
         adjustments = {}
@@ -439,14 +482,11 @@ class SmartBrain:
             else:
                 hit_rate = hit_count / pred_count
                 # hit_rate基准约0.2-0.3（对3D）或更低（对大号码池）
-                # 偏差 = 实际命中率 / 期望命中率
-                # 如果 hit_rate > 期望 → 升权，反之降权
                 expected_rate = 0.25 if rmax <= 9 else (3 / max(1, (rmax - rmin + 1)))
                 if expected_rate == 0:
                     expected_rate = 0.05
 
                 bias = hit_rate / max(0.01, expected_rate)
-                # 映射到 0.5-1.5
                 adj = 0.7 + bias * 0.5
                 adjustments[d] = max(0.5, min(1.5, adj))
 
@@ -466,9 +506,87 @@ class SmartBrain:
         return adjustments
 
     def _get_cold_breakthrough(self, lot, all_digits):
-        """冷号突破检测：遗漏很久的号码加权"""
-        # 从复盘数据中估算遗漏值（简化实现）
-        return {d: 0.0 for d in all_digits}  # 基础版不实现，后续可扩展
+        """冷号突破检测：从真实开奖历史算遗漏，只给最冷的 N 个号有限加权。
+
+        【诚实边界】冷号不是"更可能开出"——彩票无记忆。这里只是让长期被忽视、
+        可能因盲区而漏选的号码获得一点探索机会，且严格封顶、只给最冷的几个，
+        避免把选号拖向"追冷"的赌徒谬误。
+        """
+        if not _dynamic_enabled():
+            return {d: 0.0 for d in all_digits}
+
+        cap = float(_cfg("SMART_BRAIN_COLD_BONUS_CAP", 0.20))
+        top_n = int(_cfg("SMART_BRAIN_COLD_TOP_N", 3))
+        lot_reviews = [p for p in self.history if p.get('lot') == lot]
+        # 至少要有一定样本才谈"遗漏"，否则冷号无意义
+        if len(lot_reviews) < 12:
+            return {d: 0.0 for d in all_digits}
+
+        # 统计每个号在真实开奖中出现的期号序号（按 period 排序后的位置）
+        ordered = sorted(lot_reviews, key=lambda p: str(p.get('period', '')))
+        last_seen = {}
+        for idx, p in enumerate(ordered):
+            actual = p.get('actual')
+            if not actual:
+                continue
+            for d in set(_split_digits(actual)):
+                if d in all_digits:
+                    last_seen[d] = idx  # 最近一次出现的位置
+
+        total = len(ordered)
+        # 遗漏期数 = 当前期 - 最后出现期；从未出现视为最长遗漏
+        omission = {d: (total - last_seen[d] if d in last_seen else total + 1) for d in all_digits}
+
+        # 只取最冷的 top_n 个，按遗漏比例给分，封顶 cap
+        coldest = sorted(all_digits, key=lambda d: -omission[d])[:top_n]
+        max_om = max(omission.values()) or 1
+        bonus = {d: 0.0 for d in all_digits}
+        for d in coldest:
+            bonus[d] = round(cap * (omission[d] / max_om), 3)
+        return bonus
+
+    def catch_up_learning(self, dry_run=False):
+        """欠账补学：把大脑还没学过的历史复盘一次性消化掉。
+
+        【口径】learned_review_count 是"已学复盘条数"；history 是全部已复盘记录。
+        差值即欠账。补学按真实开奖号更新 digit_bias，然后把计数对齐到 history 长度。
+
+        Args:
+            dry_run: True 只算不落盘（给体检/预览用），False 真正补学并保存。
+
+        Returns:
+            dict: {lag, learned, skipped, ...}
+        """
+        if not _dynamic_enabled():
+            return {"lag": 0, "learned": 0, "skipped": True, "reason": "动态总开关关闭"}
+
+        with self._state_lock:
+            self._ensure_fresh()
+            learned = int(self.state.get("learned_review_count", 0) or 0)
+            total = len(self.history)
+            lag = max(0, total - learned)
+            if lag == 0:
+                return {"lag": 0, "learned": 0, "skipped": False, "reason": "无欠账"}
+            if dry_run:
+                return {"lag": lag, "learned": 0, "skipped": False, "reason": "dry_run预览"}
+
+            # 真正补学：从学过的那条之后开始，逐条用真实开奖号更新偏差
+            pending = self.history[learned:]
+            done = 0
+            for p in pending:
+                lot = p.get('lot', '')
+                actual = _split_digits(p.get('actual', ''))
+                if not actual:
+                    continue
+                self._update_digit_bias(lot, [p], actual)
+                done += 1
+
+            self.state["learned_review_count"] = total
+            self.state["last_updated"] = str(total)
+            self._save_state()
+            self._state_loaded_at = self._mtime(self.STATE_FILE)
+            logger.info("欠账补学完成：消化 %d 条，计数对齐 %d", done, total)
+            return {"lag": 0, "learned": done, "skipped": False, "reason": "补学完成"}
 
     # ================================================================
     # 学习更新（复盘后调用）
@@ -482,18 +600,19 @@ class SmartBrain:
             predictions: 本期所有预测 [{nums, type, scheme, hits}]
             actual_nums: 实际开奖号码列表
         """
-        self.state["total_reviews"] = self.state.get("total_reviews", 0) + 1
-        self.state["learned_review_count"] = self.state.get("learned_review_count", 0) + len(predictions)
-        self.state["last_updated"] = str(len(self.history))
+        with self._state_lock:
+            self.state["total_reviews"] = self.state.get("total_reviews", 0) + 1
+            self.state["learned_review_count"] = self.state.get("learned_review_count", 0) + len(predictions)
+            self.state["last_updated"] = str(len(self.history))
 
-        # 更新号码偏差
-        self._update_digit_bias(lot, predictions, actual_nums)
+            # 更新号码偏差
+            self._update_digit_bias(lot, predictions, actual_nums)
 
-        # 每次复盘都保存状态（确保重启不丢失学习成果）
-        self._save_state()
-        # 关键修复：学习后立即刷新内存历史，使同一实例的后续决策即时用上新数据
-        self.refresh_history()
-        logger.info("智能大脑学习状态已保存 (累计%d次复盘)", self.state["total_reviews"])
+            # 每次复盘都保存状态（确保重启不丢失学习成果）
+            self._save_state()
+            # 关键修复：学习后立即刷新内存历史，使同一实例的后续决策即时用上新数据
+            self.refresh_history()
+            logger.info("智能大脑学习状态已保存 (累计%d次复盘)", self.state["total_reviews"])
 
     def _update_digit_bias(self, lot, predictions, actual_nums):
         """更新号码偏差"""
@@ -504,16 +623,21 @@ class SmartBrain:
         pred_all_digits = defaultdict(int)
         pred_hit_digits = defaultdict(int)
 
+        # 只统计落在彩种合法号码范围内的号，杜绝 612 这种越界脏 key
+        rmin, rmax = 0, 9
+        for lot_key, (lo, hi) in {
+            "福彩3D": (0, 9), "排列三": (0, 9),
+            "七乐彩": (1, 30), "七星彩": (0, 9),
+            "快乐8": (1, 80), "双色球": (1, 33),
+            "大乐透": (1, 35),
+        }.items():
+            if lot == lot_key:
+                rmin, rmax = lo, hi
+                break
+
         for p in predictions:
             nums_str = p.get('nums', '')
-            hits = p.get('hits', 0)
-
-            digits = []
-            for part in nums_str.replace('+', ',').replace(']', ',').replace('[', ',').split(','):
-                part = part.strip()
-                if part.isdigit():
-                    digits.append(int(part))
-
+            digits = [d for d in _split_digits(nums_str) if rmin <= d <= rmax]
             for d in digits:
                 pred_all_digits[d] += 1
                 if d in actual_set:

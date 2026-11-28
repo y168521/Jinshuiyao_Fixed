@@ -25,11 +25,11 @@
 
     /* ── 全局 ── */
     color: [
-      '#2f6df0',  // 主蓝
+      '#5BC0DE',  // 主蓝
       '#7c5cff',  // 紫
       '#16a34a',  // 绿
       '#f0a020',  // 琥珀
-      '#00d4aa',  // 青
+      '#2D8B7E',  // 墨绿金(禁色映射)
       '#f43f5e'   // 玫红
     ],
     backgroundColor: 'transparent',
@@ -215,7 +215,7 @@
       backgroundColor: 'rgba(15, 23, 42, 0.6)',
       dataBackgroundColor: 'rgba(47, 109, 240, 0.3)',
       fillerColor: 'rgba(47, 109, 240, 0.15)',
-      handleColor: '#2f6df0',
+      handleColor: '#5BC0DE',
       handleSize: '100%',
       textStyle: { color: '#8892a8' }
     },
@@ -232,7 +232,7 @@
       },
       emphasis: {
         iconStyle: {
-          borderColor: '#2f6df0'
+          borderColor: '#5BC0DE'
         }
       }
     }

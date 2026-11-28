@@ -247,3 +247,75 @@ def _prize_of(spec, tier_name):
         if t.get("tier") == tier_name:
             return t.get("prize")
     return None
+
+
+# ============================================================================
+# 奖池参考 / 到手奖金（JS-20261127-02）
+# 铁律：不提高中奖率，只在"万一中了"时给奖金参考。拿不到真实数据就写 None，
+#       绝不用 min 下限冒充真实到手金额（那是假数）。
+# ============================================================================
+def payout_reference(lot, tier_name, poolmoney=None, winner_count=None, prizegrades=None):
+    """给某奖级算奖金参考，返回 {金额, 口径, 说明}。
+
+    - 固定奖：规则里是数字 → 直接返回；若大乐透奖池≥8亿且规则有 prize_high_pool
+      → 返回上浮档（这是已存好但生产代码从没用的一块资产）。
+    - 浮动奖（一/二等奖）：优先级
+        ① 官方奖级明细 prizegrades 里的 typemoney（真实单注奖金）→ 直接用真值；
+        ② 没有明细 → 金额=None、口径="未知"，不编数字。
+      ⚠️ 绝不用"奖池余额÷中奖注数"估算：奖池是累积余额、不是当期奖金池，
+         实测会高估约20倍（11.6亿÷7注=1.66亿 vs 官方765万）——那是假数据。
+    """
+    spec = (load_rules() or {}).get("rules", {}).get(lot, {})
+    tier = None
+    for t in spec.get("tiers", []):
+        if t.get("tier") == tier_name:
+            tier = t
+            break
+    if tier is None:
+        return {"金额": None, "口径": "未知", "说明": "规则里没有这个奖级"}
+
+    prize = tier.get("prize")
+    # 固定奖：数字
+    if isinstance(prize, (int, float)):
+        high = tier.get("prize_high_pool")
+        if high and lot == "大乐透" and poolmoney and float(poolmoney) >= 800000000:
+            return {"金额": high, "口径": "固定奖-奖池≥8亿上浮",
+                    "说明": "奖池 %s 元，已按官方上浮档" % poolmoney}
+        return {"金额": prize, "口径": "固定奖-官方规则",
+                "说明": "固定奖金，与奖池无关"}
+
+    # 浮动奖：优先用官方奖级明细里的真实单注奖金（type: 1=一等奖,2=二等奖...）
+    grade_order = ["一等奖", "二等奖", "三等奖", "四等奖", "五等奖", "六等奖", "七等奖"]
+    if prizegrades:
+        try:
+            idx = grade_order.index(tier_name) + 1
+            for g in prizegrades:
+                if str(g.get("type")) == str(idx):
+                    money = g.get("typemoney")
+                    if money not in (None, ""):
+                        return {"金额": float(money), "口径": "官方开奖公告-真实单注奖金",
+                                "说明": "该期官方公布的单注奖金；实际到手还受税费影响"}
+        except (ValueError, TypeError):
+            pass
+    # 没有官方明细就明确说未知——绝不拿奖池余额去除，那是假数据
+    return {"金额": None, "口径": "未知",
+            "说明": "浮动奖需官方开奖公告的单注奖金，未拿到不编（奖池余额≠当期奖金池）"}
+
+
+def pool_summary(lot, draw_row):
+    """从一条开奖数据行提取奖池参考文案（给GUI/网页显示）。
+
+    draw_row 是 lot_data 里的一条 dict，可能没有奖池字段（旧数据）→ 诚实说没有。
+    """
+    row = draw_row or {}
+    pool = row.get("奖池")
+    sales = row.get("销售额")
+    pay = row.get("派奖")
+    if pool in (None, ""):
+        return "奖池数据：未记录（该期抓取时官方字段没存）"
+    text = "奖池 %s 元" % pool
+    if sales not in (None, ""):
+        text += "，销售额 %s 元" % sales
+    if pay not in (None, ""):
+        text += "，派奖 %s 元" % pay
+    return text

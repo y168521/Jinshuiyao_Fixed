@@ -24,7 +24,17 @@ SYMBOLS = {
 
 # 从仪表盘目录回溯到项目根（模型/），再进 金水谣数据/stock/cache
 HERE = os.path.dirname(os.path.abspath(__file__))
-CACHE_DIRS = [
+_PROJECT_ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
+# JS-20261120：本机运行目录优先，旧同步树路径保留兜底
+try:
+    import sys as _sys
+    if _PROJECT_ROOT not in _sys.path:
+        _sys.path.insert(0, _PROJECT_ROOT)
+    from config.path_resolver import get_local_runtime_dir
+    _LOCAL_STOCK_CACHE = get_local_runtime_dir(os.path.join("cache", "stock"))
+except Exception:
+    _LOCAL_STOCK_CACHE = None
+CACHE_DIRS = ([_LOCAL_STOCK_CACHE] if _LOCAL_STOCK_CACHE else []) + [
     os.path.normpath(os.path.join(HERE, "..", "..", "金水谣数据", "stock", "cache")),
     os.path.normpath(os.path.join(HERE, "..", "金水谣数据", "stock", "cache")),
 ]

@@ -250,3 +250,70 @@ def clear(older_than_days=None):
             kept.append(e)
     _save_log(kept)
     return removed
+
+
+# ============================================================================
+# 购票实收 × 奖级判定 交叉校验（JS-20261127-02）
+# 真正的 1+1>2：用户实录的 payout 与系统判定的 prize_tier 从来没对过账。
+# 对账同时验证"规则真源对不对"和"用户录入对不对"，纯只读不改任何数据。
+# ============================================================================
+def cross_check_prize(predictions=None):
+    """按期号对账：购票实收 vs 系统判定奖级参考。
+
+    返回 list[{lot, period, 实收, 判定奖级, 参考奖金, 结论}]。
+    只报差异让人核对，绝不自动改任何一边的数。
+    """
+    from utils.lottery_prize import payout_reference
+
+    if predictions is None:
+        try:
+            import json
+            from config import PRED_CACHE
+            with open(PRED_CACHE, encoding="utf-8") as f:
+                predictions = json.load(f)
+        except Exception:
+            return []
+
+    # 按期号取系统判定的最高奖级（同一期可能有多注预测，取有奖的）
+    judged = {}
+    for p in predictions or []:
+        if not isinstance(p, dict) or not p.get("reviewed"):
+            continue
+        tier = p.get("prize_tier")
+        if not tier or p.get("prize_status") in (None, "lose", "error"):
+            continue
+        key = "%s|%s" % (p.get("lot"), p.get("period"))
+        prev = judged.get(key)
+        if prev is None:
+            judged[key] = p
+        else:
+            # 简单优先级：有固定奖金额的优先
+            if (p.get("prize_amount") or 0) > (prev.get("prize_amount") or 0):
+                judged[key] = p
+
+    out = []
+    for entry in load_log():
+        if not entry.get("purchased"):
+            continue
+        key = "%s|%s" % (entry.get("lot"), entry.get("period"))
+        p = judged.get(key)
+        actual = float(entry.get("payout") or 0)
+        if p is None:
+            if actual > 0:
+                out.append({"lot": entry.get("lot"), "period": entry.get("period"),
+                            "实收": actual, "判定奖级": None, "参考奖金": None,
+                            "结论": "你记了中奖但系统没判定记录，请核对期号/奖级"})
+            continue
+        ref = payout_reference(entry.get("lot"), p.get("prize_tier"),
+                               prizegrades=p.get("奖级明细"))
+        expect = ref.get("金额")
+        if expect is None:
+            concl = "浮动奖无真实奖池/注数，无法核对金额（奖级：%s）" % p.get("prize_tier")
+        elif abs(actual - float(expect)) <= max(1.0, float(expect) * 0.02):
+            concl = "一致"
+        else:
+            concl = "差异：实收%.2f vs 参考%.2f，请核对录入或奖级规则" % (actual, float(expect))
+        out.append({"lot": entry.get("lot"), "period": entry.get("period"),
+                    "实收": actual, "判定奖级": p.get("prize_tier"),
+                    "参考奖金": expect, "结论": concl})
+    return out

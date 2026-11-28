@@ -46,6 +46,20 @@ _NON_LLM_HINTS = (
     "video", "tts", "asr", "multimodal",
 )
 
+# ── 百炼免费候选允许清单（实时 /models ∩ 本清单，防误探付费烧钱）──
+# 只列确认有免费额度的文本对话模型；qwen3-* 官方上新会自动纳入（见 _is_free_candidate）。
+_DASHSCOPE_FREE_ALLOW = {
+    "qwen-plus", "qwen-turbo", "qwen-max", "qwen-long", "qwen-flash",
+    "qwen3-32b", "qwen3-max", "qwen3.7-plus",
+}
+_DASHSCOPE_FREE_PREFIX = ("qwen3-",)  # qwen3 系列文本模型官方多为免费额度
+# 质量分（用于排序，越高越优先探测）；未列出的给基础分
+_DASHSCOPE_FREE_SCORE = {
+    "qwen-max": 95, "qwen3-max": 94, "qwen3.7-plus": 92,
+    "qwen-plus": 90, "qwen-flash": 88, "qwen3-32b": 82,
+    "qwen-turbo": 75, "qwen-long": 70,
+}
+
 _DASHSCOPE_MODELS_URL = (
     "https://dashscope.aliyuncs.com/compatible-mode/v1/models")
 _DASHSCOPE_CHAT_URL = (
@@ -71,6 +85,45 @@ def _is_llm(model_id):
     if "/" in mid:  # 三方托管（kimi/xxx、glm/xxx 等）先排除，只匹配自有模型
         return False
     return not any(h in mid for h in _NON_LLM_HINTS)
+
+
+def _is_free_candidate(model_id):
+    """是否值得作为"免费候选"去探测（安全闸门：宁可漏，不可误探付费）。
+
+    命中条件：在允许清单内，或 qwen3- 文本前缀；同时必须排除多模态/实时/三方。
+    这样即便官网 /models 返回上百个模型，也只有确认免费的才进入探测，绝不误烧钱。
+    """
+    mid = (model_id or "").strip()
+    if not mid:
+        return False
+    low = mid.lower()
+    # 非对话 / 多模态 / 实时语音 / 三方托管 → 一律排除
+    if not _is_llm(mid):
+        return False
+    if any(x in low for x in ("vl", "omni", "realtime", "asr", "tts", "audio", "image")):
+        return False
+    if "/" in mid:
+        return False
+    if mid in _DASHSCOPE_FREE_ALLOW:
+        return True
+    return low.startswith(_DASHSCOPE_FREE_PREFIX)
+
+
+def _dashscope_free_score(model_id):
+    """免费候选质量分（越高越优先探测）。精确表优先，qwen3 系列按基础分。"""
+    return _DASHSCOPE_FREE_SCORE.get(model_id, 80 if model_id.startswith("qwen3-") else 60)
+
+
+def build_free_candidates(api_key, preferred=None, limit=_MAX_FULL_SCAN):
+    """实时 /models ∩ 免费允许清单，按质量降序返回候选（不含 preferred）。
+
+    官方上新 qwen3-* 免费模型会自动纳入；付费/多模态/三方一律不进候选，
+    从源头杜绝"全量探测误探付费模型烧钱"的历史缺陷。
+    """
+    live = list_llm_models(api_key)
+    free = [m for m in live if _is_free_candidate(m) and m != preferred]
+    free.sort(key=_dashscope_free_score, reverse=True)
+    return free[:limit]
 
 
 def list_llm_models(api_key, timeout=12):
@@ -138,15 +191,17 @@ def find_working_model(provider, api_key, preferred=None):
         remember_model(provider, preferred)
         return preferred
 
-    # 白名单并行
+    # 白名单并行（白名单本身也是确认有免费额度的模型）
     candidates = [m for m in DASHSCOPE_CANDIDATES if m != preferred]
     found = _probe_batch(api_key, candidates)
     if not found:
-        # 白名单全失败 → 全量列表探测（限数量）
-        all_models = list_llm_models(api_key)
-        rest = [m for m in all_models
-                if m not in candidates and m != preferred]
-        found = _probe_batch(api_key, rest[:_MAX_FULL_SCAN])
+        # 白名单全失败 → 实时免费候选（实时列表 ∩ 免费允许清单，按质量排序）。
+        # 【关键安全】绝不退回"全量列表探测"——那会把付费/多模态模型也探测一遍，
+        # 探测虽是小请求，但历史上曾因此误触发计费。只探确认免费的候选。
+        probed = {m for m in candidates if m in DASHSCOPE_CANDIDATES}
+        rest = [m for m in build_free_candidates(api_key, preferred=preferred)
+                if m not in probed and m != preferred]
+        found = _probe_batch(api_key, rest)
 
     with _cache_lock:
         _cache[provider] = (found, now)

@@ -4,7 +4,8 @@
 每次AI调用自动记录摘要、Token用量、耗时，写入JSONL文件。
 重启后数据不丢失，可供后续分析和知识提取使用。
 
-日志位置：金水谣数据/log/ai_conversations.jsonl
+日志位置：本机 %LOCALAPPDATA%/Jinshuiyao/runtime/log/ai_conversations.jsonl
+（JS-20261120 改为本机运行态，不进坚果云同步树；写入方与读取方共用 get_log_file() 单一真源）
 """
 
 import json
@@ -15,12 +16,21 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# 日志文件路径
-_LOG_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "金水谣数据", "log"
-)
-_LOG_FILE = os.path.join(_LOG_DIR, "ai_conversations.jsonl")
+# 日志文件路径（单一真源：写入方与 auto_knowledge 读取方共用）
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def get_log_file():
+    """返回对话流水路径（唯一真源）。优先本机运行目录，异常时退回项目内。"""
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        log_dir = get_local_runtime_dir("log")
+    except Exception:
+        log_dir = os.path.join(_PROJECT_ROOT, "金水谣数据", "log")
+    return os.path.join(log_dir, "ai_conversations.jsonl")
+
+
+_LOG_FILE = get_log_file()
 
 # 写入锁（线程安全）
 _write_lock = threading.Lock()

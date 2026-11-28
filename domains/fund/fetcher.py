@@ -97,7 +97,14 @@ class FundFetcher:
         Args:
             cache_dir: 缓存目录路径
         """
-        self.cache_dir = cache_dir or os.path.join("金水谣数据", "fund", "cache")
+        if cache_dir is None:
+            # JS-20261120：缓存写到本机运行目录，不进坚果云同步树
+            try:
+                from config.path_resolver import get_local_runtime_dir
+                cache_dir = get_local_runtime_dir(os.path.join("cache", "fund"))
+            except Exception:
+                cache_dir = os.path.join("金水谣数据", "fund", "cache")
+        self.cache_dir = cache_dir
         self._cache = FundCache(self.cache_dir)
         self._ak = None
         self._has_akshare = False

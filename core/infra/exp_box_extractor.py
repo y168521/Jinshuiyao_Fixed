@@ -37,11 +37,19 @@ _EXPERIENCE_KEYWORDS = [
 ]
 
 # 已处理标记文件（记录上次处理到第几行）
-_PROCESSED_MARKER = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "金水谣数据", "log", ".kb_last_processed_line"
-)
+# JS-20261120：流水 ai_conversations.jsonl 已移到本机，其行号进度标记必须同进同退，
+# 否则新电脑流水为空但标记仍是旧大行号 → 知识提取静默停摆。故标记也移到本机。
+try:
+    from config.path_resolver import get_local_runtime_dir
+    _RUNTIME_LOG_DIR = get_local_runtime_dir("log")
+except Exception:
+    _RUNTIME_LOG_DIR = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "金水谣数据", "log")
 
+_PROCESSED_MARKER = os.path.join(_RUNTIME_LOG_DIR, ".kb_last_processed_line")
+
+# 经验收集箱是数据真源（跨电脑共享经验），仍留在同步树，不动
 _EXPERIENCE_BOX_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "金水谣数据", "log", "经验收集箱.md"

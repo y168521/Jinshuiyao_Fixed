@@ -76,32 +76,16 @@ function Push-Pending {
     }
 }
 
-# 1) Pull remote first (laptop may have pushed).
-#    Stash unstaged changes if any (pull --rebase refuses otherwise), restore after.
-#    JS-20260924-22 修复：检查 stash pop 返回码，冲突时 drop stash 并中止，避免把冲突标记提交入库。
-git stash push -u -m "auto-sync-tmp" 2>&1 | Out-Null
-$hasStash = $LASTEXITCODE -eq 0
-git -c core.quotepath=false pull --rebase origin master 2>&1 | Out-Null
-$pullOk = $LASTEXITCODE -eq 0
-if (-not $pullOk) {
-    # pull 失败，先恢复本地改动再退出
-    if ($hasStash) { git stash pop 2>&1 | Out-Null }
-    Log "pull failed (conflict or offline), skip"
-    Notify "拉取 GitHub 最新代码失败（断网或冲突），本次跳过同步。请检查网络，或找 AI 帮忙看。"
-    exit 1
-}
-# pull 成功，恢复 stash
-if ($hasStash) {
-    git stash pop 2>&1 | Out-Null
-    $popOk = $LASTEXITCODE -eq 0
-    if (-not $popOk) {
-        # stash pop 冲突：清理 stash 栈，通知用户人工处理
-        git stash drop 2>&1 | Out-Null
-        Log "stash pop conflict, dropped stash, skip sync"
-        Notify "自动同步时本地改动与远程代码冲突，已暂存到 stash 并跳过本次同步。请手动处理冲突后重试。"
-        exit 1
-    }
-}
+# 1) Fetch remote first (laptop may have pushed).
+#    JS-20261128-12 根治「stash 吞改动」：旧逻辑 git stash push -u 把所有未提交改动
+#    （含新建文件）藏起来 → pull --rebase → stash pop；pop 一旦冲突，脚本直接
+#    git stash drop 把改动扔掉，工作区回到 HEAD 旧版——2026-11-28 实证吞掉 21 天
+#    未提交改动（用户反复看到"改了没变化"），靠检查点 refs/checkpoints/* 才救回。
+#    新原则（开源 git-rebase-sync.sh 同款思路）：改动先落地成 commit，再同步，全程零手写 stash。
+#    fetch 只更新 origin/master 指针，不碰工作区，任何情况下都安全；
+#    pull --rebase 延后到 4.5 步（本地 commit 之后再同步）。
+git -c core.quotepath=false fetch origin master 2>&1 | Out-Null
+Log "fetch done; pull --rebase deferred to after local commit (zero-stash policy)"
 
 # 2) Collect changed source/doc paths (exclude runtime data)
 $rows = git -c core.quotepath=false status --porcelain 2>$null | Where-Object { $_ -and $_.Length -gt 3 }
@@ -154,6 +138,9 @@ if ($candidates.Count -gt 0) {
             if ($_py) {
                 & $_py "$Repo/utils/alert_hub.py" CRITICAL "自动同步" "缺留痕已跳过本次提交（改动滞留、未推送）" "补交接中心/总索引/经验箱当日登记" 2>&1 | Out-Null
             }
+            # JS-20261128-12：缺留痕跳过 commit 前，也要补推已有本地提交——
+            # 不能因为留痕没补，连已落库的提交都滞留不推送。
+            Push-Pending
             exit 0
         }
         $commitOut = git commit -m "auto-sync: automatic sync $(Get-Date -Format 'yyyy-MM-dd HH:mm')" 2>&1 | Out-String
@@ -199,6 +186,24 @@ if ($candidates.Count -gt 0) {
 } else {
     Log "no source changes, skip"
     Push-Pending
+}
+
+# 4.5) 同步远端（JS-20261128-12：零手写 stash 收尾）——走到这里时：
+#      · 源码改动要么已 commit（工作区只剩运行时噪音文件）；
+#      · 要么因缺留痕被原样保留（上一分支已 exit，绝不动工作区）。
+#      远端有新提交时才 pull --rebase；autoStash 让 git 自己处理"噪音文件挡 rebase"，
+#      冲突时 autostash 的 stash 由 git 保留在栈里（脚本绝不 drop），rebase --abort 兜底。
+$behind = git rev-list --count HEAD..origin/master 2>$null
+if ($behind -and ([int]($behind | Select-Object -First 1)) -gt 0) {
+    git -c rebase.autoStash=true -c core.quotepath=false pull --rebase origin master 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        git rebase --abort 2>&1 | Out-Null
+        Log "pull --rebase failed/conflict: aborted, local state untouched, retry next cycle"
+        Notify "同步远端时遇到冲突，已恢复原状，本地改动完好，下个周期自动重试。"
+    } else {
+        Log ("pull --rebase ok, behind=" + ($behind | Select-Object -First 1))
+        Push-Pending
+    }
 }
 
 # 5) 顺带刷新 Obsidian vault(金水谣活文档 -> vault 副本, 只读联动)

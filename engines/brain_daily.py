@@ -331,6 +331,18 @@ def gen_daily_report(date=None):
         lines.append("")
         lines.append("> 这份日报由系统自动生成：今天的玩法健康度、自动调整结论、AI 复盘总结。")
         lines.append("")
+        # JS-20261127-02：日报原本只讲命中不讲钱，会强化"命中率错觉"。
+        # 补一句官方返奖率的钱视角——它对所有号码一视同仁，不进选号逻辑。
+        try:
+            from utils.purchase_log import official_payout_ratio
+            r = official_payout_ratio("双色球")
+            if r:
+                lines.append("> 钱的视角：官方返奖率约 %.0f%%（每投100元长期约返%.0f元）。"
+                             "这是规则定死的，选号方式改不了它；日报下面的命中数只是描述，不代表赚钱。"
+                             % (r * 100, r * 100))
+                lines.append("")
+        except Exception:
+            pass
         if not stats:
             lines.append("暂无复盘数据，明天再来。")
         for lot in sorted(stats.keys()):

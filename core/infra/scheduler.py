@@ -699,8 +699,10 @@ class JinshuiyaoScheduler(TaskScheduler):
             logger.error("[数据维护] 错误日志清理失败: %s", e)
 
         # 3) 清理备份文件（保留最近5个）
+        # JS-20261120：备份已改到本机运行目录，清理路径同步改，否则会扫同步树旧残留
         try:
-            backup_dir = os.path.join("金水谣数据", "backups")
+            from config.path_resolver import get_local_runtime_dir
+            backup_dir = get_local_runtime_dir("backups")
             if os.path.isdir(backup_dir):
                 backups = sorted(
                     glob.glob(os.path.join(backup_dir, "jinshuiyao_backup_*.zip")),
@@ -807,13 +809,18 @@ class JinshuiyaoScheduler(TaskScheduler):
             logger.debug("[文件清理] 离线队列清理异常: %s", e)
 
         # 4) 确保必要目录存在
+        # JS-20261120：缓存目录已改到本机，不再在同步树创建（log/lot_data 仍需保留）
         required_dirs = [
             os.path.join(project_root, "金水谣数据", "log"),
             os.path.join(project_root, "金水谣数据", "log", "err_log"),
             os.path.join(project_root, "金水谣数据", "lot_data"),
-            os.path.join(project_root, "金水谣数据", "stock", "cache"),
-            os.path.join(project_root, "金水谣数据", "fund", "cache"),
         ]
+        try:
+            from config.path_resolver import get_local_runtime_dir
+            required_dirs.append(get_local_runtime_dir(os.path.join("cache", "stock")))
+            required_dirs.append(get_local_runtime_dir(os.path.join("cache", "fund")))
+        except Exception:
+            pass
         for d in required_dirs:
             os.makedirs(d, exist_ok=True)
 

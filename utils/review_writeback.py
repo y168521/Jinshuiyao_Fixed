@@ -28,7 +28,13 @@ pred["reviewed"]（同类项全量为零）。
 # prize_tier / prize_status：官方奖级判定结果（JS-20260924-34），与 hits（号码重合数）
 # 是两套并存口径 —— hits 供学习与既有统计，prize_tier 才是「官方到底中奖没有」。
 REVIEW_FIELDS = ("actual", "draw_date", "reviewed", "hits", "hit_type", "coverage",
-                 "prize_tier", "prize_status")
+                 "prize_tier", "prize_status", "prize_amount", "prize_amount_status")
+
+# 奖金金额口径（JS-20261127-02）：固定奖可确定性落库；浮动奖(一/二等奖)必须
+# 有真实奖池+中奖注数才能算到手金额，拿不到就写 None + "未知"，
+# 绝不用规则里的 min 下限冒充真实金额（那是"看起来有数其实假的"）。
+PRIZE_AMOUNT_UNKNOWN = "未知-浮动奖需真实奖池与中奖注数"
+PRIZE_AMOUNT_FIXED = "固定奖-官方规则确定"
 
 # 官方奖级判定失败时的兜底状态（区别于「未中奖」——规则读不到 ≠ 没中奖）
 PRIZE_STATUS_ERROR = "error"
@@ -94,4 +100,13 @@ def _stamp_official_prize(pred, actual):
         return pred
     pred["prize_tier"] = res.get("tier")
     pred["prize_status"] = res.get("status") or PRIZE_STATUS_ERROR
+    # JS-20261127-02：把判定结果里已有的 prize 存下来，不再丢。
+    # 固定奖（数字）→ 真存；浮动奖（字符串"浮动"）→ None+未知，不编金额。
+    prize = res.get("prize")
+    if isinstance(prize, (int, float)):
+        pred["prize_amount"] = prize
+        pred["prize_amount_status"] = PRIZE_AMOUNT_FIXED
+    else:
+        pred["prize_amount"] = None
+        pred["prize_amount_status"] = PRIZE_AMOUNT_UNKNOWN
     return pred

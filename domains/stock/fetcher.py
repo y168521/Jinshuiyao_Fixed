@@ -23,7 +23,14 @@ class StockFetcher:
     """
 
     def __init__(self, cache_dir=None):
-        self.cache_dir = cache_dir or os.path.join("金水谣数据", "stock", "cache")
+        if cache_dir is None:
+            # JS-20261120：缓存写到本机运行目录，不进坚果云同步树
+            try:
+                from config.path_resolver import get_local_runtime_dir
+                cache_dir = get_local_runtime_dir(os.path.join("cache", "stock"))
+            except Exception:
+                cache_dir = os.path.join("金水谣数据", "stock", "cache")
+        self.cache_dir = cache_dir
         os.makedirs(self.cache_dir, exist_ok=True)
         self._ak = None
         self._has_akshare = False

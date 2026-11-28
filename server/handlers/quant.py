@@ -9,7 +9,13 @@ from datetime import datetime
 from utils.safe_json import safe_write_json
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CACHE_DIRS = [
+# JS-20261120：本机运行目录优先，旧同步树路径保留兜底
+try:
+    from config.path_resolver import get_local_runtime_dir
+    _LOCAL_STOCK_CACHE = get_local_runtime_dir(os.path.join("cache", "stock"))
+except Exception:
+    _LOCAL_STOCK_CACHE = None
+CACHE_DIRS = ([_LOCAL_STOCK_CACHE] if _LOCAL_STOCK_CACHE else []) + [
     os.path.join(HERE, "stockcache"),
     os.path.join(HERE, "金水谣数据", "stock", "cache"),
 ]

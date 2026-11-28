@@ -25,6 +25,8 @@ _lock = threading.Lock()
 _cfg_cache = None
 _cfg_mtime = 0
 _free_cfgs_cache = None
+_free_cfgs_mtime = None
+_FREE_POOL_PATH = os.path.join(_PROJECT_ROOT, "config", "free_models.json")
 
 
 def _load_cfg():
@@ -51,11 +53,26 @@ def _load_cfg():
     return c
 
 
+def _free_config_mtime():
+    """免费池配置的 mtime（供缓存失效判定；缺失返回 0）。测试可 mock 此函数。"""
+    try:
+        return os.path.getmtime(_FREE_POOL_PATH)
+    except Exception:
+        return 0
+
+
 def _free_cfgs():
-    global _free_cfgs_cache
-    if _free_cfgs_cache is None:
+    """按 free_models.json 的 mtime 失效缓存。
+
+    【为什么】每日 sync 重写配置后，旧实现缓存永不失效，路由要重启才认新模型。
+    现在同进程内 mtime 一变就重新加载，即时跟进官网免费模型变化。
+    """
+    global _free_cfgs_cache, _free_cfgs_mtime
+    mtime = _free_config_mtime()
+    if _free_cfgs_cache is None or mtime != _free_cfgs_mtime:
         from core.ai.free_model_pool import get_free_provider_cfgs
         _free_cfgs_cache = get_free_provider_cfgs()
+        _free_cfgs_mtime = mtime
     return _free_cfgs_cache
 
 

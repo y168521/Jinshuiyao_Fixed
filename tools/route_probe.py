@@ -265,7 +265,6 @@ def _build_c():
 # ===========================================================================
 def _build_d():
     def d1():
-        p = _data("knowledge") + ".json" if False else None
         # 知识库文件用项目根下 knowledge/mirofish_db.json? 实际上知识库位于仓库根
         p = os.path.join(PROJECT_ROOT, "knowledge", "mirofish_db.json")
         return _file_ok(p), ("知识库文件就位" if os.path.isfile(p) else f"缺 {p}")

@@ -531,8 +531,14 @@ class FundProfileFetcher(_ProfileCacheMixin):
 
     def __init__(self, cache_dir: Optional[str] = None, timeout: int = 15,
                  delay: float = 0.6, retries: int = 2, enabled: bool = True):
-        self.cache_dir = cache_dir or os.path.join(
-            _SCRIPT_DIR, "金水谣数据", "fund", "cache")
+        if cache_dir is None:
+            # JS-20261120：缓存写到本机运行目录，不进坚果云同步树
+            try:
+                from config.path_resolver import get_local_runtime_dir
+                cache_dir = get_local_runtime_dir(os.path.join("cache", "fund"))
+            except Exception:
+                cache_dir = os.path.join(_SCRIPT_DIR, "金水谣数据", "fund", "cache")
+        self.cache_dir = cache_dir
         os.makedirs(self.cache_dir, exist_ok=True)
         self.timeout = timeout
         self.delay = delay

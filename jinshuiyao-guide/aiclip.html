@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI剪辑工具 · 本地素材上传</title>
+<style>
+  :root{
+    --deep:#0B1A2F; --card-bg:#162840; --ink:#E8ECF1; --gold:#C9A96E;
+    --ice:#5BC0DE; --jade:#2D8B7E; --copper:#C8755A;
+    --ink-dim:rgba(232,236,241,.55); --ink-mid:rgba(232,236,241,.7);
+    --gold-soft:rgba(201,169,110,.12); --gold-border:rgba(201,169,110,.18);
+    --ice-soft:rgba(91,192,222,.12); --jade-soft:rgba(45,139,126,.14);
+    --shadow:0 8px 32px rgba(0,0,0,.25); --shadow-gold:0 4px 24px rgba(201,169,110,.15);
+    --radius-lg:20px; --radius-md:14px; --radius-sm:10px;
+    --font:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:var(--font);background:var(--deep);color:var(--ink);line-height:1.7;
+    -webkit-font-smoothing:antialiased;min-height:100vh}
+  body::before{content:'';position:fixed;top:-200px;left:50%;transform:translateX(-50%);
+    width:900px;height:500px;background:radial-gradient(circle,rgba(201,169,110,.15),transparent 70%);
+    pointer-events:none;z-index:0}
+  .wrap{max-width:1040px;margin:0 auto;padding:28px 20px 60px;position:relative;z-index:1}
+
+  .hero{background:linear-gradient(135deg,#0d2137 0%,#0B1A2F 50%,#102a45 100%);
+    border:1px solid var(--gold-border);border-radius:var(--radius-lg);padding:38px 34px;
+    box-shadow:var(--shadow-gold),var(--shadow);position:relative;overflow:hidden}
+  .hero h1{font-size:27px;letter-spacing:1.5px;margin-bottom:12px;color:var(--gold)}
+  .hero p{font-size:15px;color:var(--ink-mid);max-width:720px;line-height:1.85}
+  .hero .tag{display:inline-block;margin-top:16px;background:var(--jade-soft);
+    border:1px solid rgba(45,139,126,.35);padding:8px 16px;border-radius:999px;
+    font-size:13px;color:#7fd4c4;font-weight:500}
+
+  .back{display:inline-flex;align-items:center;gap:6px;color:var(--gold);
+    text-decoration:none;font-size:14px;margin-bottom:16px;transition:.2s}
+  .back:hover{color:#e8cf9a}
+
+  .sec{margin-top:34px}
+  .sec-title{font-size:19px;display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .sec-title .dot{width:9px;height:9px;border-radius:3px;background:var(--gold);
+    box-shadow:0 0 10px rgba(201,169,110,.4)}
+  .sec-sub{color:var(--ink-dim);font-size:13.5px;margin:0 0 16px 19px}
+
+  /* 上传拖拽区 */
+  .drop{background:var(--card-bg);border:2px dashed var(--gold-border);
+    border-radius:var(--radius-lg);padding:46px 30px;text-align:center;
+    transition:.25s;cursor:pointer;box-shadow:var(--shadow)}
+  .drop:hover,.drop.drag{border-color:var(--gold);background:#1a304d}
+  .drop .up-ico{font-size:52px;margin-bottom:14px;line-height:1}
+  .drop h3{font-size:18px;margin-bottom:8px;color:var(--ink)}
+  .drop p{color:var(--ink-dim);font-size:13.5px}
+  .drop .pick{display:inline-block;margin-top:18px;background:var(--gold);color:#1a1305;
+    font-weight:700;font-size:14.5px;padding:11px 26px;border-radius:999px;transition:.2s}
+  .drop:hover .pick{background:#e0c288;transform:translateY(-2px)}
+  #fileInput{display:none}
+
+  /* 格式说明行 */
+  .fmt-note{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .fmt-note span{background:var(--ice-soft);border:1px solid rgba(91,192,222,.2);
+    color:#a9dff0;font-size:12px;padding:4px 12px;border-radius:999px}
+
+  /* 上传任务列表 */
+  .tasks{margin-top:18px;display:flex;flex-direction:column;gap:12px}
+  .task{background:var(--card-bg);border:1px solid var(--gold-border);
+    border-radius:var(--radius-md);padding:16px 18px;box-shadow:var(--shadow)}
+  .task-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+  .task-name{font-size:14.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .task-status{font-size:12.5px;flex-shrink:0;padding:3px 11px;border-radius:999px}
+  .st-upload{background:var(--ice-soft);color:#a9dff0}
+  .st-done{background:var(--jade-soft);color:#7fd4c4}
+  .st-err{background:rgba(200,117,90,.14);color:#e6a48e}
+  .bar{height:7px;background:rgba(255,255,255,.07);border-radius:999px;overflow:hidden}
+  .bar-in{height:100%;width:0;background:linear-gradient(90deg,var(--ice),var(--gold));
+    border-radius:999px;transition:width .2s}
+
+  /* 素材库 */
+  .lib-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+  .status-pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;
+    padding:5px 13px;border-radius:999px;background:var(--jade-soft);color:#7fd4c4}
+  .status-pill.warn{background:rgba(200,117,90,.14);color:#e6a48e}
+  .status-pill .led{width:7px;height:7px;border-radius:50%;background:#7fd4c4;box-shadow:0 0 8px #7fd4c4}
+  .status-pill.warn .led{background:#e6a48e;box-shadow:0 0 8px #e6a48e}
+  .path-txt{font-size:12px;color:var(--ink-dim);word-break:break-all}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:14px}
+  .mat{background:var(--card-bg);border:1px solid var(--gold-border);
+    border-radius:var(--radius-md);padding:16px;box-shadow:var(--shadow);position:relative}
+  .mat .kind{font-size:30px;margin-bottom:10px}
+  .mat .mname{font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mat .msize{font-size:12px;color:var(--ink-dim);margin-top:3px}
+  .mat .del{position:absolute;top:10px;right:10px;background:rgba(200,117,90,.12);
+    border:1px solid rgba(200,117,90,.3);color:#e6a48e;border-radius:8px;
+    font-size:12.5px;padding:5px 12px;cursor:pointer;transition:.2s;font-family:var(--font)}
+  .mat .del:hover{background:rgba(200,117,90,.25)}
+  .mat .del[data-armed]{background:rgba(200,117,90,.32);border-color:rgba(200,117,90,.6);color:#fff}
+  .empty{text-align:center;padding:40px;color:var(--ink-dim);font-size:14px;
+    border:1px dashed var(--gold-border);border-radius:var(--radius-md)}
+
+  /* 第三步 · 出方案表单 */
+  .form{background:var(--card-bg);border:1px solid var(--gold-border);border-radius:var(--radius-lg);
+    padding:22px 24px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:14px}
+  .form label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-mid)}
+  .form textarea,.form input{width:100%;background:rgba(255,255,255,.04);border:1px solid var(--gold-border);
+    border-radius:var(--radius-sm);color:var(--ink);font-family:var(--font);font-size:14px;
+    padding:10px 13px;resize:vertical;outline:none;transition:.2s}
+  .form textarea:focus,.form input:focus{border-color:var(--gold);background:rgba(255,255,255,.07)}
+  .form textarea::placeholder,.form input::placeholder{color:rgba(232,236,241,.32)}
+  .aspects{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:13.5px;color:var(--ink-mid)}
+  .chk{flex-direction:row!important;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+  .chk input{width:auto;accent-color:var(--gold)}
+  .primary{align-self:flex-start;background:var(--gold);color:#1a1305;border:none;font-weight:700;
+    font-size:14.5px;padding:11px 28px;border-radius:999px;cursor:pointer;font-family:var(--font);transition:.2s}
+  .primary:hover{background:#e0c288;transform:translateY(-1px)}
+  .primary:disabled{opacity:.55;cursor:not-allowed;transform:none}
+
+  .slip{background:#0e1f33;border:1px solid var(--gold-border);border-radius:var(--radius-md);
+    padding:20px 22px;font-family:var(--font);font-size:13.5px;line-height:1.9;color:var(--ink-mid);
+    white-space:pre-wrap;word-break:break-word;margin-top:14px;max-height:420px;overflow:auto}
+  .slip-actions{display:none;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+  .hint{font-size:12.5px;color:var(--ink-dim);flex:1;min-width:200px}
+
+  /* 画面分段：小图 + 产品名输入 */
+  .scenes{background:#0e1f33;border:1px solid var(--gold-border);border-radius:var(--radius-md);
+    padding:16px 18px;margin-top:14px}
+  .scenes-head b{font-size:14px;color:var(--gold)}
+  .scenes-head .hint{display:block;margin:5px 0 12px}
+  .scenes-list{display:flex;gap:12px;flex-wrap:wrap}
+  .scene-item{width:132px;background:rgba(255,255,255,.04);border:1px solid var(--gold-border);
+    border-radius:var(--radius-sm);padding:8px;text-align:center}
+  .scene-item img{width:100%;height:190px;object-fit:cover;border-radius:6px;background:#000;display:block}
+  .scene-item .seg{font-size:11.5px;color:var(--ink-dim);margin:6px 0 4px}
+  .scene-item input{width:100%;box-sizing:border-box;padding:6px;font-size:12.5px;
+    border:1px solid var(--gold-border);border-radius:6px;background:#132a44;color:var(--ink)}
+  .scenes-foot{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}
+  .scenes-foot button{cursor:pointer;background:var(--gold);color:#1a2733;border:none;
+    border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600}
+
+  .film{background:var(--card-bg);border:1px solid var(--gold-border);border-radius:var(--radius-md);
+    padding:12px;box-shadow:var(--shadow);overflow:hidden}
+  .film video{width:100%;border-radius:var(--radius-sm);background:#000;display:block}
+  .film .fname{font-size:12.5px;color:var(--ink);margin-top:9px;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .film .fsize{font-size:11.5px;color:var(--ink-dim);margin-top:2px}
+  .film .fbadge{display:inline-block;margin-top:8px;font-size:11.5px;padding:3px 10px;
+    border-radius:999px;background:var(--jade-soft);color:#7fd4c4;border:1px solid rgba(45,139,126,.3)}
+  .film .dl{display:inline-block;margin-top:8px;margin-left:8px;font-size:11.5px;padding:3px 10px;
+    border-radius:999px;background:var(--gold-soft);color:var(--gold);border:1px solid var(--gold-border);
+    text-decoration:none;transition:.2s}
+  .film .dl:hover{background:rgba(201,169,110,.22)}
+
+  .note{margin-top:34px;background:var(--gold-soft);border:1px solid var(--gold-border);
+    border-radius:var(--radius-md);padding:18px 22px;font-size:13.5px;color:var(--ink-mid);line-height:1.85}
+  .note b{color:var(--gold)}
+
+  .toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%) translateY(100px);
+    background:var(--card-bg);border:1px solid var(--gold-border);color:var(--ink);
+    padding:13px 26px;border-radius:999px;box-shadow:var(--shadow);font-size:14px;
+    opacity:0;transition:.3s;z-index:99}
+  .toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+
+  /* 想法主框加大，让"一个框说清"这件事一眼可见 */
+  #idea{min-height:92px;font-size:15px;line-height:1.8}
+  .lead{font-size:12.5px;color:var(--ink-dim);margin-top:-2px}
+  .lead b{color:var(--gold)}
+
+  /* 更多设置折叠 */
+  details.more{background:var(--card-bg);border:1px solid var(--gold-border);
+    border-radius:var(--radius-md);padding:12px 18px;margin-top:2px}
+  details.more summary{cursor:pointer;font-size:13.5px;color:var(--gold);
+    list-style:none;user-select:none}
+  details.more summary::-webkit-details-marker{display:none}
+  details.more summary::before{content:'▸ ';display:inline-block;transition:.2s}
+  details.more[open] summary::before{transform:rotate(90deg)}
+  .more-body{display:flex;flex-direction:column;gap:14px;margin-top:16px}
+  .auto-hint{font-size:12.5px;color:#7fd4c4;background:var(--jade-soft);
+    border:1px solid rgba(45,139,126,.3);border-radius:var(--radius-sm);padding:8px 12px}
+
+  /* 出片进度：阶段 + 进度条 + 时间 + 心跳 */
+  .prog{display:none;background:#0e1f33;border:1px solid var(--gold-border);
+    border-radius:var(--radius-md);padding:18px 20px;margin-top:16px}
+  .prog.show{display:block}
+  .prog-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .prog-stage{font-size:15px;color:var(--ink);font-weight:600}
+  .prog-pct{font-size:20px;color:var(--gold);font-weight:700;font-variant-numeric:tabular-nums}
+  .prog-bar{height:12px;background:rgba(255,255,255,.07);border-radius:999px;
+    overflow:hidden;margin:14px 0 10px}
+  .prog-bar-in{height:100%;width:0;background:linear-gradient(90deg,var(--jade),var(--gold));
+    border-radius:999px;transition:width .5s ease}
+  .prog-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+    font-size:13px;color:var(--ink-mid)}
+  .heartbeat{display:inline-flex;align-items:center;gap:7px;font-size:13px}
+  .heartbeat .led{width:9px;height:9px;border-radius:50%;background:#7fd4c4;
+    box-shadow:0 0 9px #7fd4c4;animation:pulse 1.4s infinite}
+  .heartbeat.still{color:#e6a48e}
+  .heartbeat.still .led{background:#e6a48e;box-shadow:0 0 9px #e6a48e;animation:none}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .prog-times{font-variant-numeric:tabular-nums}
+
+  /* 方案回看 */
+  .recall{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}
+  .recall select{flex:1;min-width:220px;background:rgba(255,255,255,.04);
+    border:1px solid var(--gold-border);border-radius:var(--radius-sm);color:var(--ink);
+    font-family:var(--font);font-size:13px;padding:9px 12px;outline:none}
+  .mini{background:transparent;border:1px solid var(--gold-border);color:var(--gold);
+    font-family:var(--font);font-size:12.5px;padding:8px 16px;border-radius:999px;
+    cursor:pointer;transition:.2s}
+  .mini:hover{background:var(--gold-soft)}
+  .mini.danger{border-color:rgba(200,117,90,.4);color:#e6a48e}
+  .mini.danger:hover{background:rgba(200,117,90,.14)}
+
+  /* 词表编辑 */
+  .hw-row{display:flex;gap:10px;margin-bottom:8px;align-items:center}
+  .hw-row input{flex:1;min-width:0;background:rgba(255,255,255,.04);
+    border:1px solid var(--gold-border);border-radius:var(--radius-sm);color:var(--ink);
+    font-family:var(--font);font-size:13px;padding:8px 11px;outline:none}
+  .hw-row .x{background:transparent;border:1px solid rgba(200,117,90,.35);
+    color:#e6a48e;border-radius:8px;padding:7px 12px;cursor:pointer;font-family:var(--font)}
+  .hw-tip{font-size:12.5px;color:var(--ink-dim);line-height:1.8;margin-bottom:12px}
+  .hw-arrow{color:var(--gold);font-size:14px}
+
+  /* 成片删除 */
+  .film .fdel{display:inline-block;margin-top:8px;margin-left:8px;font-size:11.5px;
+    padding:3px 10px;border-radius:999px;background:rgba(200,117,90,.12);
+    border:1px solid rgba(200,117,90,.3);color:#e6a48e;cursor:pointer;
+    font-family:var(--font);transition:.2s}
+  .film .fdel:hover{background:rgba(200,117,90,.25)}
+  .film .fdel[data-armed]{background:rgba(200,117,90,.34);border-color:rgba(200,117,90,.65);color:#fff}
+
+  @media(max-width:640px){
+    .hero{padding:28px 22px}.hero h1{font-size:23px}
+    .drop{padding:36px 18px}.grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← 返回门户</a>
+
+  <div class="hero">
+    <h1>🎬 AI剪辑工具 · 本地素材库</h1>
+    <p>把你拍好的店铺产品视频传进来，供 AI 剪辑使用。文件只存放在你这台电脑的本机素材库，
+       <b style="color:var(--gold)">全程不经过坚果云、不占同步流量</b>。原视频不会被移动或删除，随便传。</p>
+    <span class="tag">✅ 本机保存 · 隐私安全 · 省心省力</span>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title"><span class="dot"></span>第一步 · 上传视频</div>
+    <p class="sec-sub">点下面的按钮选文件，或把视频直接拖进这个框，可以一次选多个。</p>
+    <div class="drop" id="drop">
+      <div class="up-ico">📁</div>
+      <h3>把视频拖到这里，或点击选择</h3>
+      <p>支持视频 / 图片 / 音频，大文件也可以（分片上传不卡顿）</p>
+      <span class="pick">选择本地文件</span>
+      <input type="file" id="fileInput" multiple
+             accept="video/*,image/*,audio/*,.mp4,.mov,.avi,.mkv,.flv,.wmv,.webm,.m4v,.jpg,.jpeg,.png,.webp,.mp3,.wav,.m4a">
+    </div>
+    <div class="fmt-note">
+      <span>🎥 视频 mp4 / mov / avi / mkv</span>
+      <span>🖼️ 图片 jpg / png / webp</span>
+      <span>🎵 音频 mp3 / wav / m4a</span>
+    </div>
+    <div class="tasks" id="tasks"></div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title"><span class="dot"></span>第二步 · 我的素材库</div>
+    <p class="sec-sub">已经传进来的素材都在这里，剪辑时会从这里挑选。删掉的素材会移入本机回收站，后悔能找回。</p>
+    <div class="lib-meta">
+      <span class="status-pill" id="syncStatus"><span class="led"></span><span id="syncText">正在检查保存位置…</span></span>
+      <span class="path-txt" id="libPath"></span>
+    </div>
+    <div class="grid" id="grid"><div class="empty">还没有素材，先上传几条店铺视频吧 ↑</div></div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title"><span class="dot"></span>第三步 · 说一句话，出小纸条（先看方案，不乱剪）</div>
+    <p class="sec-sub">把你想说的<b style="color:var(--gold)">一整段话写进一个框</b>就行，价格、送货、店名这些它会自己读出来。
+      导出的形状也会按你拍的视频自动匹配。这一步<span style="color:var(--gold)">不会剪任何东西</span>，看完不满意可以不点头。</p>
+    <div class="form">
+      <label>你想说什么 / 这东西好在哪
+        <textarea id="idea" rows="3" placeholder="想到什么写什么，一整段都行。例：今天新到的货，批发价，品种齐全，支持送货上门，想了解随时问我"></textarea>
+      </label>
+      <p class="lead">写多长都行，它会<b>自己读出要求</b>、自动把太密的字幕合并好，不用你拆成一条条填。</p>
+      <button class="primary" id="btnPlan">出小纸条（不动刀）</button>
+
+      <details class="more" id="moreBox">
+        <summary>更多设置（一般不用填）</summary>
+        <div class="more-body">
+          <div class="auto-hint" id="autoHint">✅ 画幅默认「自动匹配」：你拍的是竖屏就出竖屏、横屏就出横屏，不用管。</div>
+          <div class="aspects">
+            <label class="chk"><input type="checkbox" id="aspectAuto" checked> 自动匹配（推荐）</label>
+          </div>
+          <div class="aspects" id="aspectManual">
+            <span>想自己指定就勾：</span>
+            <label class="chk"><input type="checkbox" value="9:16"> 9:16 竖屏（抖音/视频号/快手）</label>
+            <label class="chk"><input type="checkbox" value="16:9"> 16:9 横屏</label>
+            <label class="chk"><input type="checkbox" value="1:1"> 1:1 方图（朋友圈）</label>
+          </div>
+          <div class="auto-hint">✅ 智能优化（推荐，默认开）：先看素材亮度和音量，再轻轻调。绝不把参数拉满、也不会乱加滤镜；理由会写在小纸条上，不想要就勾掉。</div>
+          <label class="chk"><input type="checkbox" id="enhanceOn" checked> 智能优化：画面通透一点、声音调到听得清</label>
+          <div class="auto-hint">🎙 配音（默认关）：打开后用你自己写的那句话生成旁白，开头稍快、结尾放稳；原声自动压低让路，方便你后期加音乐。需要联网，没网会告诉你、视频照常出。</div>
+          <label class="chk"><input type="checkbox" id="voiceOn"> AI 配音：把我写的话读出来</label>
+          <label class="chk" id="voiceChoice" style="display:none;margin-left:18px">
+            音色：
+            <select id="voiceName">
+              <option>晓晓（温暖女声）</option>
+              <option>云希（稳重男声）</option>
+            </select>
+          </label>
+          <label>更多卖点（用逗号隔开，可不填）
+            <input id="points" placeholder="例：可以试吃，支持送货，老顾客多">
+          </label>
+          <label>产品名（可不填）
+            <input id="product" placeholder="例：自家招牌产品名">
+          </label>
+          <label>店名 / 电话（选填，放片尾 2 秒）
+            <input id="contact" placeholder="例：XX食品店 138-0000-0000；不填就什么都不加">
+          </label>
+          <div class="auto-hint">✅ 开头大字只从你上面写的话里挑短句（不替你编口号），会先写在小纸条上给你过目。</div>
+        </div>
+      </details>
+    </div>
+    <pre class="slip" id="slip">还没有方案。在上面写一句想说的话，点「出小纸条」。</pre>
+
+    <!-- 画面分段：看小图标出每段拍的是什么，字幕就能跟着画面走 -->
+    <div class="scenes" id="scenesBox" style="display:none">
+      <div class="scenes-head">
+        <b>📷 字幕跟着画面走（手机随手拍特别有用）</b>
+        <span class="hint">看下面的小图，填每段拍的是什么；填好点保存，字幕就会挪到对应的画面</span>
+      </div>
+      <div class="scenes-list" id="scenesList"></div>
+      <div class="scenes-foot">
+        <button id="btnSceneSave">💾 保存标注并重排字幕</button>
+        <span class="hint" id="sceneHint"></span>
+      </div>
+    </div>
+
+    <div class="slip-actions" id="slipActions">
+      <button class="primary" id="btnRender">✅ 就这样，出片</button>
+      <span class="hint" id="renderHint"></span>
+    </div>
+
+    <!-- 出片进度：阶段 / 百分比 / 明细 / 已用与预计剩余 / 是否还在动 -->
+    <div class="prog" id="prog">
+      <div class="prog-top">
+        <span class="prog-stage" id="progStage">准备中</span>
+        <span class="prog-pct" id="progPct">0%</span>
+      </div>
+      <div class="prog-bar"><div class="prog-bar-in" id="progBar"></div></div>
+      <div class="prog-meta">
+        <span class="heartbeat" id="heartbeat"><span class="led"></span><span id="heartbeatTxt">正在工作</span></span>
+        <span class="prog-times" id="progTimes">已用 0 秒</span>
+      </div>
+      <div class="prog-meta" style="margin-top:6px">
+        <span class="hint" id="progDetail" style="min-width:0"></span>
+      </div>
+    </div>
+
+    <!-- 以前的小纸条：回看 + 接着出片，不用重新填 -->
+    <div class="recall">
+      <select id="planSelect"><option value="">以前的小纸条…</option></select>
+      <button class="mini" id="btnRecall">回看这张</button>
+      <button class="mini danger" id="btnPlanDel">删掉这张</button>
+    </div>
+
+    <!-- 店名/产品名正确写法：不用手改配置文件 -->
+    <details class="more" id="hwBox" style="margin-top:14px">
+      <summary>店名 / 产品名正确写法（字幕校对，可不填）</summary>
+      <div class="more-body">
+        <p class="hw-tip">左边填<b style="color:var(--gold)">容易被写错的</b>，右边填<b style="color:var(--gold)">正确写法</b>。
+          比如产品名「XX绿茶」常被写成「XX绿插」，就填一行。出片时字幕里写错的地方会自动改回来，改了哪几处也会告诉你。</p>
+        <div id="hwRows"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="mini" id="btnHwAdd">＋ 加一行</button>
+          <button class="mini" id="btnHwSave">保存词表</button>
+          <span class="hint" id="hwNote" style="min-width:140px"></span>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title"><span class="dot"></span>第四步 · 成片</div>
+    <p class="sec-sub">剪好的视频在这里，点开就能看。文件存在本机，不占坚果云流量。</p>
+    <div class="grid" id="outputs"><div class="empty">还没有成片，先在上面出一张方案</div></div>
+  </div>
+
+  <div class="note">
+    💡 <b>这套工具怎么想的</b>：先出方案给你看，你点头才动刀——不会像有些 AI 剪辑那样不问你就乱删乱配。
+    <b>默认不裁主体、不悄悄剪短</b>，成片至少保留原素材的六成；字幕会按你写的店名产品名纠正错字。
+    想改配文口气、字幕大小、少删多删，改 <code style="color:var(--gold)">AI剪辑工具/config/default.json</code> 里的中文设置即可，不用重启。<br>
+    🖼️ <b>关于图片</b>：图片只当"备选封面"，默认不塞进视频里（越加越乱），需要时单独点名。<br>
+    🔒 <b>关于安全</b>：这套接口只对这台电脑开放，别人访问不了；素材和成片都只落在你本机，不会同步到坚果云。
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  var CHUNK = 512 * 1024;  // 每片 512KB（小于服务器 1MB 上限）
+  var $ = function(id){ return document.getElementById(id); };
+  var fileInput = $('fileInput'), drop = $('drop'), tasks = $('tasks'), grid = $('grid');
+  var toastTimer = null;
+
+  function toast(msg){
+    var t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ t.classList.remove('show'); }, 3200);
+  }
+  function fmtSize(n){
+    if(n < 1024) return n + ' B';
+    if(n < 1048576) return (n/1024).toFixed(1) + ' KB';
+    if(n < 1073741824) return (n/1048576).toFixed(1) + ' MB';
+    return (n/1073741824).toFixed(2) + ' GB';
+  }
+  function kindIcon(k){ return k==='video'?'🎥':k==='image'?'🖼️':k==='audio'?'🎵':'📄'; }
+
+  // 上传单个文件（分片）
+  function uploadFile(file){
+    var uploadId = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2,10);
+    var total = Math.ceil(file.size / CHUNK) || 1;
+    var wrap = document.createElement('div');
+    wrap.className = 'task';
+    wrap.innerHTML = '<div class="task-head">'+
+        '<span class="task-name">'+escapeHtml(file.name)+'</span>'+
+        '<span class="task-status st-upload">准备中</span></div>'+
+      '<div class="bar"><div class="bar-in" style="width:0"></div></div>';
+    tasks.insertBefore(wrap, tasks.firstChild);
+    var statusEl = wrap.querySelector('.task-status');
+    var barEl = wrap.querySelector('.bar-in');
+
+    var idx = 0;
+    function next(){
+      if(idx >= total){ return; }
+      var start = idx * CHUNK;
+      var blob = file.slice(start, Math.min(start + CHUNK, file.size));
+      var fd = new FormData();
+      // 用 query 传参数（后端从 query 读），body 只放原始字节
+      var qs = 'id='+encodeURIComponent(uploadId)+'&idx='+idx+'&total='+total+
+               '&name='+encodeURIComponent(file.name)+'&size='+file.size;
+      fetch('/api/aiclip/upload?'+qs, {
+        method:'POST',
+        headers:{'Content-Type':'application/octet-stream'},
+        body: blob
+      }).then(function(r){ return r.json(); })
+      .then(function(d){
+        if(!d.ok){
+          statusEl.className = 'task-status st-err'; statusEl.textContent = '失败';
+          toast('上传失败：'+(d.error||'未知错误'));
+          fetch('/api/aiclip/upload-abort?id='+encodeURIComponent(uploadId), {method:'POST'});
+          return;
+        }
+        idx++;
+        barEl.style.width = Math.round(idx/total*100) + '%';
+        statusEl.textContent = Math.round(idx/total*100) + '%';
+        if(d.done){
+          barEl.style.width = '100%';
+          statusEl.className = 'task-status st-done';
+          statusEl.textContent = d.skipped ? '已存在' : '完成';
+          toast('✅ '+file.name+(d.skipped?'（素材库已有，跳过）':' 已存入素材库'));
+          loadLibrary();
+        } else { next(); }
+      })
+      .catch(function(e){
+        statusEl.className = 'task-status st-err'; statusEl.textContent = '失败';
+        toast('上传出错，请重试');
+      });
+    }
+    next();
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+
+  // 选文件
+  drop.addEventListener('click', function(){ fileInput.click(); });
+  fileInput.addEventListener('change', function(){
+    for(var i=0;i<fileInput.files.length;i++){ uploadFile(fileInput.files[i]); }
+    fileInput.value = '';
+  });
+  // 拖拽
+  ['dragenter','dragover'].forEach(function(ev){
+    drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('drag'); });
+  });
+  ['dragleave','drop'].forEach(function(ev){
+    drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('drag'); });
+  });
+  drop.addEventListener('drop', function(e){
+    var fs = e.dataTransfer.files;
+    for(var i=0;i<fs.length;i++){ uploadFile(fs[i]); }
+  });
+
+  // 加载素材库
+  function loadLibrary(){
+    fetch('/api/aiclip/list').then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok){ toast('读取素材库失败'); return; }
+      // 保存位置状态（借鉴开源门户"状态一眼可见"）
+      var pill = $('syncStatus'), txt = $('syncText');
+      if(d.in_sync){
+        pill.classList.add('warn');
+        txt.textContent = '注意：保存位置在同步盘';
+      } else {
+        pill.classList.remove('warn');
+        txt.textContent = '✅ 保存在本机 · 不占坚果云流量';
+      }
+      $('libPath').textContent = '位置：' + (d.materials_dir || '');
+      // 素材网格
+      if(!d.items || !d.items.length){
+        grid.innerHTML = '<div class="empty">还没有素材，先上传几条店铺视频吧 ↑</div>';
+        return;
+      }
+      grid.innerHTML = '';
+      d.items.forEach(function(it){
+        var card = document.createElement('div');
+        card.className = 'mat';
+        card.innerHTML = '<button class="del" title="删除">删除</button>'+
+          '<div class="kind">'+kindIcon(it.kind)+'</div>'+
+          '<div class="mname" title="'+escapeHtml(it.source_name||'')+'">'+escapeHtml(it.source_name||'')+'</div>'+
+          '<div class="msize">'+fmtSize(it.size||0)+' · '+(it.kind||'')+'</div>';
+        card.querySelector('.del').addEventListener('click', function(){
+          var btn = this;
+          // 不用浏览器确认框：有的浏览器会静默拦掉弹窗，点了就像没反应。
+          // 改成"再点一次确认"，4 秒不点自动复原。
+          if(!btn.getAttribute('data-armed')){
+            btn.setAttribute('data-armed', '1');
+            btn.textContent = '再点一次确认';
+            setTimeout(function(){
+              btn.removeAttribute('data-armed');
+              btn.textContent = '删除';
+            }, 4000);
+            return;
+          }
+          btn.removeAttribute('data-armed');
+          btn.disabled = true;
+          btn.textContent = '处理中…';
+          fetch('/api/aiclip/delete?name='+encodeURIComponent(it.source_name||''), {method:'POST'})
+            .then(function(r){ return r.json(); })
+            .then(function(res){
+              if(res.ok){
+                toast(res.moved_to_trash ? '已移入本机回收站，后悔能找回' : '已移出素材库');
+                loadLibrary();
+              } else {
+                toast('删除失败：' + (res.error || '未知原因'));
+                btn.disabled = false;
+                btn.textContent = '删除';
+              }
+            })
+            .catch(function(){
+              // 关键：以前这里没有兜底，网络一断就彻底没反应
+              toast('删除请求没送达，确认助手在运行后再试');
+              btn.disabled = false;
+              btn.textContent = '删除';
+            });
+        });
+        grid.appendChild(card);
+      });
+    }).catch(function(){ toast('连不上服务器，请确认金水谣助手已启动'); });
+  }
+
+  // ===== 第三步：出小纸条（不动刀） =====
+  var currentPlanId = null;
+
+  // 画幅：默认「自动匹配」→ 传空给后端，由它按素材方向自己选。
+  // 只有用户主动勾了具体形状，才把勾的传过去（人明确选了就听人的）。
+  function getAspects(){
+    if($('aspectAuto') && $('aspectAuto').checked) return [];
+    var out = [], boxes = document.querySelectorAll('#aspectManual input');
+    for(var i=0;i<boxes.length;i++){ if(boxes[i].checked) out.push(boxes[i].value); }
+    return out;
+  }
+  function syncAspectUI(){
+    var auto = $('aspectAuto').checked;
+    $('aspectManual').style.opacity = auto ? '.45' : '1';
+    var boxes = document.querySelectorAll('#aspectManual input');
+    for(var i=0;i<boxes.length;i++){ boxes[i].disabled = auto; }
+    $('autoHint').textContent = auto
+      ? '✅ 画幅默认「自动匹配」：你拍的是竖屏就出竖屏、横屏就出横屏，不用管。'
+      : '已切成自己指定：勾一个或多个想导出的形状，不勾就仍按自动匹配。';
+  }
+  $('aspectAuto').addEventListener('change', syncAspectUI);
+  syncAspectUI();
+  if($('voiceOn')) $('voiceOn').addEventListener('change', function(){
+    $('voiceChoice').style.display = this.checked ? 'block' : 'none';
+  });
+
+  function setPlanBtn(busy, text){
+    var b = $('btnPlan'); if(!b) return;
+    b.disabled = !!busy; b.textContent = text || '出小纸条（不动刀）';
+  }
+
+  $('btnPlan').addEventListener('click', function(){
+    setPlanBtn(true, '正在看素材…');
+    fetch('/api/aiclip/plan', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        idea: $('idea').value.trim(),
+        points: $('points').value.trim(),
+        product: $('product').value.trim(),
+        aspects: getAspects(),
+        enhance: $('enhanceOn') ? $('enhanceOn').checked : true,
+        contact: $('contact') ? $('contact').value.trim() : '',
+        voice: $('voiceOn') ? $('voiceOn').checked : false,
+        voice_name: $('voiceName') ? $('voiceName').value : ''
+      })
+    }).then(function(r){ return r.json(); }).then(function(d){
+      setPlanBtn(false);
+      if(!d.ok){ toast('出方案失败：'+(d.error||'未知错误')); return; }
+      currentPlanId = d.plan['方案编号'];
+      $('slip').textContent = d.summary;
+      $('slipActions').style.display = 'flex';
+      $('renderHint').textContent = '看完满意就点左边按钮出片；想改直接说，我帮你改这张小纸条。';
+      $('prog').classList.remove('show');   // 出了新方案，把上次的进度收起来
+      showScenes(d.plan);
+      toast('小纸条出好了，先看看');
+      loadPlans(currentPlanId);
+    }).catch(function(){
+      setPlanBtn(false); toast('连不上服务器，请确认金水谣助手已启动');
+    });
+  });
+
+  // ===== 画面分段：看小图标产品，字幕就能跟着画面走 =====
+  function showScenes(plan){
+    var box = $('scenesBox'), list = $('scenesList');
+    if(!box || !list) return;
+    list.innerHTML = '';
+    var clips = plan['片段'] || [];
+    var done = 0;
+    for(var ci=0; ci<clips.length; ci++){
+      var scenes = clips[ci]['画面分段'] || [];
+      for(var i=0; i<scenes.length; i++){
+        (function(clipNo, sc){
+          if(!sc['帧文件名']) return;
+          done++;
+          var item = document.createElement('div');
+          item.className = 'scene-item';
+          var img = document.createElement('img');
+          img.src = '/api/aiclip/scene-frame?name=' + encodeURIComponent(sc['帧文件名'])
+                  + '&plan=' + encodeURIComponent(plan['方案编号']);
+          img.alt = '第' + clipNo + '段 第' + sc['序号'] + '张';
+          var seg = document.createElement('div');
+          seg.className = 'seg';
+          seg.textContent = sc['开始'] + '-' + sc['结束'] + ' 秒';
+          var inp = document.createElement('input');
+          inp.value = sc['产品名'] || '';
+          inp.placeholder = '这段拍的啥？';
+          inp.setAttribute('data-clip', clipNo);
+          inp.setAttribute('data-scene', sc['序号']);
+          item.appendChild(img); item.appendChild(seg); item.appendChild(inp);
+          list.appendChild(item);
+        })(clips[ci]['序号'], scenes[i]);
+      }
+    }
+    box.style.display = done ? 'block' : 'none';
+    $('sceneHint').textContent = done ? ('共 ' + done + ' 段；不填也行，字幕按原样播') : '';
+  }
+
+  if($('btnSceneSave')) $('btnSceneSave').addEventListener('click', function(){
+    if(!currentPlanId){ toast('先出一张小纸条'); return; }
+    var marks = {}, boxes = document.querySelectorAll('#scenesList input');
+    for(var i=0;i<boxes.length;i++){
+      var c = boxes[i].getAttribute('data-clip'), s = boxes[i].getAttribute('data-scene');
+      if(!marks[c]) marks[c] = {};
+      marks[c][s] = boxes[i].value.trim();
+    }
+    this.disabled = true;
+    var btn = this;
+    fetch('/api/aiclip/scene-marks', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({plan_id: currentPlanId, marks: marks})
+    }).then(function(r){return r.json();}).then(function(d){
+      btn.disabled = false;
+      if(!d.ok){ toast('保存失败：'+(d.error||'未知错误')); return; }
+      $('slip').textContent = d.summary;
+      if(d['片段']) showScenes({'片段': d['片段'], '方案编号': currentPlanId});
+      var hints = (d.notes||[]).filter(function(x){return x.indexOf('重排')>=0;});
+      $('sceneHint').textContent = hints.length ? hints.join('；') : '已保存，字幕按你标的画面排好了';
+      toast('字幕已经跟着画面走');
+    }).catch(function(){ btn.disabled=false; toast('连不上服务器'); });
+  });
+
+  // ===== 确认出片：把每一步摊开给你看，不用猜"是不是卡住了" =====
+  function fmtSec(n){
+    n = Math.max(0, Math.round(n||0));
+    if(n < 60) return n + ' 秒';
+    var m = Math.floor(n/60), s = n%60;
+    return s ? (m+' 分 '+s+' 秒') : (m+' 分钟');
+  }
+  function showProg(d){
+    $('prog').classList.add('show');
+    var pct = Math.max(0, Math.min(100, d['百分比']||0));
+    $('progStage').textContent = d['阶段'] || '正在剪辑…';
+    $('progPct').textContent = pct + '%';
+    $('progBar').style.width = pct + '%';
+    var used = fmtSec(d['已用秒']);
+    var eta = d['预计剩余秒'];
+    $('progTimes').textContent = (pct >= 100)
+      ? ('共用了 ' + used)
+      : ('已用 ' + used + ' · 大约还要 ' + (eta==null ? '先估着…' : fmtSec(eta)));
+    var detail = d['明细'] || '';
+    if(d['当前画幅']) detail = '【' + d['当前画幅'] + '】' + detail;
+    $('progDetail').textContent = detail;
+
+    // 心跳：进度每刷新一次就说明引擎确实在干活；超过 15 秒没动静就如实提醒
+    var silent = d['距上次更新秒']==null ? 0 : d['距上次更新秒'];
+    var hb = $('heartbeat');
+    if(pct >= 100){
+      hb.classList.remove('still');
+      $('heartbeatTxt').textContent = '收尾完成';
+    } else if(d['疑似卡住'] || silent > 90){
+      hb.classList.add('still');
+      $('heartbeatTxt').textContent = '好像卡住了（' + silent + ' 秒没动静）';
+      $('progDetail').textContent = '可以先刷新页面重出一张方案再试；已经生成的成片不会丢。';
+    } else if(silent > 15){
+      hb.classList.add('still');
+      $('heartbeatTxt').textContent = '有 ' + silent + ' 秒没新进展，先别关页面';
+    } else {
+      hb.classList.remove('still');
+      $('heartbeatTxt').textContent = '正在工作（' + silent + ' 秒前刚更新）';
+    }
+  }
+
+  function finishJob(d){
+    var btn = $('btnRender');
+    var st = d['状态'] || '';
+    var res = d['结果'] || {};
+    showProg(d);
+    btn.disabled = false; btn.textContent = '✅ 就这样，出片';
+    $('renderHint').textContent = ((res['日志']||[]).join('；')) || st;
+    toast(st === '完成' ? '✅ 出片完成，去下面看看' : '有些没成功，看看上面提示');
+    loadOutputs();
+  }
+
+  function pollJob(jid){
+    fetch('/api/aiclip/job?id='+encodeURIComponent(jid))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(!d.ok){
+          $('btnRender').disabled=false; $('btnRender').textContent='✅ 就这样，出片';
+          toast('查不到任务进度'); return;
+        }
+        var st = d['状态'] || '';
+        showProg(d);
+        if(st === '剪辑中' || st === '排队中'){
+          $('renderHint').textContent = '正在剪辑，进度在下面实时走，页面不用关。';
+          setTimeout(function(){ pollJob(jid); }, 1000);
+          return;
+        }
+        finishJob(d);
+      })
+      .catch(function(){ setTimeout(function(){ pollJob(jid); }, 2000); });
+  }
+
+  $('btnRender').addEventListener('click', function(){
+    if(!currentPlanId){ toast('先出一张小纸条'); return; }
+    var btn = this;
+    btn.disabled = true; btn.textContent = '正在剪辑…';
+    $('renderHint').textContent = '已经开始，下面能看到它每一步在做什么。';
+    showProg({'阶段':'正在开工…','百分比':2,'已用秒':0,'预计剩余秒':null,
+              '距上次更新秒':0,'明细':'正在把任务交给剪辑引擎','当前画幅':''});
+    fetch('/api/aiclip/render', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({plan_id: currentPlanId})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok){
+        btn.disabled=false; btn.textContent='✅ 就这样，出片';
+        $('prog').classList.remove('show');
+        $('renderHint').textContent = d.error || '没能开始出片';
+        toast('出片没开始：'+(d.error||''));
+        if(d.stale) loadPlans();  // 素材被删过，提示重出方案
+        return;
+      }
+      if(d.reused) toast('这个方案已经在剪了，接着等它就好');
+      pollJob(d.job_id);
+    }).catch(function(){
+      btn.disabled=false; btn.textContent='✅ 就这样，出片';
+      toast('连不上服务器，请确认金水谣助手已启动');
+    });
+  });
+
+  // ===== 以前的小纸条：回看 + 接着出片 =====
+  function loadPlans(selectId){
+    fetch('/api/aiclip/plans').then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok) return;
+      var sel = $('planSelect');
+      sel.innerHTML = '<option value="">以前的小纸条…</option>';
+      (d.items||[]).forEach(function(it){
+        var o = document.createElement('option');
+        o.value = it.plan_id;
+        var nm = (it.name||'未命名').slice(0,18);
+        o.textContent = nm + ' · ' + (it['时间']||'').slice(5,16) + ' · ' + (it['状态']||'');
+        sel.appendChild(o);
+      });
+      if(selectId) sel.value = selectId;
+    }).catch(function(){});
+  }
+  $('btnRecall').addEventListener('click', function(){
+    var pid = $('planSelect').value;
+    if(!pid){ toast('先在左边选一张以前的小纸条'); return; }
+    fetch('/api/aiclip/plan?id='+encodeURIComponent(pid))
+      .then(function(r){ return r.json(); }).then(function(d){
+        if(!d.ok){ toast('回看失败：'+(d.error||'')); return; }
+        currentPlanId = d.plan['方案编号'];
+        $('slip').textContent = d.summary;
+        $('slipActions').style.display = 'flex';
+        showScenes(d.plan);
+        $('renderHint').textContent = '这是以前的小纸条。想直接出片就点左边按钮；素材若删过，会提示你重出一张。';
+        toast('已把这张小纸条调回来了');
+      }).catch(function(){ toast('连不上服务器'); });
+  });
+  $('btnPlanDel').addEventListener('click', function(){
+    var pid = $('planSelect').value, btn = this;
+    if(!pid){ toast('先在左边选一张要删的小纸条'); return; }
+    if(!btn.getAttribute('data-armed')){
+      btn.setAttribute('data-armed','1'); btn.textContent='再点一次确认';
+      setTimeout(function(){ btn.removeAttribute('data-armed'); btn.textContent='删掉这张'; }, 4000);
+      return;
+    }
+    btn.removeAttribute('data-armed'); btn.textContent='删掉这张';
+    fetch('/api/aiclip/plan-delete?id='+encodeURIComponent(pid), {method:'POST'})
+      .then(function(r){ return r.json(); }).then(function(d){
+        if(!d.ok){ toast('删除失败：'+(d.error||'')); return; }
+        if(currentPlanId === pid){ currentPlanId = null; $('slipActions').style.display='none'; }
+        toast('已移进本机回收站，后悔能找回');
+        loadPlans();
+      }).catch(function(){ toast('请求没送达，请确认助手在运行'); });
+  });
+
+  // ===== 词表网页编辑：不用手改配置文件 =====
+  function hwRow(wrong, right){
+    var row = document.createElement('div');
+    row.className = 'hw-row';
+    row.innerHTML = '<input class="hw-w" placeholder="常被写错的词" value="'+escapeHtml(wrong||'')+'">'+
+      '<span class="hw-arrow">→</span>'+
+      '<input class="hw-r" placeholder="正确写法" value="'+escapeHtml(right||'')+'">'+
+      '<button class="x" title="删掉这行">×</button>';
+    row.querySelector('.x').addEventListener('click', function(){ row.remove(); });
+    return row;
+  }
+  function loadHotwords(){
+    fetch('/api/aiclip/hotwords').then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok) return;
+      var box = $('hwRows'); box.innerHTML = '';
+      var words = d['词表'] || {};
+      var keys = Object.keys(words).filter(function(k){ return !k.startsWith('示例'); });
+      if(!keys.length){ box.appendChild(hwRow('', '')); }
+      else keys.forEach(function(k){ box.appendChild(hwRow(k, words[k])); });
+      if(d['只有示例']) $('hwNote').textContent = '现在还是示例词，填你自己的更准';
+    }).catch(function(){});
+  }
+  $('btnHwAdd').addEventListener('click', function(){ $('hwRows').appendChild(hwRow('', '')); });
+  $('btnHwSave').addEventListener('click', function(){
+    var words = {}, rows = $('hwRows').querySelectorAll('.hw-row');
+    for(var i=0;i<rows.length;i++){
+      var w = rows[i].querySelector('.hw-w').value.trim();
+      var r = rows[i].querySelector('.hw-r').value.trim();
+      if(w && r) words[w] = r;
+    }
+    fetch('/api/aiclip/hotwords', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({'词表': words})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok){ toast('保存失败：'+(d.error||'')); return; }
+      $('hwNote').textContent = '已保存，下次出方案就生效';
+      toast('店名/产品名正确写法已存好');
+      loadHotwords();
+    }).catch(function(){ toast('请求没送达，请确认助手在运行'); });
+  });
+
+  // ===== 第四步：成片列表 =====
+  function loadOutputs(){
+    fetch('/api/aiclip/outputs').then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok) return;
+      var box = $('outputs');
+      if(!d.items || !d.items.length){
+        box.innerHTML = '<div class="empty">还没有成片，先在上面出一张方案</div>';
+        return;
+      }
+      box.innerHTML = '';
+      d.items.forEach(function(it){
+        var card = document.createElement('div');
+        card.className = 'film';
+        var nm = escapeHtml(it.name || '');
+        var fileName = it.name || '';
+        var href = '/api/aiclip/file?name=' + encodeURIComponent(fileName);
+        // #t=0.5 让浏览器抓第 0.5 秒当预览帧，避免缩略图一片黑
+        var src = href + '#t=0.5';
+        var tag = (fileName.match(/_(\d+x\d+)\.mp4$/i) || [])[1] || '';
+        var tagName = tag === '9x16' ? '9:16 竖屏' : (tag === '16x9' ? '16:9 横屏' :
+                      (tag === '1x1' ? '1:1 方图' : tag));
+        card.innerHTML = '<video controls preload="metadata" src="'+src+'"></video>'+
+          '<div class="fname" title="'+nm+'">'+nm+'</div>'+
+          '<div class="fsize">'+fmtSize(it.size||0)+'</div>'+
+          (tagName ? '<span class="fbadge">'+escapeHtml(tagName)+'</span>' : '')+
+          '<a class="dl" href="'+href+'" download="'+nm+'">⬇ 下载到电脑</a>'+
+          '<button class="fdel">删掉成片</button>';
+        card.querySelector('.fdel').addEventListener('click', function(){
+          var btn = this;
+          if(!btn.getAttribute('data-armed')){
+            btn.setAttribute('data-armed','1'); btn.textContent='再点一次确认';
+            setTimeout(function(){ btn.removeAttribute('data-armed'); btn.textContent='删掉成片'; }, 4000);
+            return;
+          }
+          btn.removeAttribute('data-armed'); btn.disabled = true; btn.textContent='处理中…';
+          fetch('/api/aiclip/output-delete?name='+encodeURIComponent(fileName), {method:'POST'})
+            .then(function(r){ return r.json(); }).then(function(res){
+              if(res.ok){ toast('已移入本机回收站，后悔能找回'); loadOutputs(); }
+              else { toast('删除失败：'+(res.error||'')); btn.disabled=false; btn.textContent='删掉成片'; }
+            })
+            .catch(function(){
+              toast('请求没送达，请确认助手在运行'); btn.disabled=false; btn.textContent='删掉成片';
+            });
+        });
+        box.appendChild(card);
+      });
+    }).catch(function(){});
+  }
+
+  loadLibrary();
+  loadOutputs();
+  loadPlans();
+  loadHotwords();
+})();
+</script>
+</body>
+</html>

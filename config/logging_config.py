@@ -14,9 +14,16 @@ import sys
 import logging
 from logging.handlers import RotatingFileHandler
 
-# 日志目录
+# 日志目录（JS-20261120：主日志改到本机，避免滚动日志占用坚果云同步流量）
+# 注意：log 目录下还有经验收集箱.md/baseline 等必须同步的数据，故只搬主日志这一个文件，
+#       不搬整个目录。jinshuiyao.log 全项目无业务读取方，改路径不影响功能。
 _SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_LOG_DIR = os.path.join(_SCRIPT_DIR, "金水谣数据", "log")
+try:
+    from config.path_resolver import get_local_runtime_dir
+    _LOG_DIR = get_local_runtime_dir("log")  # → %LOCALAPPDATA%/Jinshuiyao/runtime/log
+except Exception:
+    # 兜底：path_resolver 不可用时退回原路径（保证不因路径问题导致日志失效）
+    _LOG_DIR = os.path.join(_SCRIPT_DIR, "金水谣数据", "log")
 
 # 统一日志格式
 LOG_FORMAT = "[%(asctime)s] %(name)-18s %(levelname)-5s: %(message)s"

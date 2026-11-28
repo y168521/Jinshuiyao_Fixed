@@ -123,7 +123,13 @@ def _fw_poll(self) -> None:
 
 def _fw_save_backup(self, rel_path: str, content_bytes: bytes) -> str:
     dir_part = rel_path.replace(os.sep, '_').replace('/', '_')
-    backup_subdir = os.path.join(self._project_dir, self.BACKUP_DIR, dir_part)
+    # JS-20261120：源码变更前的备份写到本机，不进坚果云同步树（旧逻辑拼项目根下的 backups）
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        _backup_root = get_local_runtime_dir("file_watcher_backups")
+    except Exception:
+        _backup_root = os.path.join(self._project_dir, self.BACKUP_DIR)
+    backup_subdir = os.path.join(_backup_root, dir_part)
     os.makedirs(backup_subdir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     basename = os.path.basename(rel_path)
