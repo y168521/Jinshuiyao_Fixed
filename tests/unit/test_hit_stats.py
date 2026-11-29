@@ -27,11 +27,11 @@ def test_all_seven_lots_shown_not_truncated():
         reviewed.append({"lot": lot, "hits": 1})  # 命中
         reviewed.append({"lot": lot, "hits": 0})  # 未命中
     text = build_hit_stats_text(reviewed)
-    assert "【真实中奖率】" in text
-    # 新口径：非3D彩种因无奖级字段，不能硬算中奖率，须明确标注需补字段
-    assert "需补奖级字段" in text
+    assert "【玩法】" in text
+    # JS-20261130-01：这些记录没有 prize_tier key，不进真实率分母（防旧数据冒充），
+    # 但辅助沾边率里必须按彩种全部出现，不许再截断。
     for lot in ("大乐透", "七乐彩", "七星彩", "双色球", "快乐8"):
-        assert lot in text, f"{lot} 应出现在面板（哪怕是'需补字段'标注）"
+        assert lot in text, f"{lot} 应出现在面板（辅助沾边率里也要有）"
 
 
 def test_truncation_regression_ten_lots():
@@ -163,3 +163,46 @@ def test_stats_text_declares_caliber():
 def test_playtype_stats_text_empty_when_no_3d():
     from gui.main_window import build_playtype_stats_text
     assert build_playtype_stats_text([{"lot": "双色球", "hits": 1}]) == ""
+
+
+# ==================== 所有彩种真实中奖率（JS-20261130-01） ====================
+def test_prize_tier_counts_as_real_win_for_all_lots():
+    """JS-20261130-01：复盘数据已有官方奖级字段(prize_tier)，
+    非空=中奖、空=未中，真实率必须覆盖全部彩种，不再说"需补奖级字段"。"""
+    from gui.main_window import build_lot_prize_stats
+    reviewed = [
+        {"lot": "双色球", "prize_tier": "六等奖"},
+        {"lot": "双色球", "prize_tier": ""},
+        {"lot": "快乐8", "prize_tier": "选十中五"},
+        {"lot": "快乐8", "prize_tier": ""},
+        {"lot": "快乐8", "prize_tier": ""},
+        {"lot": "七星彩", "prize_tier": ""},  # 全未中 → 0.0% 而非"暂无"
+    ]
+    rows = {r[0]: r for r in build_lot_prize_stats(reviewed)}
+    assert rows["双色球·中奖"][1:4] == (1, 2, 50.0)
+    assert rows["快乐8·中奖"][1:4] == (1, 3, 33.3)
+    assert rows["七星彩·中奖"][1:4] == (0, 1, 0.0)
+
+
+def test_no_prize_key_is_not_counted_denominator():
+    """没有 prize_tier 这个 key 的历史记录不进真实率分母（防旧数据冒充"未中奖"）。"""
+    from gui.main_window import build_lot_prize_stats
+    rows = build_lot_prize_stats([
+        {"lot": "双色球", "prize_tier": "五等奖"},
+        {"lot": "双色球", "prize_tier": ""},
+        {"lot": "双色球", "hits": 3},  # 无 key，不判
+    ])
+    assert rows[0][2] == 2, "分母只算有奖级判定的 2 条"
+
+
+def test_stats_text_shows_real_rate_not_missing_field():
+    """面板主行必须显示各彩种真实中奖率，不再出现"需补奖级字段"。"""
+    from gui.main_window import build_hit_stats_text
+    text = build_hit_stats_text([
+        {"lot": "双色球", "prize_tier": "六等奖"},
+        {"lot": "双色球", "prize_tier": ""},
+        {"lot": "福彩3D", "type": "组六", "hit_type": "组选", "hits": 3},
+    ])
+    assert "需补奖级字段" not in text, "奖级字段已存在，不能再骗用户说没数据"
+    assert "【彩种】" in text and "双色球 50.0%(1/2)" in text
+    assert "【辅助·勿当成绩】" in text, "沾边率仍须标注非成绩"

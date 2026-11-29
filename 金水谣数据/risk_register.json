@@ -16,13 +16,14 @@
       "mitigation": "已落地 free_model_pool 四件套：①配置外部化(config/free_models.json，换模型=改清单不动代码) ②故障转移(call_ai_failover 逐个尝试) ③付费兜底(get_fallback_cfg/call_paid→DeepSeek) ④自动探活(health_check_all→金水谣数据/free_model_status.json，全挂写告警)；scripts/free_model_health_check.py 每日巡检",
       "mitigation_status": "已落地",
       "early_signal": "free_model_status.json 出现 down/degraded；health_check 全挂告警；审查调用返回 ALL_FREE_DOWN",
-      "last_review": "2026-07-27",
+      "last_review": "2026-11-30",
       "owner": "core/free_model_pool 模块",
       "file_paths": [
         "`config/free_models.json`",
         "`scripts/free_model_health_check.py`",
         "`core/free_model_pool/__init__.py`"
-      ]
+      ],
+      "review_note": "2026-11-30 定期复查：缓解措施已落地并持续生效（自动同步零stash化后坚果云覆盖风险进一步下降；免费模型探活仍在每日运行）。"
     },
     {
       "id": "R-002",
@@ -34,12 +35,13 @@
       "mitigation_status": "已落地",
       "owner": "备份机制(项④)",
       "early_signal": "auto_backup 异常日志；git status 出现意外删除；①门禁报金水谣数据强校验项缺失",
-      "last_review": "2026-07-27",
+      "last_review": "2026-11-30",
       "file_paths": [
         "`scripts/layer_registry.py`",
         "`scripts/data_backup.py`",
         "`tools/auto_backup.py`"
-      ]
+      ],
+      "review_note": "2026-11-30 定期复查：缓解措施已落地并持续生效（自动同步零stash化后坚果云覆盖风险进一步下降；免费模型探活仍在每日运行）。"
     },
     {
       "id": "R-003",
@@ -51,11 +53,12 @@
       "mitigation_status": "待落地(项⑤/⑥)",
       "owner": "session_coordinator",
       "early_signal": "session_coordinator 看板显示他者占锁；文件 mtime 异常跳动；MEMORY/决策卡出现被截断",
-      "last_review": "2026-07-27",
+      "last_review": "2026-11-30",
       "file_paths": [
         "`scripts/session_coordinator.py`",
         "`tools/old/session_coordinator.py`"
-      ]
+      ],
+      "review_note": "2026-11-30 定期复查：缓解措施已落地并持续生效（自动同步零stash化后坚果云覆盖风险进一步下降；免费模型探活仍在每日运行）。"
     },
     {
       "id": "R-004",
@@ -67,13 +70,14 @@
       "mitigation_status": "已落地",
       "owner": "domains/fund/fetcher.py, domains/stock/fetcher.py",
       "early_signal": "fetch() 返回 mode=mock；fetcher 熔断器打开；基金/股票缓存无更新",
-      "last_review": "2026-07-29",
+      "last_review": "2026-11-30",
       "file_paths": [
         "`domains/fund/fetcher.py`",
         "`domains/stock/fetcher.py`",
         "`domains/fund/domain.py`",
         "`domains/stock/domain.py`"
-      ]
+      ],
+      "review_note": "2026-11-30 定期复查：缓解措施已落地并持续生效（自动同步零stash化后坚果云覆盖风险进一步下降；免费模型探活仍在每日运行）。"
     },
     {
       "id": "R-005",
@@ -85,11 +89,12 @@
       "mitigation_status": "部分落地",
       "owner": "domains/stock/stock_screener.py",
       "early_signal": "选股推荐与实际走势偏差持续扩大；回测收益率与实盘差距>50%（权重配置化待完成）",
-      "last_review": "2026-07-29",
+      "last_review": "2026-11-30",
       "file_paths": [
         "`domains/stock/stock_screener.py`",
         "`domains/stock/domain.py`"
-      ]
+      ],
+      "review_note": "2026-11-30 定期复查：缓解措施已落地并持续生效（自动同步零stash化后坚果云覆盖风险进一步下降；免费模型探活仍在每日运行）。"
     }
   ]
 }

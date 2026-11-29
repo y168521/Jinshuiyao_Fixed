@@ -74,11 +74,13 @@ class TestIntegrationWiring:
         assert "连号" in reason and "不提高中奖率" not in reason
 
     def test_right_table_wide_enough_for_full_numbers(self):
-        """右侧避撞表要够宽、号码用等宽字体，长号码不截断。"""
+        """JS-20261130-02：右侧表加核对列→宽度340，号码列150只做概览；
+        完整号码由底部整行明细（Consolas 10）保证一个不缺。"""
         src = _src()
-        assert "side.configure(width=300)" in src, "右侧表宽度要加宽到300"
-        assert '("nums", "号码", 200)' in src, "号码列要够宽"
-        assert 'font=("Consolas", 9)' in src, "号码用等宽字体完整显示"
+        assert "side.configure(width=340)" in src, "加核对列后右侧表宽340"
+        assert '("nums", "号码", 150)' in src, "号码列概览150px"
+        assert '("check", "核对", 82)' in src, "核对列82px"
+        assert 'font=("Consolas", 9)' in src, "号码用等宽字体"
 
     def test_detail_font_readable(self):
         """底部明细字号要大、行距要松，看得清。"""
@@ -91,7 +93,7 @@ class TestIntegrationWiring:
         """右侧必须有避撞单注表格（彩种/号码/风险），吃掉原空白。"""
         src = _src()
         assert "self.crowd_tree = ttk.Treeview" in src
-        assert 'columns=("lot", "nums", "risk")' in src
+        assert 'columns=("lot", "nums", "risk", "check")' in src
         render = src[src.index("def _render_crowd_bar"):src.index("def _show_crowd_popup")]
         assert "self.crowd_tree.delete" in render and "self.crowd_tree.insert" in render
 
@@ -195,6 +197,83 @@ class TestIntegrationWiring:
         btn_pos = block.index("notice_btn_frame")
         text_pos = block.index("self.notice_text")
         assert title_pos < btn_pos < text_pos, "顺序必须是 标题→按钮→内容，否则按钮被内容挤出窗口"
+
+
+class TestCrowdTicketCheck:
+    """JS-20261130-02：避撞单注开奖核对（中不中），独立存储不进预测库。"""
+
+    def test_check_uses_draw_after_base_period(self):
+        """只拿基准期号之后的开奖核对，不用生成时已开出的那期（防"未来函数"）。"""
+        from utils.crowd_ticket_store import check_ticket
+        # 前区中5个 + 蓝球中1个 = 双色球三等奖（规则文件 5+1 → ¥3000）
+        ticket = {"lot": "双色球", "nums": "02,07,09,12,29,35+12",
+                  "base_period": "2026136", "date": "2026-11-30"}
+        draws = [
+            {"period": "2026136", "nums": "01,02,03,04,05,06+07"},
+            {"period": "2026137", "nums": "02,07,09,12,18,29+12"},
+        ]
+        r = check_ticket(ticket, draws)
+        assert r["status"] == "中三等奖", r
+        assert r["period"] == "2026137"
+
+    def test_check_pending_when_no_new_draw(self):
+        from utils.crowd_ticket_store import check_ticket
+        r = check_ticket({"lot": "双色球", "nums": "01,02,03,04,05,06+07",
+                          "base_period": "2026137"},
+                         [{"period": "2026137", "nums": "01,02,03,04,05,06+07"}])
+        assert r["status"] == "待开奖"
+
+    def test_check_lose_when_new_draw_no_match(self):
+        from utils.crowd_ticket_store import check_ticket
+        r = check_ticket({"lot": "福彩3D", "nums": "123", "base_period": "2026318"},
+                         [{"period": "2026318", "nums": "1,2,3"},
+                          {"period": "2026319", "nums": "8,8,8"}])
+        assert r["status"] == "未中奖"
+
+    def test_qxc_format_normalized_to_match_official_rules(self):
+        """JS-20261130-03：七星彩避撞号(拼接+特别号)必须归一成规则期待格式，
+        奖级与金额全走 config/lottery_prize_rules.json（版本2026-10-02），不自编。"""
+        from utils.crowd_ticket_store import check_ticket, normalize_nums
+        assert normalize_nums("七星彩", "013489+07") == "0,1,3,4,8,9,07"
+        assert normalize_nums("福彩3D", "257") == "257"  # 其他彩种不动
+        r = check_ticket(
+            {"lot": "七星彩", "nums": "012489+07", "base_period": "2026136"},
+            [{"period": "2026137", "nums": "0,1,2,4,8,9,7"}])
+        assert r["status"] == "中二等奖", r
+        assert r["prize"] == "浮动待核" or str(r["prize"]).startswith("¥"), r
+
+    def test_prize_comes_from_rules_not_invented(self):
+        """固定奖金额必须来自最新规则文件，浮动奖没官方真值就诚实说待核，不编数字。"""
+        from utils.crowd_ticket_store import check_ticket
+        r = check_ticket(
+            {"lot": "双色球", "nums": "02,07,09,12,29,35+12", "base_period": "2026136"},
+            [{"period": "2026137", "nums": "02,07,09,12,18,29+12"}])
+        assert r["status"].startswith("中"), r
+        # 三等奖固定 ¥3000 来自规则文件；一等奖浮动则必须"浮动待核"不编造
+        assert r["prize"] in ("¥3000", "浮动待核"), r
+
+    def test_check_never_touches_prediction_store(self):
+        """铁律：避撞单注是工具不是预测，核对不写 predictions.json。"""
+        src = open(os.path.join(ROOT, "utils", "crowd_ticket_store.py"), encoding="utf-8").read()
+        import ast
+        tree = ast.parse(src)
+        code_lines = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                code_lines.add(node.value)
+        assert all("predictions.json" not in s for s in code_lines
+                   if not s.startswith(("铁律", "避撞", "基准"))), (
+            "核对模块代码不许引用预测库路径（注释里说明不写它不算）")
+        assert "judge_prize" in src, "必须用官方奖级判定，不自己编中奖规则"
+
+    def test_right_table_has_check_column(self):
+        src = _src()
+        assert 'columns=("lot", "nums", "risk", "check")' in src, "右侧表加核对列"
+        assert '"核对"' in src and '"check",' in src
+
+    def test_detail_shows_check_result(self):
+        render = src = _src()[_src().index("def _render_crowd_bar"):]
+        assert "核对结果" in render or "check_text" in render, "底部明细要显示中不中"
 
 
 if __name__ == "__main__":

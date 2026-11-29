@@ -282,6 +282,35 @@ def determine_hit_type(lot, ptype, pn, ac, hits):
     return "组选" if hits > 0 else "未中"
 
 
+def build_lot_prize_stats(reviewed):
+    """JS-20261130-01：按官方奖级(prize_tier)给每个彩种算真实中奖率。
+
+    数据实况：复盘记录 100% 带 prize_tier 这个 key，非空=中了某个官方奖级
+    （六等奖/选十中五/组六…），空字符串=未中奖。这才是官方口径的"中奖"，
+    比 hits>0（沾边）严格得多。历史旧记录若连 key 都没有，不进分母——
+    没判定就是没判定，不能拿它冒充"未中奖"把真实率稀释。
+
+    返回 [(标签, 中奖数, 判定总数, 百分比)]。3D/排列三另有更细的
+    build_playtype_hit_stats（直选/组选分列），这里按彩种汇总避免重复。
+    """
+    buckets = {}
+    for p in reviewed or []:
+        if not isinstance(p, dict) or "prize_tier" not in p:
+            continue
+        lot = str(p.get("lot", "")).strip()
+        if not lot:
+            continue
+        b = buckets.setdefault(lot, [0, 0])
+        b[1] += 1
+        if p.get("prize_tier"):
+            b[0] += 1
+    out = []
+    for lot, (hit, total) in sorted(buckets.items()):
+        rate = round(hit / total * 100, 1) if total else None
+        out.append((f"{lot}·中奖", hit, total, rate))
+    return out
+
+
 def build_hit_stats_text(reviewed):
     """由已复盘预测列表生成命中率统计文本（顶部面板用）。
 
@@ -306,17 +335,21 @@ def build_hit_stats_text(reviewed):
         main_parts = [f"{label} {rate:.1f}% ({hit}/{tot})" if rate is not None
                       else f"{label} 暂无数据"
                       for label, hit, tot, rate in real_rows]
-        head = "【真实中奖率】" + "  |  ".join(main_parts)
+        head = "【玩法】" + "  ".join(main_parts)
         # 随机基线参考（官方规则）：直选 1/1000=0.1%、组选六单注 6/1000=0.6%。
         # 只给对照数字不下"有/无预测力"结论——项目结论见 docs/复盘标准_4级.md。
-        head += "  ｜随机基线参考：直选0.1%、组选六单注0.6%（复式更高，不可直接比）"
+        head += " ｜随机基线 直选0.1%/组选六0.6%"
     else:
-        head = "【真实中奖率】暂无可判定的玩法数据（需 3D/排列三 复盘）"
-    other_lots = sorted({str(p.get("lot", "")) for p in reviewed}
-                        - {"福彩3D", "排列三"})
-    if other_lots:
-        head += "  |  其他彩种需补奖级字段才能算真实中奖率：" + "、".join(
-            x for x in other_lots if x)
+        head = "【玩法】暂无可判定数据"
+    # JS-20261130-01：复盘数据 100% 带 prize_tier 奖级字段——非空=中官方奖级、
+    # 空=未中。原来"其他彩种需补奖级字段"是 11-23 时的旧判断，当时字段还没写全，
+    # 现在数据齐了却还这么显示，等于明明有数据骗用户说没有。改为全部彩种真实率。
+    prize_rows = build_lot_prize_stats(reviewed)
+    if prize_rows:
+        prize_parts = [f"{label.replace('·中奖','')} {rate:.1f}%({hit}/{tot})"
+                       if rate is not None else f"{label} 暂无数据"
+                       for label, hit, tot, rate in prize_rows]
+        head += "\n【彩种】" + "  ".join(prize_parts) + "（官方奖级；不可横向比）"
     # 辅助口径：中≥1号沾边率，明确标注非中奖率，只作趋势观察不作成绩
     total = len(reviewed)
     # 组选命中率（任意 1+ 码中 / 任意奖级命中）—— 与看板"组选"口径一致
@@ -1404,13 +1437,27 @@ class App:
         self.root.after(500, self._auto_fill_today_crowd)
 
     def _auto_fill_today_crowd(self):
-        """窗口打开后自动填今日附赠避撞单注（用户不用先点任何按钮）。"""
+        """窗口打开后自动填今日附赠避撞单注（用户不用先点任何按钮）。
+
+        JS-20261130-02：生成时把号码 + 当时最新开奖期存进独立避撞单注库，
+        日后开奖才能核对"中不中"；绝不写 predictions.json（铁律）。
+        """
         try:
             from datetime import datetime as _dt
+            from models.lottery_data import Data
+            from utils.crowd_ticket_store import add_tickets
             lots = get_today_lots()
             rows = build_today_crowd_rows(lots)
+            # 基准期 = 生成时本地已有的最新开奖期，只认比它更新的期开奖
+            base = {}
+            for lot in lots:
+                arr = Data.load(lot) or []
+                if arr:
+                    base[lot] = arr[-1].get("period", "")
+            add_tickets(rows, base, _dt.now().strftime("%Y-%m-%d"))
             self._render_crowd_bar(rows)
-            self.log("今日附赠避撞单注已自动生成（%s，不提高中奖率）" % _dt.now().strftime("%H:%M"))
+            self.log("今日附赠避撞单注已生成（%s，可核对中不中，不提高中奖率）"
+                     % _dt.now().strftime("%H:%M"))
         except Exception as e:
             # 自动填充失败不能拖垮窗口，如实记日志
             self.log("今日附赠避撞单注自动填充失败：%s" % str(e)[:120], "WARNING")
@@ -1645,12 +1692,12 @@ class App:
 
         self._stats_label = tk.Label(
             table_frame, text="命中率统计：暂无复盘数据",
-            bg=T.BG_DEEP, fg=T.TEXT_MUTED, font=("Microsoft YaHei UI", 9),
-            anchor="w", padx=4
+            bg=T.BG_DEEP, fg=T.TEXT_MUTED, font=("Microsoft YaHei UI", 8),
+            anchor="w", padx=4, justify=tk.LEFT
         )
         self._stats_label.pack(fill=tk.X, pady=(0, 2))
-        # JS-20261128-10：删掉原第二行统计标签——它从 JS-20261123-05 起一直为空，
-        # 白占一整行高度。真实中奖率已在主统计文字里，信息不丢。
+        # JS-20261130-02：统计文字升到两行（按玩法 + 按彩种），字号9→8 压回高度——
+        # 最大化1082下不让日志被挤成3行；两行信息都保留、不丢口径声明。
 
         # JS-20261015-04：顶部筛选栏（关键词 / 彩种 / 状态 / 每页条数）
         self._build_pred_filter_bar(table_frame)
@@ -1704,28 +1751,32 @@ class App:
         # 用户要号码显示在表格里，不是弹窗。与主表等高、风险用主题色标签。
         side = tk.Frame(tree_box, bg=T.BG_CARD)
         side.grid(row=0, column=2, rowspan=2, sticky='nsew', padx=(6, 0))
-        # JS-20261128-06：加宽到300px——原230px把大乐透/快乐8长号码截成半截，"看不见"。
-        side.configure(width=300)
+        # JS-20261130-02：加核对列→总宽 300→340px。号码列 200→150px 只做概览，
+        # 完整号码仍在底部整行明细（等宽字体一个不缺），不牺牲可读性。
+        side.configure(width=340)
         side.grid_propagate(False)
         side_head = tk.Frame(side, bg=T.BG_CARD)
         side_head.pack(fill=tk.X, padx=8, pady=(6, 2))
         tk.Label(side_head, text="今日避撞单注", bg=T.BG_CARD, fg=T.GOLD,
                  font=(T.FONT_FAMILY, 10, 'bold')).pack(side=tk.LEFT)
-        tk.Label(side_head, text="打开即有", bg=T.BG_CARD, fg=T.INK_FAINT,
+        tk.Label(side_head, text="核对·中不中", bg=T.BG_CARD, fg=T.INK_FAINT,
                  font=(T.FONT_FAMILY, 8)).pack(side=tk.RIGHT)
-        self.crowd_tree = ttk.Treeview(side, columns=("lot", "nums", "risk"),
-                                       show='headings', height=6)
+        self.crowd_tree = ttk.Treeview(
+            side, columns=("lot", "nums", "risk", "check"),
+            show='headings', height=6)
         # JS-20261128-11：10行→6行——今日开奖彩种最多5个，10行下面白占高度
         # （用户"号码显示区域不用做那么大，能看全字就行"），贴合内容即可。
-        # 号码列200px + 等宽字体（Consolas），大乐透/快乐8长号码完整不截断
-        for cid, title, width in (("lot", "彩种", 52), ("nums", "号码", 200),
-                                  ("risk", "风险", 40)):
+        for cid, title, width in (("lot", "彩种", 48), ("nums", "号码", 150),
+                                  ("risk", "风险", 40), ("check", "核对", 82)):
             self.crowd_tree.heading(cid, text=title)
             self.crowd_tree.column(cid, width=width, anchor=tk.CENTER,
                                    minwidth=40, stretch=False)
         self.crowd_tree.tag_configure('high', background=T.COPPER_SOFT,
                                       foreground=T.COPPER)
         self.crowd_tree.tag_configure('mid', background=T.GOLD_SOFT)
+        # JS-20261130-02：中奖行用墨绿金淡底（主题色，不引入禁色）
+        self.crowd_tree.tag_configure('win', background=T.JADE_SOFT,
+                                      foreground=T.JADE)
         # JS-20261128-06：号码用等宽字体，长号码对齐且完整（Consolas 9）
         self.crowd_tree.tag_configure('mono', font=("Consolas", 9))
         self.crowd_tree.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
@@ -2488,20 +2539,48 @@ class App:
         vote_value = self.vote_var.get()
         threading.Thread(target=self._today_job, args=(per_value, None, vote_value), daemon=True).start()
 
+    def _crowd_check_text(self, lot, nums):
+        """从独立避撞单注库取该注的开奖核对结果（中不中）。
+        不写预测库、不进命中率统计——只把已存的注拿官方奖级规则判一次给界面看。
+        """
+        try:
+            from utils.crowd_ticket_store import load_tickets, check_ticket
+            from models.lottery_data import Data
+            tickets = [t for t in load_tickets()
+                       if isinstance(t, dict) and t.get("lot") == lot
+                       and t.get("nums") == nums]
+            if not tickets:
+                return "待开奖"
+            draws = Data.load(lot) or []
+            r = check_ticket(tickets[-1], draws)
+            status = r.get("status", "待开奖")
+            prize = r.get("prize")
+            if r.get("tier") and prize:
+                return "%s %s" % (status, prize)
+            return status
+        except Exception:
+            return "待开奖"
+
     def _render_crowd_bar(self, rows):
         """把今日附赠的避撞单注写进主界面：右侧表格 + 底部整行明细。
 
-        JS-20261128-05：明细区显示完整号码 + 避撞理由（右侧表格太窄会截断）。
-        只显示、不落盘、不进预测库（铁律）。
+        JS-20261130-02：加「核对」列显示中不中（走官方奖级规则，
+        金额来自同一套规则文件）；只显示不写预测库（铁律）。
         """
         T = ModernTheme
         rows = rows or []
-        # ① 右侧避撞表格：每个今日彩种一行（彩种/号码/风险）
+        check_texts = []
+        for r in rows:
+            lot = str(r.get("彩种", ""))
+            nums = str(r.get("号码", "")) or "生成失败"
+            check_texts.append(self._crowd_check_text(lot, nums) if nums != "生成失败"
+                               else "未生成")
+        # ① 右侧避撞表格：彩种/号码/风险/核对
         try:
             if hasattr(self, "crowd_tree"):
                 for it in self.crowd_tree.get_children():
                     self.crowd_tree.delete(it)
-                for r in rows:
+                for r, check_text in zip(rows, check_texts):
                     lot = str(r.get("彩种", ""))
                     nums = str(r.get("号码", "")) or "生成失败"
                     risk = str(r.get("风险", "-"))
@@ -2510,11 +2589,14 @@ class App:
                         tags.append('high')
                     elif risk == "中":
                         tags.append('mid')
+                    if check_text.startswith("中"):
+                        tags.append('win')
                     self.crowd_tree.insert("", tk.END,
-                                           values=(lot, nums, risk), tags=tuple(tags))
+                                           values=(lot, nums, risk, check_text),
+                                           tags=tuple(tags))
         except Exception:
             pass
-        # ② 底部明细：2列并排（4注→2行），高度减半，避免把日志区压成缝
+        # ② 底部明细：2列并排（4注→2行），核对结果紧跟风险后面
         try:
             if hasattr(self, "_crowd_detail"):
                 for w in self._crowd_detail.winfo_children():
@@ -2523,7 +2605,7 @@ class App:
                     tk.Label(self._crowd_detail, text="今日无开奖彩种，暂无避撞单注",
                              bg=T.BG_CARD, fg=T.INK_FAINT,
                              font=(T.FONT_FAMILY, 9)).pack(anchor='w')
-                for idx, r in enumerate(rows):
+                for idx, (r, check_text) in enumerate(zip(rows, check_texts)):
                     lot = str(r.get("彩种", ""))
                     nums = str(r.get("号码", "")) or "生成失败"
                     risk = str(r.get("风险", "-"))
@@ -2541,6 +2623,9 @@ class App:
                     tk.Label(line, text=" 风险:" + risk + " ← " + reason,
                              bg=T.BG_CARD, fg=risk_color, font=(T.FONT_FAMILY, 9),
                              anchor='w').pack(side=tk.LEFT)
+                    tk.Label(line, text=" ｜核对:" + check_text, bg=T.BG_CARD,
+                             fg=T.JADE if check_text.startswith("中") else T.TEXT_MUTED,
+                             font=(T.FONT_FAMILY, 9), anchor='w').pack(side=tk.LEFT)
                 self._crowd_detail.columnconfigure(0, weight=1)
                 self._crowd_detail.columnconfigure(1, weight=1)
         except Exception:
