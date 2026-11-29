@@ -1428,6 +1428,8 @@ class App:
         self._build_control_bar()
         self._build_engine_switches()
         self._build_action_buttons()
+        # JS-20261130-04：顶部三行右侧空白 → 今日概览卡（真实数据，不摆设）
+        self._build_overview_panel()
         self._build_table()
         self._build_log_area()
         # 启动后自动加载公告栏最新开奖（不依赖手动抓取）
@@ -1435,6 +1437,77 @@ class App:
         # JS-20261128-01：今日附赠避撞号"打开就有"，不再等用户先点一次今日预测。
         # 纯本地组号、不联网、不写 predictions.json；慢一拍做，不拖慢窗口出现。
         self.root.after(500, self._auto_fill_today_crowd)
+
+    def _build_overview_panel(self):
+        """顶部按钮区右侧的「今日概览」——JS-20261130-04 治空白。
+
+        用户截图圈红：控制栏/按钮区右半屏空着。这里放 4 张真实数据卡：
+        今日开奖彩种 / 最新开奖期 / 数据新鲜度 / 复盘进度，全部来自本地真源，
+        不编数字、不做假状态。每秒轻量刷新（只改文字不重建控件）。
+        """
+        T = ModernTheme
+        host = getattr(self, "_overview_host", None)
+        if host is None:
+            return
+        self._overview_labels = {}
+        cards = [
+            ("今日开奖", "overview_lots"),
+            ("最新期号", "overview_period"),
+            ("数据新鲜度", "overview_fresh"),
+            ("复盘进度", "overview_review"),
+        ]
+        for title, key in cards:
+            card = tk.Frame(host, bg=T.BG_CARD, padx=8, pady=2)
+            card.pack(side=tk.LEFT, padx=4, ipadx=6)
+            tk.Label(card, text=title, font=(T.FONT_FAMILY, 8),
+                     fg=T.TEXT_MUTED, bg=T.BG_CARD).pack(anchor='w')
+            lbl = tk.Label(card, text="…", font=(T.FONT_FAMILY, 10, 'bold'),
+                           fg=T.GOLD, bg=T.BG_CARD, anchor='w')
+            lbl.pack(anchor='w')
+            self._overview_labels[key] = lbl
+        tk.Button(host, text="刷新", font=(T.FONT_FAMILY, 8),
+                  fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
+                  command=self._refresh_overview).pack(side=tk.LEFT, padx=6)
+        self._refresh_overview()
+
+    def _refresh_overview(self):
+        """刷新概览卡（真实数据；异常时显示…不编造）。"""
+        labels = getattr(self, "_overview_labels", None)
+        if not labels or not all(w.winfo_exists() for w in labels.values()):
+            return
+        try:
+            from models.lottery_data import Data
+            lots = get_today_lots()
+            labels["overview_lots"].config(text="%d 个彩种" % len(lots))
+            # 最新期号：取今日开奖彩种里最新一期的期号
+            latest = ""
+            for lot in lots:
+                arr = Data.load(lot) or []
+                if arr:
+                    latest = fmt_period(lot, arr[-1].get("period", ""))
+                    break
+            labels["overview_period"].config(text=latest or "暂无")
+            # 数据新鲜度：最旧的一个今日彩种距现在多少分钟
+            fresh = []
+            for lot in lots:
+                m = Data.freshness_minutes(lot)
+                if m is not None:
+                    fresh.append(m)
+            if fresh:
+                worst = max(fresh)
+                txt = ("刚刚更新" if worst < 60 else
+                       "%d 分钟前" % int(worst) if worst < 1440 else
+                       "%d 天前" % int(worst // 1440))
+                labels["overview_fresh"].config(text=txt)
+            else:
+                labels["overview_fresh"].config(text="暂无")
+            # 复盘进度
+            reviewed = sum(1 for p in self.preds if isinstance(p, dict) and p.get("reviewed"))
+            labels["overview_review"].config(text="%d 条已复盘" % reviewed)
+        except Exception:
+            for lbl in labels.values():
+                lbl.config(text="…")
+        self.root.after(60000, self._refresh_overview)
 
     def _auto_fill_today_crowd(self):
         """窗口打开后自动填今日附赠避撞单注（用户不用先点任何按钮）。
@@ -1639,10 +1712,12 @@ class App:
             self._action_btns.append(cb)
 
     def _build_action_buttons(self):
-        """操作按钮区"""
+        """操作按钮区 + 右侧今日概览（JS-20261130-04 填掉顶部空白）"""
         T = ModernTheme
-        btn_frame = tk.Frame(self.root, bg=T.BG_DEEP)
-        btn_frame.pack(fill=tk.X, padx=8, pady=4)
+        btn_row = tk.Frame(self.root, bg=T.BG_DEEP)
+        btn_row.pack(fill=tk.X, padx=8, pady=4)
+        btn_frame = tk.Frame(btn_row, bg=T.BG_DEEP)
+        btn_frame.pack(side=tk.LEFT, fill=tk.Y)
 
         # JS-20261127-03：按"克制用色"重做——主要操作金色实心、次要操作统一描边弱色。
         # 原11个按钮5种颜色花花绿绿，层次反而没了；现在只分两级，靠分组分隔。
@@ -1659,6 +1734,9 @@ class App:
             side=tk.LEFT, fill=tk.Y, padx=10, pady=4)
         for text, cmd in secondary:
             self._mk_button(btn_frame, text, cmd, primary=False)
+        # 右侧概览容器（_build_overview_panel 往里填，占掉按钮右边的大片空白）
+        self._overview_host = tk.Frame(btn_row, bg=T.BG_DEEP)
+        self._overview_host.pack(side=tk.RIGHT, fill=tk.Y)
 
     def _mk_button(self, parent, text, cmd, primary=False, register=True):
         """统一的按钮工厂：主操作金色实心，次要操作深蓝灰描边。
@@ -1747,48 +1825,15 @@ class App:
         tree_scroll.grid(row=0, column=1, sticky='ns')
         x_scroll.grid(row=1, column=0, sticky='ew')
 
-        # JS-20261128-03：右侧空白（约209px）做成"今日避撞单注"表格——
-        # 用户要号码显示在表格里，不是弹窗。与主表等高、风险用主题色标签。
-        side = tk.Frame(tree_box, bg=T.BG_CARD)
-        side.grid(row=0, column=2, rowspan=2, sticky='nsew', padx=(6, 0))
-        # JS-20261130-02：加核对列→总宽 300→340px。号码列 200→150px 只做概览，
-        # 完整号码仍在底部整行明细（等宽字体一个不缺），不牺牲可读性。
-        side.configure(width=340)
-        side.grid_propagate(False)
-        side_head = tk.Frame(side, bg=T.BG_CARD)
-        side_head.pack(fill=tk.X, padx=8, pady=(6, 2))
-        tk.Label(side_head, text="今日避撞单注", bg=T.BG_CARD, fg=T.GOLD,
-                 font=(T.FONT_FAMILY, 10, 'bold')).pack(side=tk.LEFT)
-        tk.Label(side_head, text="核对·中不中", bg=T.BG_CARD, fg=T.INK_FAINT,
-                 font=(T.FONT_FAMILY, 8)).pack(side=tk.RIGHT)
-        self.crowd_tree = ttk.Treeview(
-            side, columns=("lot", "nums", "risk", "check"),
-            show='headings', height=6)
-        # JS-20261128-11：10行→6行——今日开奖彩种最多5个，10行下面白占高度
-        # （用户"号码显示区域不用做那么大，能看全字就行"），贴合内容即可。
-        for cid, title, width in (("lot", "彩种", 48), ("nums", "号码", 150),
-                                  ("risk", "风险", 40), ("check", "核对", 82)):
-            self.crowd_tree.heading(cid, text=title)
-            self.crowd_tree.column(cid, width=width, anchor=tk.CENTER,
-                                   minwidth=40, stretch=False)
-        self.crowd_tree.tag_configure('high', background=T.COPPER_SOFT,
-                                      foreground=T.COPPER)
-        self.crowd_tree.tag_configure('mid', background=T.GOLD_SOFT)
-        # JS-20261130-02：中奖行用墨绿金淡底（主题色，不引入禁色）
-        self.crowd_tree.tag_configure('win', background=T.JADE_SOFT,
-                                      foreground=T.JADE)
-        # JS-20261128-06：号码用等宽字体，长号码对齐且完整（Consolas 9）
-        self.crowd_tree.tag_configure('mono', font=("Consolas", 9))
-        self.crowd_tree.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
-        tk.Label(side, text="不提高中奖率 · 只减少分奖人数",
-                 bg=T.BG_CARD, fg=T.INK_FAINT,
-                 font=(T.FONT_FAMILY, 8), wraplength=280).pack(pady=(0, 6))
-
-        self._crowd_bar.grid(row=2, column=0, columnspan=3, sticky='ew', pady=(6, 0))
+        # JS-20261130-04：删掉右侧重复的避撞表——用户截图指出"表格下面已有明细，
+        # 右侧再做一表格多余，号码列150px还把快乐8截断了"。现在主表格独占全宽，
+        # 避撞信息统一在下方整行明细（等宽字体、号码完整、含核对中不中）。
+        self.crowd_tree = None  # 兼容旧代码 hasattr 判断，不再建控件
+        self._crowd_bar.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(6, 0))
         tree_box.grid_rowconfigure(0, weight=0)   # 表格贴合12行，不抢空间
         tree_box.grid_rowconfigure(2, weight=0)   # 明细区固定高度
         tree_box.grid_columnconfigure(0, weight=1)
-        tree_box.grid_columnconfigure(2, weight=0)  # 右侧避撞表格固定宽
+        tree_box.grid_columnconfigure(1, weight=0)  # 纵向滚动条固定宽
 
         self.tree.bind('<Double-1>', self._on_tree_double_click)
         self.tree.bind('<Button-3>', self._show_tree_context_menu)
@@ -1852,20 +1897,29 @@ class App:
         tk.Label(log_header, text="系统日志", font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
 
-        log_inner = tk.Frame(self._log_frame, bg=T.BG_CARD)
-        log_inner.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        # JS-20261130-04：底部改成左右两栏——左侧日志固定4行（用户"用一般就行"），
+        # 右侧「最新开奖速览」吃掉原来的大块空白（真实数据，不是摆设）。
+        bottom_row = tk.Frame(self._log_frame, bg=T.BG_CARD)
+        bottom_row.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+
+        log_inner = tk.Frame(bottom_row, bg=T.BG_CARD, width=560)
+        log_inner.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
+        log_inner.pack_propagate(False)  # 固定日志宽560，速览表拿剩余——长日志不被截
 
         self.lb = tk.Listbox(log_inner, font=(T.FONT_FAMILY, 9),
                              bg=T.BG_INPUT, fg=T.TEXT_PRIMARY,
                              selectbackground=T.SEL_DEEP,
                              selectforeground=T.TEXT_PRIMARY,
-                             bd=0, height=6, activestyle='none')
-        # JS-20261128-10：日志收小到6行（能看清、可上下滚动即可），不再占大块空间。
+                             bd=0, height=4, activestyle='none')
+        # JS-20261130-04：日志固定4行（能看清、可滚动即可），不再 expand 占满底部。
         log_scroll = ttk.Scrollbar(log_inner, orient=tk.VERTICAL,
                                    command=self.lb.yview)
         self.lb.configure(yscrollcommand=log_scroll.set)
-        self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.lb.pack(side=tk.LEFT, fill=tk.Y, expand=False)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        # 右侧开奖速览区（_build_draw_overview 填充）
+        self._draw_overview_host = tk.Frame(bottom_row, bg=T.BG_CARD)
+        self._draw_overview_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.lb.bind('<Button-3>', self._show_log_context_menu)
         # Listbox 不支持原生 Ctrl+A/Ctrl+C，手动绑定（JS-20260803-18）
         self.lb.bind('<Control-a>', self._log_select_all)
@@ -1885,6 +1939,48 @@ class App:
         self.lb.bind('<ButtonPress-1>', self._log_drag_start)
         self.lb.bind('<B1-Motion>', self._log_drag_motion)
         self.lb.bind('<ButtonRelease-1>', self._log_drag_end)
+        # JS-20261130-04：右侧开奖速览（吃掉日志区原来的大块空白）
+        self._build_draw_overview()
+
+    def _build_draw_overview(self):
+        """底部右侧「最新开奖速览」——真实数据表格，占掉日志旁空白。"""
+        T = ModernTheme
+        host = getattr(self, "_draw_overview_host", None)
+        if host is None:
+            return
+        tk.Label(host, text="📋 最新开奖速览", font=(T.FONT_FAMILY, 9, 'bold'),
+                 fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
+        cols = ("lot", "period", "nums")
+        self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=3)
+        for cid, title, width in (("lot", "彩种", 70), ("period", "期号", 90),
+                                  ("nums", "开奖号码", 460)):
+            self.draw_tree.heading(cid, text=title)
+            self.draw_tree.column(cid, width=width, anchor=tk.W,
+                                  minwidth=50, stretch=(cid == "nums"))
+        self.draw_tree.tag_configure('mono', font=("Consolas", 9))
+        self.draw_tree.pack(fill=tk.BOTH, expand=True)
+        self._refresh_draw_overview()
+
+    def _refresh_draw_overview(self):
+        """刷新开奖速览（本地真源，失败留空不编数据）。"""
+        t = getattr(self, "draw_tree", None)
+        if t is None or not t.winfo_exists():
+            return
+        try:
+            from models.lottery_data import Data
+            for it in t.get_children():
+                t.delete(it)
+            for lot in (LOT_ALL or ["双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "快乐8"])[:6]:
+                arr = Data.load(lot) or []
+                if not arr:
+                    continue
+                latest = arr[-1]
+                nums = str(latest.get("nums", ""))[:60]
+                t.insert("", tk.END,
+                         values=(lot, fmt_period(lot, latest.get("period", "")), nums),
+                         tags=('mono',))
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # 双击查看详情
@@ -2035,6 +2131,8 @@ class App:
             else:
                 summary = "暂无开奖数据，请点击「抓取数据」获取最新开奖"
             self.update_notice(summary)
+            self._refresh_draw_overview()  # JS-20261130-04：开奖速览同步刷新
+            self._refresh_overview()       # 顶部概览卡同步刷新
         except Exception as e:
             self.log(f"公告栏刷新失败: {e}", "WARNING")
 
@@ -2562,10 +2660,11 @@ class App:
             return "待开奖"
 
     def _render_crowd_bar(self, rows):
-        """把今日附赠的避撞单注写进主界面：右侧表格 + 底部整行明细。
+        """今日避撞单注统一写进底部整行明细（JS-20261130-04）。
 
-        JS-20261130-02：加「核对」列显示中不中（走官方奖级规则，
-        金额来自同一套规则文件）；只显示不写预测库（铁律）。
+        右侧重复的避撞表已删——用户指出"表格下方已有明细，右侧再做一表多余，
+        且号码列太窄把快乐8截断"。现在彩种+完整号码+风险+理由+核对全在这一行，
+        等宽字体保证20个号的快乐8也一个不缺；不写预测库（铁律）。
         """
         T = ModernTheme
         rows = rows or []
@@ -2575,28 +2674,6 @@ class App:
             nums = str(r.get("号码", "")) or "生成失败"
             check_texts.append(self._crowd_check_text(lot, nums) if nums != "生成失败"
                                else "未生成")
-        # ① 右侧避撞表格：彩种/号码/风险/核对
-        try:
-            if hasattr(self, "crowd_tree"):
-                for it in self.crowd_tree.get_children():
-                    self.crowd_tree.delete(it)
-                for r, check_text in zip(rows, check_texts):
-                    lot = str(r.get("彩种", ""))
-                    nums = str(r.get("号码", "")) or "生成失败"
-                    risk = str(r.get("风险", "-"))
-                    tags = ['mono']
-                    if risk == "高":
-                        tags.append('high')
-                    elif risk == "中":
-                        tags.append('mid')
-                    if check_text.startswith("中"):
-                        tags.append('win')
-                    self.crowd_tree.insert("", tk.END,
-                                           values=(lot, nums, risk, check_text),
-                                           tags=tuple(tags))
-        except Exception:
-            pass
-        # ② 底部明细：2列并排（4注→2行），核对结果紧跟风险后面
         try:
             if hasattr(self, "_crowd_detail"):
                 for w in self._crowd_detail.winfo_children():
@@ -2605,6 +2682,7 @@ class App:
                     tk.Label(self._crowd_detail, text="今日无开奖彩种，暂无避撞单注",
                              bg=T.BG_CARD, fg=T.INK_FAINT,
                              font=(T.FONT_FAMILY, 9)).pack(anchor='w')
+                # 3列并排（5注→2行），每列给足宽度，号码不再截断
                 for idx, (r, check_text) in enumerate(zip(rows, check_texts)):
                     lot = str(r.get("彩种", ""))
                     nums = str(r.get("号码", "")) or "生成失败"
@@ -2612,7 +2690,8 @@ class App:
                     rep = r.get("报告", {}) or {}
                     reason = self._crowd_reason(rep, risk)
                     line = tk.Frame(self._crowd_detail, bg=T.BG_CARD)
-                    line.grid(row=idx // 2, column=idx % 2, sticky='w', padx=(0, 20), pady=1)
+                    line.grid(row=idx // 3, column=idx % 3, sticky='w',
+                              padx=(0, 16), pady=1)
                     risk_color = {"高": T.COPPER, "中": T.GOLD,
                                   "低": T.JADE}.get(risk, T.INK_DIM)
                     tk.Label(line, text=lot, bg=T.BG_CARD, fg=T.GOLD,
@@ -2620,14 +2699,17 @@ class App:
                              anchor='w').pack(side=tk.LEFT)
                     tk.Label(line, text=nums, bg=T.BG_CARD, fg=T.ICE,
                              font=("Consolas", 10), anchor='w').pack(side=tk.LEFT)
-                    tk.Label(line, text=" 风险:" + risk + " ← " + reason,
-                             bg=T.BG_CARD, fg=risk_color, font=(T.FONT_FAMILY, 9),
-                             anchor='w').pack(side=tk.LEFT)
-                    tk.Label(line, text=" ｜核对:" + check_text, bg=T.BG_CARD,
-                             fg=T.JADE if check_text.startswith("中") else T.TEXT_MUTED,
+                    tk.Label(line, text=" " + risk, bg=T.BG_CARD, fg=risk_color,
                              font=(T.FONT_FAMILY, 9), anchor='w').pack(side=tk.LEFT)
-                self._crowd_detail.columnconfigure(0, weight=1)
-                self._crowd_detail.columnconfigure(1, weight=1)
+                    tk.Label(line, text=" · " + reason[:12], bg=T.BG_CARD,
+                             fg=T.INK_DIM, font=(T.FONT_FAMILY, 8),
+                             anchor='w').pack(side=tk.LEFT)
+                    if check_text != "待开奖":
+                        tk.Label(line, text=" ｜" + check_text, bg=T.BG_CARD,
+                                 fg=T.JADE if check_text.startswith("中") else T.TEXT_MUTED,
+                                 font=(T.FONT_FAMILY, 8), anchor='w').pack(side=tk.LEFT)
+                for c in range(3):
+                    self._crowd_detail.columnconfigure(c, weight=1)
         except Exception:
             pass
 

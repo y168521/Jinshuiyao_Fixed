@@ -74,28 +74,26 @@ class TestIntegrationWiring:
         assert "连号" in reason and "不提高中奖率" not in reason
 
     def test_right_table_wide_enough_for_full_numbers(self):
-        """JS-20261130-02：右侧表加核对列→宽度340，号码列150只做概览；
+        """JS-20261130-04：右侧重复表已删，主表格全宽；
         完整号码由底部整行明细（Consolas 10）保证一个不缺。"""
         src = _src()
-        assert "side.configure(width=340)" in src, "加核对列后右侧表宽340"
-        assert '("nums", "号码", 150)' in src, "号码列概览150px"
-        assert '("check", "核对", 82)' in src, "核对列82px"
-        assert 'font=("Consolas", 9)' in src, "号码用等宽字体"
+        assert "self.crowd_tree = ttk.Treeview" not in src, "右侧表已删"
+        assert "self.tree.grid(row=0, column=0, sticky='nsew')" in src
+        assert 'font=("Consolas", 10)' in src, "底部明细号码等宽完整"
 
     def test_detail_font_readable(self):
         """底部明细字号要大、行距要松，看得清。"""
         src = _src()
         render = src[src.index("def _render_crowd_bar"):src.index("def _show_crowd_popup")]
-        assert 'line.grid(row=idx // 2, column=idx % 2' in render, "明细2列并排省高度"
+        assert 'line.grid(row=idx // 3, column=idx % 3' in render, "明细3列并排省高度"
         assert 'font=("Consolas", 10)' in render, "号码字号10，避免超高压缩日志"
 
     def test_crowd_table_on_right_side(self):
-        """右侧必须有避撞单注表格（彩种/号码/风险），吃掉原空白。"""
+        """JS-20261130-04：右侧重复表已删，避撞信息统一在底部整行明细。"""
         src = _src()
-        assert "self.crowd_tree = ttk.Treeview" in src
-        assert 'columns=("lot", "nums", "risk", "check")' in src
-        render = src[src.index("def _render_crowd_bar"):src.index("def _show_crowd_popup")]
-        assert "self.crowd_tree.delete" in render and "self.crowd_tree.insert" in render
+        assert "self.crowd_tree = ttk.Treeview" not in src, "右侧表多余已删"
+        render = src[src.index("def _render_crowd_bar"):src.index("def _crowd_reason")]
+        assert "_crowd_detail" in render and "核对" in render, "明细含核对结果"
 
     def test_popup_is_shared_by_button_and_today(self):
         """按钮和今日预测都走同一个弹窗，行为一致。"""
@@ -167,19 +165,19 @@ class TestIntegrationWiring:
         assert "column('nums', stretch=True)" not in src, "不要把号码列单独撑过宽"
 
     def test_log_area_compact_like_old_version(self):
-        """日志列表回到旧版紧凑6行（不再8行占大块）。"""
+        """JS-20261130-04：日志固定4行，右侧开奖速览吃掉空白。"""
         src = _src()
-        assert "height=6, activestyle='none'" in src, "日志列表回到紧凑6行"
+        assert "height=4, activestyle='none'" in src, "日志固定4行"
+        assert "_build_draw_overview" in src, "右侧开奖速览填充空白"
 
     def test_window_height_fits_content(self):
         """窗口高度按内容定；只有底部区抢占剩余空间，日志不许被压成缝。"""
         src = _src()
         assert 'geometry("1400x1110")' in src, "窗口高度要装得下填充后的各区块"
-        assert "height=6, activestyle='none'" in src, "日志列表紧凑6行"
+        assert "height=4, activestyle='none'" in src, "日志固定4行"
         # 防回归：pack_propagate(False)+固定height 实测会把底部压成 1px
         assert "self._bottom_frame.pack_propagate(False)" not in src
-        assert "show='headings', height=6" in src, (
-            "右侧避撞表6行——今日彩种最多5个，10行白占高度（JS-20261128-11）")
+        assert "self.crowd_tree = ttk.Treeview" not in src, "右侧表已删"
 
     def test_notice_bar_one_row_compact(self):
         """JS-20261128-11：公告栏压成一行（标题+内容+按钮同排）。
@@ -267,13 +265,59 @@ class TestCrowdTicketCheck:
         assert "judge_prize" in src, "必须用官方奖级判定，不自己编中奖规则"
 
     def test_right_table_has_check_column(self):
+        """核对结果并入底部明细（右侧表已删）。"""
         src = _src()
-        assert 'columns=("lot", "nums", "risk", "check")' in src, "右侧表加核对列"
-        assert '"核对"' in src and '"check",' in src
+        assert "self.crowd_tree = ttk.Treeview" not in src
+        render = src[src.index("def _render_crowd_bar"):src.index("def _crowd_reason")]
+        assert "核对" in render, "核对结果在底部明细显示"
 
     def test_detail_shows_check_result(self):
         render = src = _src()[_src().index("def _render_crowd_bar"):]
         assert "核对结果" in render or "check_text" in render, "底部明细要显示中不中"
+
+
+class TestLayoutOptimization1130:
+    """JS-20261130-04：用户截图反馈的空白治理——不靠感觉改，钉死判据。"""
+
+    def test_right_crowd_tree_removed_no_duplicate(self):
+        """用户：表格下方已有避撞明细，右侧再做一表格多余。
+        右侧避撞表必须移除，主表格独占整行宽度。"""
+        src = _src()
+        assert "self.crowd_tree = ttk.Treeview" not in src, "右侧重复表必须删掉"
+
+    def test_main_table_spans_full_width(self):
+        """右侧表删掉后，主表格列配置仍是 stretch=True 铺满全宽。"""
+        src = _src()
+        m = re.search(r"self\.tree\.column\(col_id[^\n]*\n[^\n]*minwidth=[^\n]*\)", src)
+        assert m and "stretch=True" in m.group(0), "主表格列仍要 stretch 填满"
+
+    def test_top_right_overview_panel_exists(self):
+        """顶部控制区/按钮区右侧空白 → 填今日概览（不是空着）。"""
+        src = _src()
+        assert "_build_overview_panel" in src, "必须有顶部概览面板方法"
+        ui = src[src.index("def build_ui"):src.index("def _auto_fill_today_crowd")]
+        assert "_build_overview_panel" in ui, "概览面板要在 build_ui 里调用"
+
+    def test_overview_shows_real_data_not_placeholder(self):
+        """概览卡必须显示真实数据（今日彩种数/最新开奖期/数据新鲜度）。"""
+        src = _src()
+        block = src[src.index("def _build_overview_panel"):src.index("def _auto_fill_today_crowd")]
+        for kw in ("今日开奖", "最新期号", "刷新"):
+            assert kw in block, "概览卡缺少 %s" % kw
+        assert "get_today_lots" in block, "今日彩种数必须来自真实计算"
+
+    def test_log_fixed_small_no_expand_gap(self):
+        """日志固定4行、不 expand，底部不再有大片空白。"""
+        src = _src()
+        assert "height=4, activestyle='none'" in src, "日志固定4行"
+        assert 'self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)' not in src, (
+            "日志 Listbox 不再 expand 抢空间")
+
+    def test_detail_nums_full_with_mono_font(self):
+        """底部明细号码完整显示（Consolas 10，不截断）。"""
+        src = _src()
+        render = src[src.index("def _render_crowd_bar"):src.index("def _crowd_reason")]
+        assert 'font=("Consolas", 10)' in render, "明细号码等宽字体"
 
 
 if __name__ == "__main__":
