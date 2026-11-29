@@ -1462,8 +1462,15 @@ class App:
             tk.Label(card, text=title, font=(T.FONT_FAMILY, 8),
                      fg=T.TEXT_MUTED, bg=T.BG_CARD).pack(anchor='w')
             lbl = tk.Label(card, text="…", font=(T.FONT_FAMILY, 10, 'bold'),
-                           fg=T.GOLD, bg=T.BG_CARD, anchor='w')
+                           fg=T.GOLD, bg=T.BG_CARD, anchor='w', cursor='hand2')
             lbl.pack(anchor='w')
+            # JS-20261130-05（1+1≥2）：卡片不是摆设——点卡即执行对应动作
+            if key == "overview_fresh":
+                lbl.bind('<Button-1>', lambda e: self.fetch_all())
+            elif key == "overview_review":
+                lbl.bind('<Button-1>', lambda e: self.review())
+            elif key == "overview_lots":
+                lbl.bind('<Button-1>', lambda e: self.today())
             self._overview_labels[key] = lbl
         tk.Button(host, text="刷新", font=(T.FONT_FAMILY, 8),
                   fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
@@ -1495,12 +1502,18 @@ class App:
                     fresh.append(m)
             if fresh:
                 worst = max(fresh)
-                txt = ("刚刚更新" if worst < 60 else
-                       "%d 分钟前" % int(worst) if worst < 1440 else
-                       "%d 天前" % int(worst // 1440))
-                labels["overview_fresh"].config(text=txt)
+                # 仪表盘规则：异常一眼可见 + 对比基准。
+                # 超过1天=数据陈旧，用警示色并在同一张卡显示"建议抓取"动作。
+                if worst >= 1440:
+                    txt = "%d天前·建议抓取" % int(worst // 1440)
+                    labels["overview_fresh"].config(text=txt, fg=T.COPPER)
+                elif worst >= 120:
+                    txt = "%d分钟前·偏旧" % int(worst)
+                    labels["overview_fresh"].config(text=txt, fg=T.GOLD)
+                else:
+                    labels["overview_fresh"].config(text="刚刚更新", fg=T.JADE)
             else:
-                labels["overview_fresh"].config(text="暂无")
+                labels["overview_fresh"].config(text="暂无", fg=T.TEXT_MUTED)
             # 复盘进度
             reviewed = sum(1 for p in self.preds if isinstance(p, dict) and p.get("reviewed"))
             labels["overview_review"].config(text="%d 条已复盘" % reviewed)
@@ -1948,7 +1961,8 @@ class App:
         host = getattr(self, "_draw_overview_host", None)
         if host is None:
             return
-        tk.Label(host, text="📋 最新开奖速览", font=(T.FONT_FAMILY, 9, 'bold'),
+        tk.Label(host, text="📋 各彩种最新开奖（期号各不相同，非顶部那期）",
+                 font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
         cols = ("lot", "period", "nums")
         self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=3)
@@ -1959,7 +1973,30 @@ class App:
                                   minwidth=50, stretch=(cid == "nums"))
         self.draw_tree.tag_configure('mono', font=("Consolas", 9))
         self.draw_tree.pack(fill=tk.BOTH, expand=True)
+        # JS-20261130-05：1+1≥2——点开奖速览某彩种，主表格立刻筛出该彩种预测，
+        # 开奖号与预测号对照看（不是各显示各的孤立面板）。
+        self.draw_tree.bind('<Double-1>', self._on_draw_cross_filter)
         self._refresh_draw_overview()
+
+    def _on_draw_cross_filter(self, event):
+        """点开奖速览→联动主表格筛选该彩种，实现『开奖↔预测』对照。"""
+        row = self.draw_tree.identify_row(event.y)
+        if not row:
+            return
+        vals = self.draw_tree.item(row, "values")
+        if vals:
+            self._filter_table_by_lot(str(vals[0]), "开奖速览")
+
+    def _filter_table_by_lot(self, lot, source="避撞明细"):
+        """统一的联动筛选（开奖速览/避撞明细共用）——1+1≥2 的核心接线。"""
+        try:
+            self._ensure_pred_query_vars()
+            self._pred_lot_var.set(lot)      # 复用现有彩种筛选变量
+            self._pred_page = 1
+            self._on_pred_query()
+            self.log("%s联动：主表格已筛选「%s」，可与号码对照查看" % (source, lot))
+        except Exception as e:
+            self.log("联动筛选失败：%s" % str(e)[:80], "WARNING")
 
     def _refresh_draw_overview(self):
         """刷新开奖速览（本地真源，失败留空不编数据）。"""
@@ -2689,9 +2726,12 @@ class App:
                     risk = str(r.get("风险", "-"))
                     rep = r.get("报告", {}) or {}
                     reason = self._crowd_reason(rep, risk)
-                    line = tk.Frame(self._crowd_detail, bg=T.BG_CARD)
+                    line = tk.Frame(self._crowd_detail, bg=T.BG_CARD, cursor='hand2')
                     line.grid(row=idx // 3, column=idx % 3, sticky='w',
                               padx=(0, 16), pady=1)
+                    # 1+1≥2：点避撞注→主表格筛该彩种，避撞号与预测号对照
+                    line.bind('<Button-1>',
+                              lambda e, l=lot: self._filter_table_by_lot(l))
                     risk_color = {"高": T.COPPER, "中": T.GOLD,
                                   "低": T.JADE}.get(risk, T.INK_DIM)
                     tk.Label(line, text=lot, bg=T.BG_CARD, fg=T.GOLD,

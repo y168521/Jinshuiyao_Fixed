@@ -323,3 +323,28 @@ class TestLayoutOptimization1130:
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+class TestCrossPanelSynergy1130:
+    """JS-20261130-05：1+1≥2——新面板必须与现有功能联动，不是孤立摆设。"""
+
+    def test_draw_overview_cross_filters_pred_table(self):
+        src = _src()
+        assert "_on_draw_cross_filter" in src, "开奖速览双击联动"
+        assert "_filter_table_by_lot" in src, "统一联动筛选方法"
+        block = src[src.index("def _filter_table_by_lot"):src.index("def _crowd_check_text")]
+        assert "_pred_lot_var.set(lot)" in block, "复用现有彩种筛选变量"
+        assert "_on_pred_query()" in block, "触发真实查询而非摆设"
+
+    def test_overview_cards_are_actionable(self):
+        src = _src()
+        block = src[src.index("def _build_overview_panel"):src.index("def _refresh_overview")]
+        assert "self.fetch_all()" in block, "数据新鲜度卡→抓取"
+        assert "self.review()" in block, "复盘进度卡→复盘"
+        assert "self.today()" in block, "今日彩种卡→今日预测"
+
+    def test_crowd_detail_rows_clickable(self):
+        src = _src()
+        render = src[src.index("def _render_crowd_bar"):src.index("def _crowd_reason")]
+        assert "cursor='hand2'" in render, "避撞明细行可点"
+        assert "_filter_table_by_lot" in render, "点避撞注联动主表格"
