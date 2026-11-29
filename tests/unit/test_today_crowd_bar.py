@@ -375,3 +375,30 @@ class TestDrawer1130:
         # 展开只 pack 一层 inner，不新建子抽屉
         toggle = src[src.index("def _toggle_engine_drawer"):src.index("def _build_action_buttons")]
         assert toggle.count("pack(") == 1, "抽屉只有一层展开，不嵌套"
+
+
+class TestCrowdStorePersistence1130:
+    """JS-20261130-10：避撞单注必须真落盘（原静默失败：返回5条但文件不存在）。"""
+
+    def test_add_tickets_really_writes_file(self):
+        import tempfile, os
+        import utils.crowd_ticket_store as cts
+        orig = cts.STORE
+        with tempfile.TemporaryDirectory() as d:
+            cts.STORE = os.path.join(d, "crowd_tickets.json")
+            try:
+                rows = [{"彩种": "双色球", "号码": "01,02,03,04,05,06+07", "风险": "低"}]
+                added = cts.add_tickets(rows, {"双色球": "2026136"}, "2026-11-30")
+                assert len(added) == 1
+                assert os.path.exists(cts.STORE), "必须真写文件，不能只在内存返回成功"
+                assert len(cts.load_tickets()) == 1
+            finally:
+                cts.STORE = orig
+
+    def test_no_ensure_ascii_kwarg(self):
+        """回归：safe_write_json 不接受 ensure_ascii，传了会静默失败。"""
+        src = open(os.path.join(ROOT, "utils", "crowd_ticket_store.py"),
+                   encoding="utf-8").read()
+        code = "\n".join(l for l in src.splitlines()
+                         if not l.lstrip().startswith(("#", "*")))
+        assert "ensure_ascii=False" not in code, "不许传 safe_write_json 不支持的参数"

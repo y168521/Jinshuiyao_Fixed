@@ -41,7 +41,9 @@ def save_tickets(tickets):
     """整表安全写入（atomic + 备份），失败不抛给界面。"""
     try:
         with _LOCK:
-            safe_write_json(STORE, (tickets or [])[-MAX_TICKETS:], ensure_ascii=False)
+            # JS-20261130-10：原传了 ensure_ascii=False → safe_write_json 不接受该参数，
+            # 抛 TypeError 被 except 吞掉 → 界面显示已生成、文件却一直不存在（静默失败）。
+            safe_write_json(STORE, (tickets or [])[-MAX_TICKETS:])
         return True
     except Exception:
         return False
