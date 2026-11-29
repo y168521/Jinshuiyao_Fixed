@@ -348,3 +348,30 @@ class TestCrossPanelSynergy1130:
         render = src[src.index("def _render_crowd_bar"):src.index("def _crowd_reason")]
         assert "cursor='hand2'" in render, "避撞明细行可点"
         assert "_filter_table_by_lot" in render, "点避撞注联动主表格"
+
+
+class TestDrawer1130:
+    """JS-20261130-06：低频高级项抽屉化（Nielsen 渐进式披露）。"""
+
+    def test_engine_switches_collapsible(self):
+        src = _src()
+        block = src[src.index("def _build_engine_switches"):src.index("def _build_action_buttons")]
+        assert "_toggle_engine_drawer" in block, "引擎开关区要能伸缩"
+        assert "展开" in block or "收起" in block, "抽屉标题要有明确状态提示"
+        assert "14" in block or "len(self.ENGINE_LIST)" in block, "标题要显示开启数量（能猜出里面是什么）"
+
+    def test_primary_actions_never_hidden(self):
+        """Nielsen：主操作永远可见，只折叠低频高级项。"""
+        src = _src()
+        btn = src[src.index("def _build_action_buttons"):src.index("def _mk_button")]
+        for act in ("生成预测", "今日预测", "避撞单注", "复盘", "抓取数据"):
+            assert act in btn, "主操作 %s 不许收进抽屉" % act
+
+    def test_drawer_two_levels_max(self):
+        """Nielsen：披露层级不超过两层——抽屉里不能再套抽屉。"""
+        src = _src()
+        block = src[src.index("def _build_engine_switches"):src.index("def _build_action_buttons")]
+        assert "pack_forget()" in block, "抽屉能收起"
+        # 展开只 pack 一层 inner，不新建子抽屉
+        toggle = src[src.index("def _toggle_engine_drawer"):src.index("def _build_action_buttons")]
+        assert toggle.count("pack(") == 1, "抽屉只有一层展开，不嵌套"

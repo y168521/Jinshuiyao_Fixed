@@ -1701,28 +1701,57 @@ class App:
         self._action_btns.append(debug_cb)
 
     def _build_engine_switches(self):
-        """引擎开关区"""
+        """引擎开关区——JS-20261130-06 抽屉化（Nielsen 渐进式披露）。
+
+        14 个引擎开关属低频高级设置，普通用户用默认全开即可。按权威做法：
+        高频操作永远可见、低频折叠一层、抽屉标题要能猜出内容+当前状态
+        （「引擎开关 14/14 开启 ▼」）。默认收起，点标题展开/收起。
+        """
         T = ModernTheme
         eng_frame = tk.Frame(self.root, bg=T.BG_CARD)
         eng_frame.pack(fill=tk.X, padx=8, pady=4)
 
-        tk.Label(eng_frame, text="引擎开关:", font=(T.FONT_FAMILY, 9, 'bold'),
-                 fg=T.COLOR_PRIMARY, bg=T.BG_CARD).pack(side=tk.LEFT, padx=(8, 8), pady=6)
+        self._engine_drawer_open = False
+        self._engine_head = tk.Label(
+            eng_frame, text="", font=(T.FONT_FAMILY, 9, 'bold'),
+            fg=T.COLOR_PRIMARY, bg=T.BG_CARD, cursor='hand2', anchor='w')
+        self._engine_head.pack(fill=tk.X, padx=(8, 8), pady=4)
+        self._engine_head.bind('<Button-1>', lambda e: self._toggle_engine_drawer())
 
-        eng_inner = tk.Frame(eng_frame, bg=T.BG_CARD)
-        eng_inner.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4, pady=4)
-
+        self._engine_inner = tk.Frame(eng_frame, bg=T.BG_CARD)
         for i, eng in enumerate(self.ENGINE_LIST):
             row = i // 7
             col = i % 7
             eng_name = ENGINE_NAMES.get(eng, eng)
-            cb = tk.Checkbutton(eng_inner, text=eng_name, font=(T.FONT_FAMILY, 9),
+            cb = tk.Checkbutton(self._engine_inner, text=eng_name,
+                                font=(T.FONT_FAMILY, 9),
                                 variable=self.tc[eng], bg=T.BG_CARD,
                                 fg=T.TEXT_SECONDARY, selectcolor=T.BG_INPUT,
-                                activebackground=T.BG_CARD, activeforeground=T.TEXT_PRIMARY,
-                                bd=0)
+                                activebackground=T.BG_CARD,
+                                activeforeground=T.TEXT_PRIMARY, bd=0)
             cb.grid(row=row, column=col, sticky='w', padx=6, pady=2)
             self._action_btns.append(cb)
+        self._update_engine_head()
+        # 默认收起（低频高级设置不占首屏）
+        self._engine_inner.pack_forget()
+
+    def _update_engine_head(self):
+        """抽屉标题显示开启数量 + 展开/收起状态（用户一眼知道里面是什么）。"""
+        on = sum(1 for eng in self.ENGINE_LIST if self.tc.get(eng)
+                 and self.tc[eng].get())
+        arrow = "▼ 收起" if getattr(self, "_engine_drawer_open", False) else "▶ 展开"
+        self._engine_head.config(
+            text="引擎开关 %d/%d 开启   %s（高级设置，按需调整）"
+                 % (on, len(self.ENGINE_LIST), arrow))
+
+    def _toggle_engine_drawer(self):
+        """一层抽屉：点标题展开/收起，绝不嵌套第二层。"""
+        self._engine_drawer_open = not getattr(self, "_engine_drawer_open", False)
+        if self._engine_drawer_open:
+            self._engine_inner.pack(fill=tk.X, padx=4, pady=4)
+        else:
+            self._engine_inner.pack_forget()
+        self._update_engine_head()
 
     def _build_action_buttons(self):
         """操作按钮区 + 右侧今日概览（JS-20261130-04 填掉顶部空白）"""
