@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""显著性闸门单测（JS-20261130-07）——防AI学假规律。"""
+"""显著性闸门单测（JS-20261130-07 / 扩充 JS-20261130-16）——防AI学假规律。"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 from utils.significance_gate import (  # noqa: E402
     wilson_interval, two_proportion_z, bonferroni_threshold,
-    evaluate, filter_reliable)
+    evaluate, filter_reliable, split_by_period, oos_verify)
 
 
 def test_wilson_interval_sane():
@@ -69,3 +69,72 @@ def test_filter_reliable_separates():
     # 这正是闸门的价值：搜索越多越严，宁可全拒也不误报
     good25, bad25 = filter_reliable(cands, num_tests=25)
     assert len(good25) == 0 and len(bad25) == 3
+
+
+# ── JS-20261130-16：独立样本外核验（先红后绿）──────────────────────────────
+
+
+def test_split_by_period_ordered_lossless_deterministic():
+    rows = [{"period": p, "v": p} for p in
+            (2026100, 2026003, 2026050, 2026001, 2026099, 2026030)]
+    a, b = split_by_period(rows, ratio=0.7)
+    a2, b2 = split_by_period(list(reversed(rows)), ratio=0.7)
+    assert [r["period"] for r in a] == sorted(r["period"] for r in a)
+    assert a == a2 and b == b2, "切分必须与输入顺序无关"
+    assert len(a) + len(b) == len(rows), "不许丢记录"
+    assert {r["period"] for r in a + b} == {r["period"] for r in rows}, "不许重复"
+    assert len(a) == 4 and len(b) == 2
+
+
+def test_split_by_period_handles_tuples_and_empty():
+    a, b = split_by_period([(3, "c"), (1, "a"), (2, "b")], ratio=2 / 3)
+    assert [x[0] for x in a] == [1, 2] and [x[0] for x in b] == [3]
+    assert split_by_period([], ratio=0.7) == ([], [])
+
+
+def test_oos_verify_reproduced_when_direction_holds():
+    v = oos_verify(0.10, 12, 100, 5, 100)
+    assert v["verdict"] == "reproduced"
+    assert v["oos_diff"] > 0
+
+
+def test_oos_verify_flipped_is_rejected():
+    """先红后绿：只看发现段会放行，样本外方向一翻必须拦下。"""
+    v = oos_verify(0.10, 5, 100, 12, 100)
+    assert v["verdict"] == "flipped"
+    assert v["oos_diff"] < 0
+
+
+def test_oos_verify_zero_diff_not_reproduced():
+    v = oos_verify(0.10, 10, 100, 10, 100)
+    assert v["verdict"] == "flipped", "优势消失不许算复现"
+
+
+def test_oos_verify_negative_direction_holds():
+    v = oos_verify(-0.08, 4, 100, 11, 100)
+    assert v["verdict"] == "reproduced", "负向规律同样按方向判定"
+
+
+def test_oos_verify_insufficient_on_small_or_missing_sample():
+    assert oos_verify(0.10, 3, 10, 1, 10)["verdict"] == "insufficient"
+    assert oos_verify(None, 12, 100, 5, 100)["verdict"] == "insufficient"
+    assert oos_verify(0.10, 0, 0, 0, 0)["verdict"] == "insufficient"
+
+
+def test_bonferroni_deliberately_stays_conservative():
+    """JS-20261130-16 决策：故意不换更宽松的 Holm/BH。
+    开奖随机、当前 0 条通过，放宽只会放进假规律；把决策钉成测试防止以后误改。"""
+    assert bonferroni_threshold(48) > 3.2
+    assert bonferroni_threshold(1) < bonferroni_threshold(48)
+
+
+def test_scanner_really_wires_oos_verification():
+    """防止「写了函数却没接线」——项目反复踩过的坑（P1 同类）。"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    src = open(os.path.join(root, "tools", "scan_reliable_patterns.py"),
+               encoding="utf-8").read()
+    assert "split_by_period(" in src, "切分函数没接上"
+    assert "oos_verify(" in src, "样本外核验没接上（写了没用等于没写）"
+    assert "时间切分样本外核验" in src
+    assert "样本外未复现" in src
