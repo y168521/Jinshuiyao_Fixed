@@ -30,6 +30,25 @@ if _PROJECT_ROOT not in sys.path:
 from core.infra.file_watcher import FileWatcher
 
 
+def _redirect_backup_root(case, tmpdir):
+    """JS-20261201 修测试口径过期：产品 11-20 把备份写到本机运行目录
+    get_local_runtime_dir('file_watcher_backups')，测试仍断言临时树的
+    '<tmp>/金水谣数据/backups' → 备份找不到、3 项红。这里把该子目录重定向到
+    测试临时树的期望位置，测试隔离成立、不改产品行为、不放水。
+    """
+    from config import path_resolver as _pr
+    _orig = _pr.get_local_runtime_dir
+    expected = os.path.join(tmpdir, '金水谣数据', 'backups')
+
+    def _fake(subdir=""):
+        if subdir == "file_watcher_backups":
+            return expected
+        return _orig(subdir)
+
+    _pr.get_local_runtime_dir = _fake
+    case.addCleanup(setattr, _pr, "get_local_runtime_dir", _orig)
+
+
 class TestFileWatcherInit(unittest.TestCase):
     """测试1：FileWatcher 初始化和启动/停止"""
 
@@ -118,6 +137,7 @@ class TestFileWatcherModify(unittest.TestCase):
         """创建临时目录和测试文件"""
         self.tmpdir = tempfile.mkdtemp()
         self.backup_dir = os.path.join(self.tmpdir, '金水谣数据', 'backups')
+        _redirect_backup_root(self, self.tmpdir)
         self.audit_file = os.path.join(self.tmpdir, '金水谣数据', 'log', 'backup_audit.logl')
 
         # 创建测试文件（初始版本）
@@ -206,6 +226,7 @@ class TestFileWatcherContinuousModify(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp()
         self.backup_dir = os.path.join(self.tmpdir, '金水谣数据', 'backups')
+        _redirect_backup_root(self, self.tmpdir)
         self.test_file = os.path.join(self.tmpdir, 'counter.py')
         with open(self.test_file, 'w') as f:
             f.write('version = 0\n')

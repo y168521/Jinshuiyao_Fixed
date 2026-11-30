@@ -352,7 +352,11 @@ _SUBSYSTEM_PROMPTS = {
 
 def _ais_init_state(self, provider: str, api_key: str, key_file: str):
     self.provider = provider
-    self._config = PROVIDERS.get(provider, PROVIDERS["deepseek"])
+    # JS-20261201：用副本而非全局字典引用。额度自适应会把探测到的新模型写进
+    # self._config["model"]（line ~657/794），若是引用就会改全局 PROVIDERS，
+    # 导致一个实例的自适应结果污染所有实例/后续测试（qwen3.8 覆盖 qwen3.6 的
+    # 顺序污染根因）。默认契约仍来自 PROVIDERS，只是不再回写。
+    self._config = dict(PROVIDERS.get(provider, PROVIDERS["deepseek"]))
     self._timeout = 30
     self._stream_timeout = 60
     self._last_call_time = 0
@@ -778,7 +782,8 @@ def _ais_switch_provider(self, provider: str):
     with self._state_lock:
         if provider in PROVIDERS:
             self.provider = provider
-            self._config = PROVIDERS[provider]
+            # JS-20261201：配置副本，避免额度自适应回写全局 PROVIDERS（见 _ais_init_state）
+            self._config = dict(PROVIDERS[provider])
             key_file = PROVIDER_KEY_FILES.get(provider, "")
             if key_file:
                 _kf = os.path.join(_SECRETS_DIR, key_file)

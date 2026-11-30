@@ -26,10 +26,29 @@ SOURCES = [
     ('经验收集箱', os.path.join(BASE_DIR, '金水谣数据', 'log', '经验收集箱.md')),
     ('AI决策', os.path.join(BASE_DIR, '金水谣数据', 'log', 'ai_decisions.md')),
 ]
+
+
+def _local_index_path():
+    """向量索引真源路径：本机运行目录优先，兜底同步树旧路径。
+
+    必须与 knowledge/vector_index.py 的 VECTOR_INDEX_PATH 同源；产品 11-20 起
+    把生成物写本机、不进同步树，告警若仍指向 knowledge/vector_index.json 就
+    永远报"资产缺失"（真文件在本机，健康得很）——这是口径漂移，不是数据缺失。
+    """
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        return os.path.join(get_local_runtime_dir("index"), "vector_index.json")
+    except Exception:
+        return os.path.join(BASE_DIR, 'knowledge', 'vector_index.json')
+
+
 ASSETS = [
     ('知识卡片(MiroFish)', os.path.join(BASE_DIR, 'knowledge', 'mirofish_db.json'), '经验收集箱|AI决策'),
     ('图谱三元组', os.path.join(BASE_DIR, 'knowledge', 'graph_triples.json'), '经验收集箱|AI决策'),
-    ('向量索引', os.path.join(BASE_DIR, 'knowledge', 'vector_index.json'), '经验收集箱|AI决策'),
+    # JS-20261201：向量索引 11-20 已挪到本机运行目录（可由 mirofish_db.json 重建，
+    # 不进同步树）。告警必须指向真源，不能盯同步树旧路径——否则天天报"资产缺失"。
+    # 与 knowledge/vector_index.py 的 VECTOR_INDEX_PATH 口径保持一致。
+    ('向量索引', _local_index_path(), '经验收集箱|AI决策'),
     ('知识图谱', os.path.join(BASE_DIR, 'knowledge', 'knowledge_graph.json'), '经验收集箱|AI决策|卡片'),
     ('Skill蒸馏区', os.path.join(BASE_DIR, '.opencode', 'skills'), '经验收集箱'),
     ('Skill备用区(兼容)', os.path.join(BASE_DIR, 'skills'), '经验收集箱'),

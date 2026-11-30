@@ -344,13 +344,28 @@ class TestFundCacheVocabulary(unittest.TestCase):
 
 
 def _guard_make_dirs(case):
-    """造 <tmp>/jinshuiyao + <tmp>/金水谣数据/fund/cache，用完自动清理"""
+    """造 <tmp>/jinshuiyao + <tmp>/金水谣数据/fund/cache，用完自动清理。
+
+    JS-20261201 修测试口径过期：产品 11-20 已把基金缓存挪到本机运行目录，
+    守卫 `_dtg_check_fund_cache` 优先读 `get_local_runtime_dir("cache/fund")`。
+    原测试没重定向，守卫读到的是真机 64 个旧格式缓存 → 一律 warn → 5 项红。
+    这里把 LOCAL_RUNTIME_ROOT 指向一个空的临时运行目录，守卫探测到本机缓存为空
+    就会按既有兜底逻辑回落到测试临时树的 cache，测试隔离成立、不放水。
+    """
     base = tempfile.mkdtemp()
     case.addCleanup(shutil.rmtree, base, True)
     jsy = os.path.join(base, "jinshuiyao")
     os.makedirs(jsy)
     cache = os.path.join(base, "金水谣数据", "fund", "cache")
     os.makedirs(cache)
+    # 重定向本机运行目录到空临时位置，使守卫走兜底分支读到本测试造的 cache
+    try:
+        from config import path_resolver as _pr
+        _orig_root = _pr.LOCAL_RUNTIME_ROOT
+        _pr.LOCAL_RUNTIME_ROOT = os.path.join(base, "empty_runtime")
+        case.addCleanup(setattr, _pr, "LOCAL_RUNTIME_ROOT", _orig_root)
+    except Exception:
+        pass
     return jsy, cache
 
 
@@ -411,10 +426,9 @@ class TestGuardFundCacheCheck(unittest.TestCase):
         self.assertIn("未更新", detail)
 
     def test_no_cache_dir_is_pass(self):
-        base = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, base, True)
-        jsy = os.path.join(base, "jinshuiyao")
-        os.makedirs(jsy)
+        # 复用 _guard_make_dirs：它重定向本机运行目录到空临时位置，
+        # 守卫探测到本机缓存为空、临时树 cache 也为空 → pass（无缓存场景）。
+        jsy, _cache = _guard_make_dirs(self)
         status, _, _ = _dtg_check_fund_cache(jsy)
         self.assertEqual(status, "pass")
 

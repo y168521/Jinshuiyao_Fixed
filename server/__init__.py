@@ -204,8 +204,10 @@ def main(port=None):
                 f.write(f'PythonW(系统): {SYSTEM_PYTHONW}\n')
                 f.write(f'BASE_DIR: {BASE_DIR}\n')
                 f.write(f'HTML_DIR: {HTML_DIR}\n\n')
-        except Exception:
-            pass
+        except Exception as e:
+            # JS-20261201：基线后多出的静默吞异常，写启动信息失败不该拖垮服务，
+            # 但必须留痕；沿用本文件既有的 log() 输出，不新引入 logging 依赖。
+            log(f'[启动信息] 写入日志头失败(降级继续): {e}')
 
     log(f'Python路径(TRAE): {sys.executable}')
     log(f'系统Python: {SYSTEM_PYTHON}')

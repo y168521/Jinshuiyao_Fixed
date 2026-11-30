@@ -819,8 +819,10 @@ class JinshuiyaoScheduler(TaskScheduler):
             from config.path_resolver import get_local_runtime_dir
             required_dirs.append(get_local_runtime_dir(os.path.join("cache", "stock")))
             required_dirs.append(get_local_runtime_dir(os.path.join("cache", "fund")))
-        except Exception:
-            pass
+        except Exception as e:
+            # JS-20261201：基线后新建文件不许有静默吞异常；仍降级继续，
+            # 但路径解析失败必须留痕，否则本机缓存目录没建起来却无人知晓。
+            logger.warning("[文件清理] 本机运行目录解析失败，跳过本机缓存目录创建: %s", e)
         for d in required_dirs:
             os.makedirs(d, exist_ok=True)
 

@@ -422,8 +422,11 @@ def main():
                 device_sync.record_task(
                     did, f"金水谣助手已启动并就绪（{today}）",
                     "done", "每日首次启动自动记录，表示本机助手可用", device_sync.identify_device())
-        except Exception:
-            pass
+        except Exception as _sync_e:
+            # JS-20261201：存量 swallow 回到基线 14 —— 这是 11-28 恢复时多带进来的
+            # 一处。device_sync 是可选增强，失败照常降级启动，但必须留痕：
+            # 沿用本文件既有的 print 降级提示模式，不引入 logging 依赖。
+            print("[每日就绪记录] 失败(降级继续启动): %s" % _sync_e)
 
         # 开机自迭代：触发一次自动复盘并探测链路失配（后台线程，不阻塞启动）
         # 失败只降级、不阻断启动，但**必须留痕**：这条链路曾长期「注册了却从未

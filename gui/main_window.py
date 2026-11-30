@@ -2214,8 +2214,9 @@ class App:
                          values=(lot, fmt_period(lot, latest.get("period", "")),
                                  nums, draw_date),
                          tags=('mono',))
-        except Exception:
-            pass
+        except Exception as e:
+            # JS-20261201：11-28 新增 UI 带进来的静默吞异常，降级显示但留痕
+            logger.warning("[开奖速览] 刷新失败(降级继续): %s", e)
         self._update_draw_info()
 
     def _update_draw_info(self):
@@ -3020,8 +3021,9 @@ class App:
                                  font=(T.FONT_FAMILY, 8), anchor='w').pack(side=tk.LEFT)
                 for c in range(3):
                     self._crowd_detail.columnconfigure(c, weight=1)
-        except Exception:
-            pass
+        except Exception as e:
+            # JS-20261201：11-28 新增 UI 带进来的静默吞异常，降级显示但留痕
+            logger.warning("[避撞明细] 渲染失败(降级继续): %s", e)
 
     @staticmethod
     def _crowd_reason(rep, risk):
@@ -3082,8 +3084,9 @@ class App:
                 hist = self.data.get_history(lot) if hasattr(self, "data") else []
                 if hist:
                     pool_line = pool_summary(lot, hist[-1])
-            except Exception:
-                pass
+            except Exception as e:
+                # JS-20261201：奖池摘要失败不该中断详情窗，但必须留痕
+                logger.warning("[奖池摘要] 生成失败(降级隐藏): %s", e)
             if pool_line:
                 tk.Frame(body, bg=ModernTheme.GOLD_BORDER, height=1).pack(
                     fill=tk.X, padx=14, pady=6)
@@ -3121,8 +3124,9 @@ class App:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
             self.log("已复制到剪贴板", "INFO")
-        except Exception:
-            pass
+        except Exception as e:
+            # JS-20261201：剪贴板不可用只降级，但失败要留痕
+            logger.warning("[复制文本] 剪贴板不可用(降级继续): %s", e)
 
     # 各彩种默认玩法方案（从 gui/play_plans 导入）
     _PLAY_PLANS = _PLAY_PLANS

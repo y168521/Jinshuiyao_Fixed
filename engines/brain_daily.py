@@ -397,8 +397,9 @@ def run_daily():
     """scheduler 每天1次：AI总结 + 日报"""
     try:
         ensure_daily_summary()
-    except Exception:
-        pass
+    except Exception as e:
+        # JS-20261201：基线后多出的静默吞异常，降级继续但必须留痕
+        logger.warning("[大脑日报] 每日总结失败(降级继续): %s", e)
     try:
         gen_daily_report()
     except Exception:

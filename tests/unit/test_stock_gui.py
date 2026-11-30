@@ -121,6 +121,31 @@ from domains.stock.stock_gui import (
     main as _main,
 )
 
+# JS-20261201 修全局污染：pytest 收集阶段会先 import 所有测试模块，本文件顶层的
+# 假 tkinter 覆盖 sys.modules 后一直不恢复，导致后续 test_gui_beautify 需要真
+# tkinter 时拿到 _MockWidget 而红（单跑绿、全量红的顺序污染）。
+# stock_gui 已经导入完成、模块内持有假 widget 引用，测试不再依赖 sys.modules 里的
+# 假 tkinter —— 此刻把真 tkinter 放回去，两边互不影响。matplotlib 本机确实没有、
+# 仍需保留 mock，故不动。
+def _restore_real_tkinter():
+    import importlib
+    for _name in ("tkinter.messagebox", "tkinter.ttk", "tkinter"):
+        sys.modules.pop(_name, None)
+    try:
+        sys.modules["tkinter"] = importlib.import_module("tkinter")
+        import tkinter.ttk as _ttk_mod
+        sys.modules["tkinter.ttk"] = _ttk_mod
+        import tkinter.messagebox as _msg_mod
+        sys.modules["tkinter.messagebox"] = _msg_mod
+    except Exception:
+        # 真 tkinter 不可用（无 GUI 的 CI）：恢复成 mock，保持本文件可跑
+        sys.modules["tkinter"] = _mock_tk
+        sys.modules["tkinter.ttk"] = _mock_tk.ttk
+        sys.modules["tkinter.messagebox"] = _mock_tk.messagebox
+
+
+_restore_real_tkinter()
+
 _this_dir = os.path.dirname(os.path.abspath(__file__))
 _project_dir = os.path.normpath(os.path.join(_this_dir, "..", ".."))
 if _project_dir not in sys.path:

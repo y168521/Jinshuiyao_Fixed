@@ -1407,3 +1407,24 @@
 - 影响范围 / 回滚：新增 3 个文件、改 2 个现有文件、知识库登记 5 处；**不改界面、不改预测/统计/学习/数据、不删除任何文件**。`git revert` 本提交即可回滚；底账删掉后可重新 `--record --allow-grow` 建档。
 - 关联文件：tools/test_ratchet.py、tests/unit/test_z_ratchet.py、tests/known_failures_baseline.json、tools/check_consistency.py、tools/ai_guard_rules.md
 - 关联总索引：JS-20261130-15/16
+
+
+### 2026-12-01 清积压：13 项历史红全清零 + 2 条健康告警归零（JS-20261201-01 决策）
+- 背景：用户明确「先处理好不然越堆积越多，处理好再深挖看还有什么遗漏」。上一轮刚把 13 项历史红记进棘轮底账、2 条健康告警挂账。本轮目标是把这些账真正清掉，不是继续记。
+- **先查根因不凭报错文字猜**：13 项拆成 5 组，逐组实测定位——
+  ① fund 5 项 + file_watcher 3 项：产品 11-20 合规地把缓存/备份/索引写到「本机运行目录」（不进同步树），但测试还在旧路径造临时文件、没重定向 → 守卫读到真机 64 个旧格式缓存一律 warn、备份断言找不到文件。**是测试口径过期，不是产品坏**。
+  ② ai_service 1 项 + gui_beautify 1 项：单跑/类跑全绿、只有全量红 = 顺序污染。根因有两个：产品 `self._config = PROVIDERS[provider]` 是**全局字典引用**，额度自适应把探测到的 qwen3.8 写回全局、覆盖默认 qwen3.6（真 bug：一个实例改了所有实例的默认）；`test_stock_gui.py` 在模块顶层无条件把假 tkinter 塞进 sys.modules 且不恢复，pytest 收集阶段先 import 所有文件 → 后续要真 tkinter 的测试拿到 _MockWidget。
+  ③ code_health 3 项：11-28 恢复 21 天改动时把 4 处新增 `except: pass` 带进 main_window、1 处进 scheduler、各 1 处进 brain_daily/server_init、launch 比基线多 1 处——**真代码退化**（不是测试口径）。
+  ④ 2 条健康告警：向量索引真文件在本机运行目录（今天 06:57 刚生成、7MB、健康），告警却盯同步树旧路径 `knowledge/vector_index.json`（产品故意不写）→ 永远报缺失；Skill 蒸馏区产品检查器早判为「可选增强层、无待蒸馏项则忽略」，告警器没继承豁免 → 天天报 68 天未更新。**告警口径与产品决策不一致**。
+- 决策一（修测试口径，不放水）：fund/file_watcher 测试把本机运行目录重定向到测试临时树的期望位置，守卫按既有兜底逻辑读到测试造的缓存、备份写到断言位置。断言语义（mock→fail、无标记→warn、真实→pass、过期→warn、备份命名/次数）一字未改。
+- 决策二（治真 bug，不是改断言）：ai_service 两处 `_config` 赋值改成 `dict(...)` 副本——默认契约仍来自 PROVIDERS，但额度自适应不再回写全局。这同时根治跨实例/跨测试污染，语义不变。`test_stock_gui` 在导入 stock_gui 完成后立即从磁盘重新加载真 tkinter 放回 sys.modules；它自己持有假 widget 引用、测试照常跑（22 项绿），matplotlib 仍 mock（本机确实没有）。
+- 决策三（真 swallow 改留痕，不删容错）：main_window 4 处、scheduler 1 处、brain_daily 1 处、server_init 1 处、launch 1 处，全部保留「失败仍降级」语义，只把 `except: pass` 换成 logger.warning / 本文件既有 log()/print 降级提示。对应测试从「回不到基线」变绿。
+- 决策四（告警对齐真源）：`tools/staleness_check.py` 加 `_local_index_path()` 与 `knowledge/vector_index.py` 的 VECTOR_INDEX_PATH 同源；`tools/health_watch.py` 把「Skill蒸馏区」加进 OPTIONAL_ASSETS 并注明与产品可选层判定同源。重跑健康告警 **2 条 → 0 条**。
+- 决策五（棘轮归零）：干净环境全量 pytest **2095 passed / 22 subtests / 0 failed**；棘轮比对报告「新增 0 / 已修好 13 / 存量 0」；`--record` 收紧后底账 `failures={}`（0 条）。**归零后任何一条再红都会被当新增拦下**，棘轮从「记着 13 笔旧账」变成「零容忍」。
+- 刻意不做/诚实边界：代码健康闸门仍报 272 个超阈值文件（基线 2026-10-12，存量挂账 235、新增 18/恶化 19 多为 11-28 恢复时被当新增）——**这是另一本账，本轮不吞**，避免清积压时范围失控；待蒸馏队列里 11-06/11-28 的历史条目同样不动。这些不是本轮「13 红 + 2 告警」范畴，如实记为遗留。
+- 反事实：若把 fund/file_watcher 的断言改成「 whatever 守卫返回」就假绿，掩盖缓存不再被检查；若把 ai_service 断言放宽成「任意模型名」就丢了「默认 qwen3.6」契约、掩盖全局污染真 bug；若删掉 test_stock_gui 的 mock 会让无 GUI 的 CI 崩；若把 swallow 直接删掉不改留痕就是静默失败；若拿带沙箱的结果比对就又是 66 条假红。
+- 验证：干净环境全量 2095 passed / 0 failed（10m22s，junit 逐条）；6 文件顺序组合 131 passed；code_health 10 项、gui_beautify+stock_gui 29 项、fund 6 项、file_watcher 4 项分别单跑绿；健康告警 0 条；一致性 17 项全 PASS；棘轮底账 0 条、复验 PASS；verify_after_change 快照核对正常。
+- 置信度：高——全量真实绿 + junit 逐条 + 分组单跑交叉 + 告警重跑 + 快照核对五重。
+- 影响范围 / 回滚：改 10 个文件（6 产品 + 3 测试 + 1 底账）+ 留痕 5 处；**不改选号/统计/奖级/数据真值、不删除任何文件**。`git revert` 本提交即可回滚；检查点 refs/checkpoints/1201_0704-JS-20261201-01 可单文件恢复。
+- 关联文件：core/ai/ai_service.py、core/infra/scheduler.py、engines/brain_daily.py、gui/main_window.py、launch_jinshuiyao.py、server/__init__.py、tests/unit/test_{file_watcher,fund_data_source,stock_gui}.py、tests/known_failures_baseline.json、tools/{health_watch,staleness_check}.py
+- 关联总索引：JS-20261130-17
