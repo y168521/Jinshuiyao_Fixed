@@ -1162,6 +1162,36 @@ def check_recurring_pitfalls():
         return ['  高频坑闸门自身异常（不许静默放行）：%s' % e]
 
 
+def check_ratchet_baseline():
+    """⑰ 测试棘轮底账完整性（JS-20261130-17）。
+
+    全量测试不进提交前门禁（约 10 分钟），但底账本身是版本化的决策资产，
+    必须能静态校验：格式合法、每条有稳定指纹与首次日期、不许混入
+    本机沙箱删除保护造成的假红。「顺手把新失败加进底账」由
+    tools/test_ratchet.py 的 --record 默认拒绝拦住，这里只守格式与污染。
+    """
+    import json
+    p = os.path.join(BASE_DIR, 'tests', 'known_failures_baseline.json')
+    if not os.path.isfile(p):
+        return []
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+    except Exception as e:
+        return ['  棘轮底账损坏（不许静默放行）：%s' % e]
+    if d.get('schema') != 1 or not isinstance(d.get('failures'), dict):
+        return ['  棘轮底账缺 schema 或 failures 字典']
+    errors = []
+    for k, v in d['failures'].items():
+        if '::' not in k:
+            errors.append('  棘轮底账条目缺稳定指纹：%s' % k)
+        if 'SAFE_DELETE' in str(v.get('message', '')):
+            errors.append('  棘轮底账混入沙箱删除保护假红：%s' % k)
+        if not v.get('first_seen'):
+            errors.append('  棘轮底账条目缺首次记录日期：%s' % k)
+    return errors
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1182,6 +1212,7 @@ def run_all(changed_files=None):
         '知识存储一致性': check_knowledge_store,
         'PS1编码(BOM)': check_ps1_bom,
         '高频坑自动拦截': check_recurring_pitfalls,
+        '测试棘轮底账完整性': check_ratchet_baseline,
     }
     all_ok = True
     report = []

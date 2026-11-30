@@ -1390,3 +1390,20 @@
 - 置信度：高——真实数据结构抽样核验（4960 条预测 / 4930 已复盘 / 字段与来源确认）、两轮外部多源研究、纯函数数值测试（先红后绿）、真实数据端到端实跑四重验证。
 - 关联文件：utils/significance_gate.py、tools/scan_reliable_patterns.py、tests/unit/test_significance_gate.py、金水谣数据/log/可信规律清单.md、tools/ai_guard_rules.md、AGENTS.md
 - 关联总索引：JS-20261130-07/15
+
+
+### 2026-11-30 测试棘轮落地：全量测试只拦新增失败（JS-20261130-17 决策）
+- 背景：上一轮把「全量 pytest 的历史遗留红」列为下一步，用户说「开始吧」。目标直指「常年红的门禁等于没有门禁」——给存量记底账，以后只拦新增问题，别让一直红变成没人看的背景噪音。
+- **先查根因（不凭记忆）**：全量第一次跑出 35 failed + 44 errors = 79 项红，远多于记忆里的 20。逐条解析机器可读结果后发现，`PYTHONPATH` 里被注入了 WorkBuddy 沙箱的 `sitecustomize`，其 safe-delete 保护按「本轮删除 ≥50 次」拦截，误伤测试内部备份轮转（`safe_json.auto_backup` 的 `os.remove`），制造大批级联假红。实测 `env -u PYTHONPATH` 后同一全量只剩 **13 failed / 2060 passed / 0 errors**。结论：**不能用带沙箱的结果建档**，否则底账每次漂移、棘轮反复误报。
+- 决策一（建档口径）：用干净环境（去掉 PYTHONPATH 注入 + 仓库外全新 basetemp）跑出的 13 项真实红建档，落在 `tests/known_failures_baseline.json`（版本化、受提交前静态检查保护）。13 项集中在 5 个文件：ai_service 1（模型名断言与当前配置不一致）、code_health_swallow 3（代码健康基线过期）、file_watcher 3（备份路径）、fund_data_source 5（缓存检查返回 warn）、gui_beautify 1（顺序污染）。**只记事实、不编造原因**；仅 gui_beautify 一条附实测备注（单跑 7 项全绿、全量红 -> 顺序污染，应隔离全局 mock 而非改产品代码）。
+- 决策二（工具设计）：新增 `tools/test_ratchet.py`，用 junit-xml 的 `classname::name` 作稳定指纹（不数数量，数量会因顺序污染浮动）；`classify()` 分新增 / 已修好 / 已知存量 / 报错内容变化；`tighten()` 只升不降——修好一个自动收紧一个，新增失败默认拒绝入库（必须显式 `--allow-grow --reason`），底账过期（旧红变绿）也拦，否则那条测试再红会被当存量放过。**不改任何测试文件、不装插件、不标 xfail**，旧红仍然可见、仍然要清理。
+- 决策三（刻意不进提交前门禁）：全量约 10 分钟，塞进 pre-commit 只会逼出 `--no-verify`（上一轮研究明确「门禁分级：能 100% 机器判定的才阻断，其余改报告」）。改为独立手动/定期入口 `tools/test_ratchet.py --run-full`；但把「底账格式合法 / 每条有指纹与首次日期 / 不许混入沙箱假红」做成轻量静态检查，注册进 `tools/check_consistency.py` 的「测试棘轮底账完整性」（第 17 项，提交前自动跑）。**把能静态判定的部分与耗时的部分分开**，正是上一轮门禁分级的落地。
+- 决策四（防失真）：结果里一旦出现 `safe-delete` 特征，直接拒绝放行（退出码 2），绝不拿失真结果建档或比对；`--run-full` 内置干净 PYTHONPATH 与仓库外全新 basetemp，保证与建档同口径可比。**静默失败防护**：缺文件 / XML 损坏 / 一条用例都没有，一律抛错，绝不当「0 失败」放行。
+- 决策五（顺序污染的工程约束）：新单测命名 `tests/unit/test_z_ratchet.py` 故意排收集顺序最后，避免插在中间改变顺序、扰动既有红项（本项目全量与单跑结果不一致已实测）。开工清单补 J8/J9 固化这两条，J6 从原则改成具体工具与底账路径。
+- 外部依据（注明来源，禁止编造）：EnergySage/pytest-quarantine (MIT)「把既有失败存清单、只拦新失败」；bot.ski《Known-failures baseline》「新增要拦、名单里突然变绿也要提醒收紧、记录只在刻意更新时变」；上一轮知识治理研究的「存量债务棘轮：稳定 fingerprint、base/head 比较、baseline 只能由独立 PR 更新、只升不降、不让 CI 自动改 baseline」；pytest 官方 flaky 文档「隔离不等于修复，清单必须可追踪」；门禁分级与「`--no-verify` 使用频次」衡量指标。**均为测试治理方法，不涉及彩票算法、不声称提高中奖率。**
+- 反事实：若拿带沙箱的 79 项建档，底账会混入 66 项环境假红且每次触发位置不同，棘轮天天误报，等于没做；若为「看起来干净」把全量塞进提交前门禁，10 分钟/次必然诱发跳过检查；若用 pytest-quarantine 插件把失败标成 xfail，会改变测试语义、让旧红变成「预期失败」而更没人修；若只记录失败总数（13）而非指纹，下次数量一浮动就无法判断是不是同一条测试；若允许 `--record` 顺手把新失败加进底账，棘轮会退化成「把新问题记成旧问题」的橡皮图章。
+- 验证：两次真实全量（带沙箱 79 项 vs 干净 13 项，各约 10 分钟）；建档后同结果比对 PASS（新增 0）；22 项单测全绿（含「喂坏底账必须报错」「失真结果必须拒绝放行」「新检查真的注册进 run_all」）；`code_health_swallow` 单跑仍 3 红（新工具没引入额外红）；`gui_beautify` 单跑 7 全绿（顺序污染实测）；编译 OK；一致性 17 项全 PASS、pre-commit 7 道全过见提交记录。
+- 置信度：高——真实全量两次对照、junit-xml 逐条解析、PYTHONPATH 注入实测定位、纯函数先红后绿测试、局部单跑交叉验证五重。
+- 影响范围 / 回滚：新增 3 个文件、改 2 个现有文件、知识库登记 5 处；**不改界面、不改预测/统计/学习/数据、不删除任何文件**。`git revert` 本提交即可回滚；底账删掉后可重新 `--record --allow-grow` 建档。
+- 关联文件：tools/test_ratchet.py、tests/unit/test_z_ratchet.py、tests/known_failures_baseline.json、tools/check_consistency.py、tools/ai_guard_rules.md
+- 关联总索引：JS-20261130-15/16
