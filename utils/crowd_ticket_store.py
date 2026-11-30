@@ -64,12 +64,24 @@ def add_tickets(rows, base_periods, date_str):
         lot = str(r.get("彩种", ""))
         if (date_str, lot) in seen:
             continue
+        # JS-20261130-11：把形态一并留档，给将来「预测组 vs 避撞组」对照学习
+        # 提供可量化的事前特征（最大跳空/首尾跨度/和值/连号）。
+        # 只加字段、不改动任何原有内容；外部直接调接口没带报告时留空字典，
+        # 绝不影响入库，也不碰 judge_prize / 中奖判定那条链。
+        shape = {}
+        rep = r.get("报告")
+        if isinstance(rep, dict) and isinstance(rep.get("形态"), dict):
+            src = rep["形态"]
+            shape = {kk: src[kk] for kk in
+                     ("个数", "和值", "最长连号", "最大跳空", "首尾跨度")
+                     if kk in src}
         t = {
             "date": date_str,
             "lot": lot,
             "nums": str(r.get("号码", "")),
             "risk": str(r.get("风险", "-")),
             "base_period": str(base_periods.get(lot, "")),
+            "shape": shape,
         }
         tickets.append(t)
         seen.add((date_str, lot))

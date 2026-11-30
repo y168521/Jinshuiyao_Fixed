@@ -13,6 +13,14 @@
      这些形态开奖少见、选的人却多，避开才划算。
   3. 号码区间一律读 config.LOTTERY_RULES（单一真源），不在这里写死。
   4. 快乐8 选十：号码多、撞号概念弱，只做轻度检查，不强行套用 3D 规则。
+  5. 【JS-20261130-11】「大跳空顺眼处理」不是概率优化，不许被后人当成规律学：
+     用户看到 02,20,22 觉得 2→20 太怪，怀疑 BUG。tools/verify_crowd_gap.py
+     用真实开奖实算：历史出现率 ≈ 纯随机模拟 → 开奖本就随机，不是 BUG，
+     也不代表这种号更不会中（更不暗示更会中）。
+     这里只把最扎眼的约 10% 形态温和重抽，纯为观感；绝不升风险等级、
+     绝不写进「少分奖」成绩、绝不说它更可能或更不可能中。
+     诚实记一笔取舍：大跳空号大众反而极少选，从「少分奖」看并不吃亏，
+     躲开它对撞号率影响可忽略；这么做只为让用户看着顺眼、不疑心程序坏了。
 
 【为什么不用现有 FormatGen】
   FormatGen 是用户用惯的预测流程，侵入它就可能改变已有产出。
@@ -34,6 +42,17 @@ SUM_BAND = {
     "快乐8": (300, 440),   # 选十：10 号均值约 40.5，和值约 405
 }
 CROWD_NOTE = "提示：本组号不提高中奖率，只尽量避开大众扎堆的形态，减少万一中奖后的分奖人数。"
+
+# JS-20261130-11：各彩种「最大相邻跳空」的历史 90 分位，达到即重抽。
+# 来源 tools/verify_crowd_gap.py 实算：双色球 890 期=15、大乐透 888 期=18、
+# 七乐彩 890 期=13。只列选号型；数字型(3D/排列三/七星彩)按位取数、
+# 快乐8 号码多且撞号概念弱，都不套用（见铁律第 4/5 条）。
+# 数据更新后该脚本会断言提醒重算，不许拍脑袋改数。
+GAP_LIMIT = {
+    "双色球": 15,
+    "大乐透": 18,
+    "七乐彩": 13,
+}
 
 
 def _lot_rule(lot):
@@ -76,6 +95,18 @@ def max_consecutive(nums):
     return best
 
 
+def max_gap(nums):
+    """最大相邻间隔（有序去重后算）：号码中间空了多大一段。
+
+    JS-20261130-11：用户看到「2 直接跳到 20」觉得怪，这里如实量化，
+    不判断好坏——历史与纯随机对照见 tools/verify_crowd_gap.py。
+    """
+    s = sorted(set(nums))
+    if len(s) < 2:
+        return 0
+    return max(b - a for a, b in zip(s, s[1:]))
+
+
 def check_crowd(lot, nums_str):
     """检查一注的撞号风险，返回 {风险, 提示[], 形态{}}。
 
@@ -90,9 +121,12 @@ def check_crowd(lot, nums_str):
     total = sum(front)
     band = SUM_BAND.get(lot)
     consec = max_consecutive(front)
+    gap = max_gap(front)
+    span = (max(front) - min(front)) if front else 0
     small_crowd = sum(1 for x in front if lo <= x <= lo + 11)  # 1-12 生日月份区
 
     shape = {"个数": len(front), "和值": total, "最长连号": consec,
+             "最大跳空": gap, "首尾跨度": span,
              "小号区个数": small_crowd, "含后区": bool(back)}
     tips, level = [], "低"
 
@@ -116,6 +150,14 @@ def check_crowd(lot, nums_str):
         level = "高" if level == "高" else "中"
     if not tips:
         tips.append("形态不扎堆，撞号风险较低")
+    # JS-20261130-11：极端大跳空只作如实说明，不升风险等级、不改概率结论。
+    # 放最前面，界面「避撞理由」取第一条提示时正好能看到这句人话。
+    limit = GAP_LIMIT.get(lot)
+    if limit is not None and gap >= limit:
+        # 前 24 字要能独立成句——界面「避撞理由」只取 s[:24]，
+        # 措辞压紧到「…选的人反而少；」正好一句完整话，不留半截。
+        tips.insert(0, "空档大属正常随机，不影响中奖机会，选的人反而少；"
+                       "开奖完全随机，任何合法号机会相同，只是看着特别而已")
     tips.append(CROWD_NOTE)
     return {"风险": level, "提示": tips, "形态": shape}
 
@@ -123,7 +165,8 @@ def check_crowd(lot, nums_str):
 def gen_single(lot, avoid_crowd=True, seed=None):
     """按玩法规则单独组一注，返回 (号码串, 检查报告)。
 
-    avoid_crowd=True 时，避开极端和值、3连号、全挤生日月份区；
+    avoid_crowd=True 时，避开极端和值、3连号、全挤生日月份区，
+    以及最扎眼的大空档（JS-20261130-11，纯观感偏好、不提高中奖率）；
     最多试 200 次，避不开就退化为随机一注并如实说明（不假装优化成功）。
     """
     rule = _lot_rule(lot)
@@ -157,6 +200,11 @@ def gen_single(lot, avoid_crowd=True, seed=None):
                 small = sum(1 for x in front if lo <= x <= lo + 11)
                 if small >= len(front) - 1:
                     continue
+            # JS-20261130-11：躲开历史 90 分位以上的大空档，纯观感偏好。
+            # GAP_LIMIT 只含选号型，数字型/快乐8 自动跳过，不误伤。
+            limit = GAP_LIMIT.get(lot)
+            if limit is not None and max_gap(front) >= limit:
+                continue
         break
     else:
         degraded = True

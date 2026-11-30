@@ -41,6 +41,14 @@ def main():
         rep = ca.check_crowd(args.lot, args.check)
         print(args.lot + " " + args.check)
         print("撞号风险：" + rep["风险"])
+        # JS-20261130-11：把形态摊开，用户看到「2 直接跳到 20」时
+        # 能一眼看到最大跳空/首尾跨度，不再像黑箱。
+        sh = rep.get("形态") or {}
+        if sh:
+            print("形态：个数%s 和值%s 最长连号%s 最大跳空%s 首尾跨度%s" % (
+                sh.get("个数", "-"), sh.get("和值", "-"),
+                sh.get("最长连号", "-"), sh.get("最大跳空", "-"),
+                sh.get("首尾跨度", "-")))
         for t in rep["提示"]:
             print("  · " + t)
         return 0
