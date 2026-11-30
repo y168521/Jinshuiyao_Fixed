@@ -1,4 +1,4 @@
-﻿# Jinshuiyao auto-sync (called by Windows Task Scheduler via 同步代码.bat, every 1 hour)
+﻿# Jinshuiyao auto-sync (called by Windows Task Scheduler via 同步代码.bat, every 2 hours)
 # 完整链路: pull -> 白名单提交源码/文档 -> push -> 双副本活文档回拷 -> vault刷新 -> 蒸馏 -> 数据守卫 -> 知识索引保鲜
 # 2026-08-12 修复: 计划任务实际只跑同步代码.bat(裸 pull+add -A)，本文件被绕过约10天；bat 已改为委托本 ps1。
 # Commits only source/docs, ignores runtime data. Exits silently when no changes.
@@ -12,6 +12,27 @@ $env:GIT_OPTIONAL_LOCKS = "0"
 function Notify($msg) {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
     [System.Windows.Forms.MessageBox]::Show($msg, "金水谣自动同步", "OK", "Warning") | Out-Null
+}
+
+# JS-20261130-15：网络抖动类「可自愈」提醒不再每轮弹窗。
+# 零 stash 设计已保证改动留在本地、下轮自动补推，用户无需做任何操作；
+# 每半小时弹一次只会制造焦虑（用户："一下子就跳一下子就跳太快了也太烦人了"）。
+# 连续失败 >=3 轮才提醒一次，之后每 3 轮提醒一次，既刷不了屏，真断网也漏不掉。
+$PushFailStreakFile = Join-Path $Repo "金水谣数据\log\push_fail_streak.txt"
+function Note-PushFail {
+    $n = 0
+    if (Test-Path -LiteralPath $PushFailStreakFile) {
+        $raw = (Get-Content -LiteralPath $PushFailStreakFile -Raw -ErrorAction SilentlyContinue).Trim()
+        if ($raw -match '^\d+$') { $n = [int]$raw }
+    }
+    $n = $n + 1
+    $n | Out-File -LiteralPath $PushFailStreakFile -Encoding utf8 -NoNewline
+    if ($n -ge 3 -and ($n % 3) -eq 0) {
+        Notify "已连续 $n 轮没推成功（多半是网络断了）。改动全部保存在本机，网络恢复后会自动补推，不需要你操作。"
+    }
+}
+function Clear-PushFail {
+    "0" | Out-File -LiteralPath $PushFailStreakFile -Encoding utf8 -NoNewline
 }
 
 Set-Location -LiteralPath $Repo
@@ -68,10 +89,11 @@ function Push-Pending {
         $n = ($pending | Measure-Object).Count
         git push origin master 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
+            Clear-PushFail
             Log "pushed $n pending commit(s): $(($pending | Select-Object -First 3) -join '; ')"
         } else {
             Log "push pending FAILED (network?), $n commit(s) still local"
-            Notify "有 $n 个本地提交推送失败（网络问题）。改动保留在本地，网络恢复后会自动补推。"
+            Note-PushFail   # JS-20261130-15：可自愈，不弹窗；连续失败才提醒
         }
     }
 }
@@ -153,6 +175,7 @@ if ($candidates.Count -gt 0) {
         }
         git push origin master 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
+            Clear-PushFail
             Log "committed and pushed ($($staged.Count) files)"
             # 4.1) 提交后把关键活文档拷回根目录并校准 mtime
             #     （GITSYNC 双向检查要求 repo 不领先根目录，JS-20260804-XX 校准）
@@ -161,7 +184,11 @@ if ($candidates.Count -gt 0) {
                 "金水谣_纲.md", "金水谣_契.md", "金水谣_录.md",
                 "AI协作交接中心.md", "工作留痕总索引.md",
                 "金水谣助手门户.html",
-                "金水谣数据\log\经验收集箱.md"
+                "金水谣数据\log\经验收集箱.md",
+                # JS-20261130-15：决策卡根目录镜像曾落后仓库真源 111 行，
+                # 两份对不上＝多版本知识库，正是「记了还重复踩」的隐蔽原因；
+                # 一并纳入活文档回拷，以后自动保持一致。
+                "金水谣数据\log\ai_decisions.md"
             )
             $RootDir = Split-Path -Parent $Repo
             foreach ($kf in $keyFiles) {
@@ -177,7 +204,7 @@ if ($candidates.Count -gt 0) {
             Log "key docs mirrored back to root dir"
         } else {
             Log "commit ok but push failed (network?)"
-            Notify "代码已提交但推送到 GitHub 失败（网络问题）。改动保留在本地，网络恢复后会自动补推。"
+            Note-PushFail   # JS-20261130-15：可自愈，不弹窗；连续失败才提醒
         }
     } else {
         Log "nothing staged, skip commit"

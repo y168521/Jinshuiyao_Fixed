@@ -1143,6 +1143,25 @@ def check_ps1_bom():
     return errors
 
 
+def check_recurring_pitfalls():
+    """JS-20261130-15：把高频坑从「经验箱里的文字」升级成提交前闸门。
+
+    用户问「知识库记了反复踩坑的点，怎么每次还重复踩」——根因是三件套
+    已 130 万字、坑只躺在文档里，改代码时不会自动跳出来。这里注册
+    tools/check_recurring_pitfalls.py，每次一致性检查都实跑一遍。
+    闸门自身出错必须报错，绝不静默放行。
+    """
+    try:
+        import importlib.util
+        p = os.path.join(BASE_DIR, 'tools', 'check_recurring_pitfalls.py')
+        spec = importlib.util.spec_from_file_location('check_recurring_pitfalls', p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.run(BASE_DIR, ROOT_DIR)
+    except Exception as e:
+        return ['  高频坑闸门自身异常（不许静默放行）：%s' % e]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1162,6 +1181,7 @@ def run_all(changed_files=None):
         '告警落盘契约': check_alert_sink_writers,
         '知识存储一致性': check_knowledge_store,
         'PS1编码(BOM)': check_ps1_bom,
+        '高频坑自动拦截': check_recurring_pitfalls,
     }
     all_ok = True
     report = []
