@@ -62,6 +62,9 @@ PRED_TABLE_COLUMNS = (
     ("scheme", "方案", 90),
     ("confidence", "SQI", 50),
     ("hits", "命中", 50),
+    # JS-20261130-12：命中的具体号码（预测号∩开奖号）。「命中」列只有个数，
+    # 具体中哪几个要肉眼比对；挑成一列一眼可见。全中时较长，看不全就双击看详情。
+    ("matched", "中号", 130),
     ("coverage", "覆盖度", 60),
     ("status", "状态", 70),
     # JS-20261006-01：此列原名「日期」却显示 date（=生成时间），国庆休市期间
@@ -73,6 +76,40 @@ PRED_TABLE_COLUMNS = (
     ("crowd", "撞号风险", 80),
     ("prize", "奖金参考", 100),
 )
+
+
+def matched_parts(p):
+    """算一注预测命中的具体号码（预测号 ∩ 开奖号），返回 (前区命中, 后区命中)。
+
+    JS-20261130-12：用户要求"把中的号码用颜色标出来"。「命中」列只有重合
+    个数，具体中哪几个要肉眼比对。这里用 parse_nums 按彩种解析（数字型
+    3D/排列三/七星彩按位拆），只读计算、不改任何数据；
+    未复盘 / 没开奖号 / 占位字符串一律返回空，绝不编命中。
+    命中列表保持**预测号顺序**（与号码列一致，肉眼好对），不按开奖号重排。
+    """
+    lot = str(p.get("lot", ""))
+    actual = str(p.get("actual", "") or "").strip()
+    if not p.get("reviewed") or not actual or actual == "待开奖":
+        return [], []
+    try:
+        from engines.crowd_avoid import parse_nums
+        pf, pb = parse_nums(str(p.get("nums", "")), lot)
+        af, ab = parse_nums(actual, lot)
+    except Exception:
+        return [], []
+    set_a, set_b = set(af), set(ab)
+    return ([x for x in pf if x in set_a], [x for x in pb if x in set_b])
+
+
+def matched_text(p):
+    """「中号」列文字：命中的号码紧凑列出；没中/未复盘显示 -。"""
+    front, back = matched_parts(p)
+    if not front and not back:
+        return "-"
+    s = " ".join("%02d" % x for x in front)
+    if back:
+        s += "+" + " ".join("%02d" % x for x in back)
+    return s or "-"
 
 
 def _crowd_text(p):
@@ -1291,6 +1328,9 @@ class App:
         # 只保留一个"高亮行"标签给选中/异常，避免多 tag 抢 foreground 造成乱色。
         self.tree.tag_configure('crowd_high', background=T.COPPER_SOFT)  # 高风险行：赤铜淡底
         self.tree.tag_configure('crowd_mid', background=T.GOLD_SOFT)     # 中风险行：金色淡底
+        # JS-20261130-12：中官方奖级（prize_tier 非空）的行整行金字。
+        # 只动 foreground，与 crowd 系列的 background 各占一个维度，可叠加不抢色。
+        self.tree.tag_configure('win', foreground=T.GOLD)
         # 清空表格
         for item in self.tree.get_children():
             self.tree.delete(item)
@@ -1307,6 +1347,7 @@ class App:
             sqi = str(p.get("confidence", "-"))
             hits = p.get("hits", "")
             hits_str = str(hits) if hits != "" else "-"
+            matched = matched_text(p)  # JS-20261130-12：命中的具体号码
             coverage = p.get("coverage")
             cov_str = f"{coverage*100:.0f}%" if coverage is not None else "-"
             reviewed = p.get("reviewed", False)
@@ -1318,6 +1359,9 @@ class App:
             crowd = _crowd_text(p)
             prize = _prize_text(p)
             tags = [row_tag]
+            # JS-20261130-12：中官方奖级的行整行金字，一眼扫到中奖记录
+            if p.get("prize_tier"):
+                tags.append('win')
             # 高风险行用赤铜淡底提示；中风险金色淡底；低风险不额外着色（保持干净）
             if crowd == "高":
                 tags.append('crowd_high')
@@ -1325,7 +1369,8 @@ class App:
                 tags.append('crowd_mid')
             self.tree.insert("", tk.END,
                              values=(period, lot, nums, ptype, scheme, sqi,
-                                     hits_str, cov_str, status, date, crowd, prize),
+                                     hits_str, matched, cov_str, status, date,
+                                     crowd, prize),
                              tags=tuple(tags))
         # JS-20261128-06：表格交给 grid weight 拉伸填满，不再写死行数上限——
         # 50条数据本来就把空间填得满，锁11行反而在下方露出空档。
@@ -2062,7 +2107,10 @@ class App:
 
         top = tk.Toplevel(self.root)
         top.title("预测详情")
-        top.geometry("560x420")
+        # JS-20261130-12：信息区对齐全部列后高度变长，写死 420 会截断底部；
+        # 只保底宽度，高度跟随内容（与避撞弹窗同一做法）。
+        top.minsize(560, 0)
+        top.resizable(False, False)
         top.configure(bg=ModernTheme.BG_DEEP)
         top.transient(self.root)
         top.grab_set()
@@ -2093,6 +2141,21 @@ class App:
         front_nums = re.findall(r'\d+', front_str)
         back_nums = re.findall(r'\d+', back_str) if back_str else []
 
+        # JS-20261130-12：命中的号码球用金圈标出（用户要求"把中的号码用颜色
+        # 标出来"）。按 期号+彩种+号码 找到预测库原始记录算交集；
+        # 找不到就退化为不上圈（不编命中）。
+        hit_front, hit_back = set(), set()
+        try:
+            pred_row = next((q for q in self.preds
+                             if str(q.get("period", "")) == str(vals[0])
+                             and str(q.get("lot", "")) == lot
+                             and str(q.get("nums", "")) == nums_str), None)
+            if pred_row:
+                _mf, _mb = matched_parts(pred_row)
+                hit_front, hit_back = set(_mf), set(_mb)
+        except Exception:
+            hit_front, hit_back = set(), set()
+
         if lot in ("双色球",):
             for n in front_nums:
                 balls.append((n, T.COPPER))   # 前区红球 → 赤铜（暖红替代）
@@ -2122,22 +2185,34 @@ class App:
             for n in back_nums:
                 balls.append((n, T.ICE))
 
-        # 绘制号码球
+        # 绘制号码球（命中的球加金圈描边）
         x_start = 15
         ball_r = 16
         gap = 6
         for i, (num, color) in enumerate(balls[:15]):  # 最多画15个球
             cx = x_start + i * (ball_r * 2 + gap) + ball_r
             cy = 35
+            n_int = int(num) if str(num).isdigit() else None
+            is_hit = (n_int in hit_front) if i < len(front_nums) \
+                else (n_int in hit_back)
             canvas.create_oval(cx - ball_r, cy - ball_r, cx + ball_r, cy + ball_r,
-                               fill=color, outline='')
+                               fill=color, outline=(T.GOLD if is_hit else ''),
+                               width=3 if is_hit else 0)
             canvas.create_text(cx, cy, text=num, fill='white',
                                font=(T.FONT_FAMILY, 10, 'bold'))
+        # JS-20261130-12：图例——金圈只在有命中时出现，不占常驻空间
+        if hit_front or hit_back:
+            tk.Label(ball_frame, text="金圈 = 该号码与开奖号相同（中的号码）",
+                     font=(T.FONT_FAMILY, 9), fg=T.GOLD,
+                     bg=T.BG_DEEP).pack(anchor='w', pady=(0, 4))
 
         # ===== 信息区 =====
         info_frame = tk.Frame(top, bg=T.BG_DEEP)
         info_frame.pack(fill=tk.X, padx=16, pady=4)
-        labels = ["期号", "彩种", "号码", "类型", "方案", "命中", "状态", "日期"]
+        # JS-20261130-12：标题从列定义派生（单一真源）。原来手写 8 个标题
+        # 与表格 12 列错位（SQI 被标成「命中」、命中数被标成「状态」），
+        # 且后 4 列（撞号风险/奖金参考等）全部漏掉——按列定义对齐后自动补全。
+        labels = [_t for _c, _t, _w in PRED_TABLE_COLUMNS]
         for i, (label, val) in enumerate(zip(labels, vals)):
             tk.Label(info_frame, text=f"{label}:", font=(T.FONT_FAMILY, 10, 'bold'),
                      fg=T.GOLD, bg=T.BG_DEEP).grid(
