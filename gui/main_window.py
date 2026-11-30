@@ -77,6 +77,51 @@ PRED_TABLE_COLUMNS = (
     ("prize", "奖金参考", 100),
 )
 
+# JS-20261130-14：只让内容长的列吃剩余宽度，窄列固定贴内容。
+# 之前 13 列全 stretch，窗口一最大化就把「SQI/命中/类型/覆盖度」这些窄列
+# 平均撑宽，字只占一小截、列间空隙很大（用户："调整到合适间距就行了"）。
+# 表格控件不支持单元格内换行；长号码绝不截断（JS-20261128-03/05 教训），
+# 双击详情窗里 wraplength 自动折行看全；也不把某一列撑到 839px（JS-20261128-09）。
+STRETCH_COLS = {"nums", "matched", "date", "scheme", "prize"}
+
+# JS-20261130-14：自适应列宽的「保底宽度」与「分配权重」。
+# 号码列要装下快乐8 的 20 个号，权重最高；窄列完全不参与分配（贴内容）。
+PRED_COL_MIN = {"nums": 220, "matched": 90, "date": 90,
+                "scheme": 70, "prize": 80}
+PRED_COL_WEIGHT = {"nums": 5, "matched": 2, "date": 2,
+                   "scheme": 1, "prize": 1}
+
+
+def allocate_pred_column_widths(avail):
+    """纯函数：给定表格可用像素，算出每列该多宽（可无头量化测试）。
+
+    做法参考 pandastable.adjustColumnWidths() 的「按权重分配 + 设最小宽」，
+    以及 Tkinter <Configure> 动态列宽的通行写法（绑定父容器、初始化一次）。
+    规则：
+      ① 窄列（不在 STRETCH_COLS）永远用定义宽度，窗口再大也不撑出空隙；
+      ② 长内容列先保底（号码列绝不压到看不全），剩余按权重分；
+      ③ 窗口太窄装不下时，宁可让总和超出可用宽度、出横向滚动条，
+         也不压缩号码列（JS-20261128-03/05 铁律：长号码绝不截断）；
+      ④ 同一宽度输入必返回同一结果，供调用方做幂等判断，防 Configure 抖动。
+    """
+    cols = list(PRED_TABLE_COLUMNS)
+    widths = {cid: w for cid, _, w in cols if cid not in STRETCH_COLS}
+    fixed_sum = sum(widths.values())
+    # 预留每列边框/内边距 + 纵向滚动条，避免算满后 ttk 再二次拉伸
+    spare = int(avail) - fixed_sum - 2 * len(cols) - 18
+    stretch_ids = [cid for cid, _, _ in cols if cid in STRETCH_COLS]
+    mins = {cid: PRED_COL_MIN.get(cid, 70) for cid in stretch_ids}
+    if spare >= sum(mins.values()):
+        extra = spare - sum(mins.values())
+        wsum = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in stretch_ids)) or 1.0
+        for cid in stretch_ids:
+            widths[cid] = int(mins[cid] + extra * PRED_COL_WEIGHT.get(cid, 1) / wsum)
+    else:
+        # 窗口偏窄：只给保底，不硬压；由横向滚动条兜底
+        for cid in stretch_ids:
+            widths[cid] = mins[cid]
+    return widths
+
 
 def matched_parts(p):
     """算一注预测命中的具体号码（预测号 ∩ 开奖号），返回 (前区命中, 后区命中)。
@@ -93,22 +138,41 @@ def matched_parts(p):
         return [], []
     try:
         from engines.crowd_avoid import parse_nums
+        from config import LOTTERY_RULES
         pf, pb = parse_nums(str(p.get("nums", "")), lot)
         af, ab = parse_nums(actual, lot)
     except Exception:
         return [], []
+    # JS-20261130-13：数字型彩种(3D/排列三/七星彩)必须**按位对应**才算中——
+    # 与官方直选判定同口径。此前用集合交集，把「一个位都没中」的号列成中号
+    # （254 vs 056 显示 05、七星彩整串列出），用户看到"未中奖"旁边却一串
+    # "中号"，严重误导。位数相等才按位；七星彩开奖 7 位=前6位+特别号，特别号
+    # 与预测 + 尾号对齐比对；位数不等（复式）没有"位"的概念，退回数字交集
+    # （去重保序，组选角度参考），中不中奖以奖金参考列的官方判定为准。
+    if LOTTERY_RULES.get(lot, {}).get("digit") and (
+            len(pf) == len(af) or
+            (lot == "七星彩" and len(af) == len(pf) + 1)):
+        front = [x for i, x in enumerate(pf) if i < len(af) and x == af[i]]
+        tail = af[len(pf):] if len(af) > len(pf) else ab
+        back = [x for i, x in enumerate(pb) if i < len(tail) and x == tail[i]]
+        return front, back
     set_a, set_b = set(af), set(ab)
-    return ([x for x in pf if x in set_a], [x for x in pb if x in set_b])
+    return (list(dict.fromkeys(x for x in pf if x in set_a)),
+            list(dict.fromkeys(x for x in pb if x in set_b)))
 
 
 def matched_text(p):
-    """「中号」列文字：命中的号码紧凑列出；没中/未复盘显示 -。"""
+    """「中号」列文字：命中的号码紧凑列出；没中/未复盘显示 -。
+
+    JS-20261130-13：只有后区中时直接显示号码（如 "01"），
+    不许出现开头的 +（大乐透复式曾显示成 "+01"）。
+    """
     front, back = matched_parts(p)
     if not front and not back:
         return "-"
     s = " ".join("%02d" % x for x in front)
     if back:
-        s += "+" + " ".join("%02d" % x for x in back)
+        s = (s + "+" if s else "") + " ".join("%02d" % x for x in back)
     return s or "-"
 
 
@@ -1875,13 +1939,20 @@ class App:
 
         # JS-20261128-06：默认显示12行——表格贴合内容，12行既填得满又不挤日志区。
         self.tree = ttk.Treeview(tree_box, columns=columns, show='headings', height=12)
+        # JS-20261130-14：行高压到 20px，消除行与行之间多余的空隙
+        ttk.Style().configure('Treeview', rowheight=20)
 
         for col_id, col_title, col_width in PRED_TABLE_COLUMNS:
             self.tree.heading(col_id, text=col_title)
-            # JS-20261128-10：各列 stretch=True 均匀填满窗口——
-            # 不留"奖金参考"后面576px空白；号码列约344px够看全，不撑成超宽。
+            # JS-20261130-14：窄列贴内容不拉伸，只让长内容列吃剩余宽度，
+            # 既不留右侧空白，也不把每一列都撑出大空隙。
             self.tree.column(col_id, width=col_width, anchor=tk.CENTER,
-                             minwidth=min(col_width, 70), stretch=True)
+                             minwidth=min(col_width, 70),
+                             stretch=(col_id in STRETCH_COLS))
+        # JS-20261130-14：绑定父容器（不是控件自身）+ 首次布局后手动调一次，
+        # 窗口放大/缩小/最大化还原都会重算列宽（外部做法见 _auto_resize_pred_columns）。
+        tree_box.bind('<Configure>', self._auto_resize_pred_columns)
+        self.root.after(80, self._auto_resize_pred_columns)
 
         tree_scroll = ttk.Scrollbar(tree_box, orient=tk.VERTICAL,
                                     command=self.tree.yview)
@@ -1936,6 +2007,42 @@ class App:
         self.tree.bind('<ButtonRelease-1>', self._tree_drag_end)
 
         self.refresh_pred_panel()
+
+    def _auto_resize_pred_columns(self, event=None):
+        """窗口放大/缩小/最大化/还原时，按当前可用宽度重算主表格列宽。
+
+        钩子绑在父容器 tree_box（不是表格控件自身），避免 Configure 事件递归；
+        after(80, ...) 负责首次布局后手动算一次。宽度或算出的列宽没变化就直接
+        返回（幂等），免得窗口拖动时反复改列宽抖动。列宽怎么分全交给纯函数
+        allocate_pred_column_widths，方便无头量化验证。
+        """
+        t = getattr(self, "tree", None)
+        if t is None or not t.winfo_exists():
+            return
+        if getattr(self, "_resizing_pred_cols", False):
+            return
+        try:
+            box = t.master
+            box_w = (event.width if event is not None
+                     and getattr(event, "width", 0) > 1
+                     else box.winfo_width())
+        except Exception:
+            box_w = 0
+        avail = t.winfo_width()
+        if avail <= 1:
+            avail = max(0, box_w - 18)   # 未映射时用父容器宽减滚动条
+        if avail <= 1:
+            return
+        widths = allocate_pred_column_widths(avail)
+        if getattr(self, "_pred_col_widths", None) == widths:
+            return                       # 幂等：没变化就不动
+        self._pred_col_widths = widths
+        self._resizing_pred_cols = True
+        try:
+            for cid, w in widths.items():
+                t.column(cid, width=w)
+        finally:
+            self._resizing_pred_cols = False
 
     def _build_log_area(self):
         """底部日志区 + 公告栏"""
@@ -2002,7 +2109,8 @@ class App:
         log_scroll = ttk.Scrollbar(log_inner, orient=tk.VERTICAL,
                                    command=self.lb.yview)
         self.lb.configure(yscrollcommand=log_scroll.set)
-        self.lb.pack(side=tk.LEFT, fill=tk.Y, expand=False)
+        # JS-20261130-14：日志吃剩余高度，底部不再留白（用户"日志一般就行"）
+        self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         # 右侧开奖速览区（_build_draw_overview 填充）
         self._draw_overview_host = tk.Frame(bottom_row, bg=T.BG_CARD)
@@ -2038,15 +2146,27 @@ class App:
         tk.Label(host, text="📋 各彩种最新开奖（期号各不相同，非顶部那期）",
                  font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
-        cols = ("lot", "period", "nums")
-        self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=3)
+        # JS-20261130-14：补真实「开奖日期」列（空白变信息），号码列贴合内容
+        # 不再横跨整个右侧；高度贴合 6 行，不被纵向拉出一大片空白行。
+        cols = ("lot", "period", "nums", "draw_date")
+        self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=6)
         for cid, title, width in (("lot", "彩种", 70), ("period", "期号", 90),
-                                  ("nums", "开奖号码", 460)):
+                                  ("nums", "开奖号码", 300),
+                                  ("draw_date", "开奖日期", 100)):
             self.draw_tree.heading(cid, text=title)
             self.draw_tree.column(cid, width=width, anchor=tk.W,
-                                  minwidth=50, stretch=(cid == "nums"))
+                                  minwidth=50, stretch=(cid == "draw_date"))
         self.draw_tree.tag_configure('mono', font=("Consolas", 9))
-        self.draw_tree.pack(fill=tk.BOTH, expand=True)
+        self.draw_tree.pack(fill=tk.X, expand=False)
+        # JS-20261130-14：表格下方那片空白改成真实信息行（wraplength 自动换行），
+        # 并写明双击联动——不是摆设，点一下就能筛主表格做开奖号↔预测号对照。
+        self._draw_info = tk.Label(
+            host, text="", font=(T.FONT_FAMILY, 9), fg=T.TEXT_SECONDARY,
+            bg=T.BG_CARD, anchor='w', justify=tk.LEFT, wraplength=760)
+        self._draw_info.pack(fill=tk.X, padx=6, pady=(5, 2))
+        # JS-20261130-14：初始 wraplength 只是首次布局前的兜底；真正的值随右侧
+        # 容器宽度动态算（绑父容器而非标签自身，避免改 wraplength 触发事件递归）。
+        host.bind('<Configure>', self._auto_wrap_draw_info)
         # JS-20261130-05：1+1≥2——点开奖速览某彩种，主表格立刻筛出该彩种预测，
         # 开奖号与预测号对照看（不是各显示各的孤立面板）。
         self.draw_tree.bind('<Double-1>', self._on_draw_cross_filter)
@@ -2087,11 +2207,57 @@ class App:
                     continue
                 latest = arr[-1]
                 nums = str(latest.get("nums", ""))[:60]
+                # JS-20261130-14：第4列填真实开奖日期（数据里的 time 字段），
+                # 不编、不拿生成时间冒充；没有就显示「—」。
+                draw_date = str(latest.get("time", "") or "").strip() or "—"
                 t.insert("", tk.END,
-                         values=(lot, fmt_period(lot, latest.get("period", "")), nums),
+                         values=(lot, fmt_period(lot, latest.get("period", "")),
+                                 nums, draw_date),
                          tags=('mono',))
         except Exception:
             pass
+        self._update_draw_info()
+
+    def _update_draw_info(self):
+        """速览下方那行空白改成真实信息：今日开奖彩种 / 今日避撞注数 / 联动提示。"""
+        lbl = getattr(self, "_draw_info", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            today = datetime.date.today().isoformat()
+            lots = get_today_lots() or []
+            try:
+                from utils.crowd_ticket_store import load_tickets
+                cnt = sum(1 for x in (load_tickets() or [])
+                          if str(x.get("date", "")) == today)
+            except Exception:
+                cnt = 0
+            txt = ("今日开奖：%s ｜ 今日避撞单注：%d 注（独立留存，可与预测作对照）\n"
+                   "双击上方任一行 → 主表格立刻筛出该彩种；号码太长双击预测行看详情（自动折行看全）"
+                   % ("、".join(lots) if lots else "今日无开奖（休市）", cnt))
+        except Exception:
+            txt = "双击上方任一行可筛主表格；号码太长请双击预测行看详情（自动折行看全）"
+        lbl.configure(text=txt)
+        self._auto_wrap_draw_info()
+
+    def _auto_wrap_draw_info(self, event=None):
+        """信息行折行宽度跟随右侧容器，窗口怎么变都不撑出空白、不切半截字。"""
+        lbl = getattr(self, "_draw_info", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            w = (event.width if event is not None
+                 and getattr(event, "width", 0) > 1
+                 else lbl.master.winfo_width())
+        except Exception:
+            w = 0
+        if w <= 1:
+            return
+        wrap = max(160, int(w) - 24)   # 扣掉左右内边距
+        if getattr(self, "_draw_info_wrap", None) == wrap:
+            return                     # 幂等：宽度没变不重设，防 Configure 递归
+        self._draw_info_wrap = wrap
+        lbl.configure(wraplength=wrap)
 
     # ------------------------------------------------------------------
     # 双击查看详情

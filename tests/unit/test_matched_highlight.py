@@ -61,6 +61,53 @@ def test_3d_matched_digitwise():
     assert mf == [5, 2, 0]
 
 
+def test_digit_lots_match_by_position_not_set():
+    """JS-20261130-13：3D/排列三/七星彩必须按位对应才算中（官方直选口径）。
+
+    集合交集口径会把「一个位都没中」的号列成中号（254 vs 056 显示 05、
+    七星彩整串都列出来），用户看到"未中奖"旁边却列一串中号，严重误导。
+    """
+    assert matched_parts({"lot": "福彩3D", "nums": "254",
+                          "actual": "05,06,07", "reviewed": True}) == ([], [])
+    assert matched_parts({"lot": "福彩3D", "nums": "255",
+                          "actual": "05,06,07", "reviewed": True}) == ([], [])
+    # 07,00,07 的位是 7/0/7，开奖 9/7/2 —— 位2 是 00≠07，按位一个都没中
+    assert matched_parts({"lot": "排列三", "nums": "07,00,07",
+                          "actual": "09,07,02", "reviewed": True}) == ([], [])
+    # 位2 对上的例子：0,7,7 vs 9,7,2 → 第2位 7==7
+    assert matched_parts({"lot": "排列三", "nums": "00,07,07",
+                          "actual": "09,07,02", "reviewed": True}) == ([7], [])
+    assert matched_parts({"lot": "排列三", "nums": "218",
+                          "actual": "09,07,02", "reviewed": True}) == ([], [])
+    # 七星彩：开奖 7 位（前6位+特别号），位2/位5 对上 → [3,9]；特别号 04 未中
+    mf, mb = matched_parts({"lot": "七星彩", "nums": "08,03,03,03,09,09+04",
+                            "actual": "01,03,08,05,09,07,07", "reviewed": True})
+    assert mf == [3, 9] and mb == []
+    # 一位都没中的七星彩不许再整串列出
+    mf2, mb2 = matched_parts({"lot": "七星彩", "nums": "03,07,09,07,03,08+04",
+                              "actual": "01,03,08,05,09,07,07", "reviewed": True})
+    assert mf2 == [] and mb2 == []
+
+
+def test_digit_wildcard_falls_back_to_set_dedup():
+    """位数不等（复式）没有"位"的概念，退回数字交集，但必须去重保序。"""
+    mf, _ = matched_parts({"lot": "福彩3D", "nums": "01,02,04,05,08",
+                           "actual": "05,06,07", "reviewed": True})
+    assert mf == [5]
+    assert matched_parts({"lot": "福彩3D", "nums": "06,01,06",
+                          "actual": "05,06,07", "reviewed": True}) == ([], [])
+
+
+def test_matched_text_single_zone_no_leading_plus():
+    """只有后区中时直接显示号码，不许出现开头的 +（大乐透复式曾显示 +01）。"""
+    p = {"lot": "大乐透", "nums": "04,05,07,16,17,18,33+01,02",
+         "actual": "01,12,24,28,32+01,08", "reviewed": True}
+    assert matched_text(p) == "01"
+    p2 = {"lot": "双色球", "nums": "01,05,18,20,27,33+07",
+          "actual": "05,13,18,22,27,31+07", "reviewed": True}
+    assert matched_text(p2) == "05 18 27+07"
+
+
 def test_matched_text_format():
     assert matched_text(SSQ_HIT) == "05 18 27+07"
     p0 = {"lot": "双色球", "nums": "01,02,03,04,05,06+01",

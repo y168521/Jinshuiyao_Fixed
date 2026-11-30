@@ -154,13 +154,17 @@ class TestIntegrationWiring:
         assert "min(shown, 11)" not in src, "表格不该锁死11行"
 
     def test_columns_stretch_to_fill_width(self):
-        """JS-20261128-09：各列 stretch=True 均匀填满，填掉「奖金参考」后面576px空白。
-        依据：StackOverflow 高票回答——Treeview 列默认不拉伸，需给 stretch。
-        用户要求：不用把某列做特别大，只要布局合理、空白利用好。"""
+        """JS-20261128-09：列要填满横向空白，不把某列撑成超大。
+        JS-20261130-14 更新：不再「13 列全 stretch」——用户指出窄列被平均
+        撑宽、列间空隙很大。改为只有 STRETCH_COLS 里的长内容列吃剩余宽度，
+        窄列贴内容；列宽再随窗口 <Configure> 动态重算（数值判据见
+        test_layout_compact_1130.py）。"""
         src = _src()
         m = re.search(r"self\.tree\.column\(col_id[^\n]*\n[^\n]*minwidth=[^\n]*\)", src)
         assert m, "找不到列宽设置"
-        assert "stretch=True" in m.group(0), "列没有 stretch 填满横向空白"
+        assert "stretch=(col_id in STRETCH_COLS)" in src, \
+            "只有长内容列拉伸，窄列贴内容不撑出空隙"
+        assert "STRETCH_COLS" in src, "拉伸列必须显式声明"
         # 不许再把某一列单独撑到超大
         assert "column('nums', stretch=True)" not in src, "不要把号码列单独撑过宽"
 
@@ -286,10 +290,14 @@ class TestLayoutOptimization1130:
         assert "self.crowd_tree = ttk.Treeview" not in src, "右侧重复表必须删掉"
 
     def test_main_table_spans_full_width(self):
-        """右侧表删掉后，主表格列配置仍是 stretch=True 铺满全宽。"""
+        """右侧表删掉后，主表格铺满全宽：长列吃剩余 + 窗口变化时动态重算。
+        JS-20261130-14 更新：不再依赖静态 stretch=True 字面量，
+        改由 _auto_resize_pred_columns 按可用宽度分配（窄列恒定不撑大）。"""
         src = _src()
-        m = re.search(r"self\.tree\.column\(col_id[^\n]*\n[^\n]*minwidth=[^\n]*\)", src)
-        assert m and "stretch=True" in m.group(0), "主表格列仍要 stretch 填满"
+        assert "self.crowd_tree = ttk.Treeview" not in src, "右侧重复表仍要删掉"
+        assert "stretch=(col_id in STRETCH_COLS)" in src
+        assert "def _auto_resize_pred_columns" in src, "列宽要随窗口动态重算"
+        assert "tree_box.bind('<Configure>'" in src, "要绑窗口变化事件"
 
     def test_top_right_overview_panel_exists(self):
         """顶部控制区/按钮区右侧空白 → 填今日概览（不是空着）。"""
@@ -307,11 +315,14 @@ class TestLayoutOptimization1130:
         assert "get_today_lots" in block, "今日彩种数必须来自真实计算"
 
     def test_log_fixed_small_no_expand_gap(self):
-        """日志固定4行、不 expand，底部不再有大片空白。"""
+        """日志固定4行、贴左栏，但要吃满左栏剩余高度，不在底部留白。
+        JS-20261130-14 更新：用户「日志一般就行」= 高度贴合、不抢右侧空间，
+        但仍要填满左侧栏；左栏固定宽 560，右侧速览才是横向 expand 主体。"""
         src = _src()
         assert "height=4, activestyle='none'" in src, "日志固定4行"
-        assert 'self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)' not in src, (
-            "日志 Listbox 不再 expand 抢空间")
+        assert "pack_propagate(False)" in src, "左栏固定宽 560，长日志不被截"
+        assert 'self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)' in src, (
+            "日志吃满左栏剩余高度，底部不留白")
 
     def test_detail_nums_full_with_mono_font(self):
         """底部明细号码完整显示（Consolas 10，不截断）。"""
