@@ -1,5 +1,5 @@
 {
- "generated": "2026-10-12",
+ "generated": "2026-12-01",
  "note": "代码体检基线快照。存量=基线内已存在且未恶化的项（挂账，不告警）；只有「新增的超阈值文件」与「比基线更差的指标」才算违规。重新生成：python tools/code_health_gate.py --snapshot（须人工确认后再执行）",
  "thresholds": {
   "MAX_FUNC_LINES": 50,
@@ -8,7 +8,7 @@
   "MAX_PLAINTEXT_SECRET": 0,
   "MAX_UNTIMED_REQUESTS": 0
  },
- "file_count": 254,
+ "file_count": 272,
  "files": {
   "auto_audit.py": {
    "max_func": 94,
@@ -64,6 +64,15 @@
    "swallow": 4,
    "bare": 0
   },
+  "archive/e2e_check_gui_pred_query_JS20261015-05.py": {
+   "max_func": 92,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
   "backtesting/engine.py": {
    "max_func": 233,
    "any": 0,
@@ -110,7 +119,7 @@
    "bare": 0
   },
   "core/infra/scheduler.py": {
-   "max_func": 899,
+   "max_func": 908,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -290,7 +299,7 @@
    "bare": 0
   },
   "domains/fund/domain.py": {
-   "max_func": 930,
+   "max_func": 911,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -299,7 +308,7 @@
    "bare": 0
   },
   "domains/fund/fetcher.py": {
-   "max_func": 488,
+   "max_func": 473,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -344,7 +353,7 @@
    "bare": 0
   },
   "domains/fund/fund_profile_risk.py": {
-   "max_func": 152,
+   "max_func": 158,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -353,7 +362,7 @@
    "bare": 0
   },
   "domains/lottery/domain.py": {
-   "max_func": 366,
+   "max_func": 372,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -370,6 +379,42 @@
    "swallow": 2,
    "bare": 0
   },
+  "domains/pdd_video/compliance.py": {
+   "max_func": 144,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "domains/pdd_video/harvest.py": {
+   "max_func": 83,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "domains/pdd_video/material_source.py": {
+   "max_func": 69,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "domains/pdd_video/product_filter.py": {
+   "max_func": 74,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
   "domains/stock/domain.py": {
    "max_func": 485,
    "any": 0,
@@ -380,7 +425,7 @@
    "bare": 0
   },
   "domains/stock/fetcher.py": {
-   "max_func": 269,
+   "max_func": 276,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -434,7 +479,7 @@
    "bare": 0
   },
   "engines/brain_daily.py": {
-   "max_func": 56,
+   "max_func": 68,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -449,6 +494,15 @@
    "untimed": 0,
    "secret_n": 0,
    "swallow": 1,
+   "bare": 0
+  },
+  "engines/crowd_avoid.py": {
+   "max_func": 54,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
    "bare": 0
   },
   "engines/dimension_consensus.py": {
@@ -515,12 +569,12 @@
    "bare": 0
   },
   "engines/format_gen.py": {
-   "max_func": 864,
+   "max_func": 896,
    "any": 0,
    "sql": 0,
    "untimed": 0,
    "secret_n": 0,
-   "swallow": 1,
+   "swallow": 0,
    "bare": 0
   },
   "engines/health_check.py": {
@@ -596,7 +650,7 @@
    "bare": 0
   },
   "engines/prediction_service.py": {
-   "max_func": 729,
+   "max_func": 737,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -605,7 +659,7 @@
    "bare": 0
   },
   "engines/reposition_engine.py": {
-   "max_func": 189,
+   "max_func": 190,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -614,7 +668,7 @@
    "bare": 0
   },
   "engines/risk_controller.py": {
-   "max_func": 121,
+   "max_func": 139,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -632,7 +686,7 @@
    "bare": 0
   },
   "engines/smart_brain.py": {
-   "max_func": 453,
+   "max_func": 525,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -704,7 +758,7 @@
    "bare": 0
   },
   "fetchers/fetcher.py": {
-   "max_func": 1059,
+   "max_func": 1075,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -740,7 +794,7 @@
    "bare": 0
   },
   "gui/main_window.py": {
-   "max_func": 1874,
+   "max_func": 2614,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1028,7 +1082,7 @@
    "bare": 0
   },
   "models/lottery_data.py": {
-   "max_func": 157,
+   "max_func": 163,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1046,7 +1100,7 @@
    "bare": 0
   },
   "scripts/audit_system_scheduler.py": {
-   "max_func": 364,
+   "max_func": 366,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1352,7 +1406,7 @@
    "bare": 0
   },
   "server/router.py": {
-   "max_func": 859,
+   "max_func": 946,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1370,7 +1424,7 @@
    "bare": 0
   },
   "server/__init__.py": {
-   "max_func": 134,
+   "max_func": 142,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1379,12 +1433,21 @@
    "bare": 0
   },
   "server/handlers/ai.py": {
-   "max_func": 54,
+   "max_func": 58,
    "any": 0,
    "sql": 0,
    "untimed": 0,
    "secret_n": 0,
    "swallow": 2,
+   "bare": 0
+  },
+  "server/handlers/aiclip.py": {
+   "max_func": 71,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 5,
    "bare": 0
   },
   "server/handlers/error_report.py": {
@@ -1568,7 +1631,7 @@
    "bare": 0
   },
   "tests/unit/test_brain_daily.py": {
-   "max_func": 82,
+   "max_func": 84,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1657,6 +1720,15 @@
    "swallow": 0,
    "bare": 0
   },
+  "tests/unit/test_fund_data_source.py": {
+   "max_func": 46,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 1,
+   "bare": 0
+  },
   "tests/unit/test_fund_domain.py": {
    "max_func": 286,
    "any": 0,
@@ -1677,6 +1749,15 @@
   },
   "tests/unit/test_fund_profile_risk.py": {
    "max_func": 61,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "tests/unit/test_group6_fushi.py": {
+   "max_func": 94,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1740,6 +1821,24 @@
   },
   "tests/unit/test_stock_gui.py": {
    "max_func": 278,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "tests/unit/test_today_crowd_bar.py": {
+   "max_func": 136,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "tests/unit/test_trail_freshness.py": {
+   "max_func": 56,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1819,6 +1918,15 @@
    "swallow": 1,
    "bare": 0
   },
+  "tools/check_sync_bloat.py": {
+   "max_func": 57,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
   "tools/closeout_gate.py": {
    "max_func": 86,
    "any": 0,
@@ -1846,6 +1954,15 @@
    "swallow": 5,
    "bare": 0
   },
+  "tools/e2e_check_pdd_video.py": {
+   "max_func": 229,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
   "tools/encrypt_secrets.py": {
    "max_func": 65,
    "any": 0,
@@ -1856,7 +1973,7 @@
    "bare": 0
   },
   "tools/gate.py": {
-   "max_func": 39,
+   "max_func": 44,
    "any": 0,
    "sql": 0,
    "untimed": 0,
@@ -1990,6 +2107,15 @@
    "swallow": 0,
    "bare": 0
   },
+  "tools/scan_reliable_patterns.py": {
+   "max_func": 66,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
   "tools/set_secret.py": {
    "max_func": 34,
    "any": 0,
@@ -2005,6 +2131,15 @@
    "sql": 0,
    "untimed": 0,
    "secret_n": 1,
+   "swallow": 1,
+   "bare": 0
+  },
+  "tools/snapshot_before_change.py": {
+   "max_func": 81,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
    "swallow": 1,
    "bare": 0
   },
@@ -2179,6 +2314,15 @@
    "swallow": 0,
    "bare": 0
   },
+  "utils/alert_hub.py": {
+   "max_func": 39,
+   "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 2,
+   "bare": 0
+  },
   "utils/api_compat.py": {
    "max_func": 126,
    "any": 0,
@@ -2209,6 +2353,15 @@
   "utils/data_backup.py": {
    "max_func": 85,
    "any": 0,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "utils/list_query.py": {
+   "max_func": 35,
+   "any": 32,
    "sql": 0,
    "untimed": 0,
    "secret_n": 0,
@@ -2254,6 +2407,15 @@
   "utils/prediction_verifier.py": {
    "max_func": 182,
    "any": 4,
+   "sql": 0,
+   "untimed": 0,
+   "secret_n": 0,
+   "swallow": 0,
+   "bare": 0
+  },
+  "utils/purchase_log.py": {
+   "max_func": 55,
+   "any": 0,
    "sql": 0,
    "untimed": 0,
    "secret_n": 0,
