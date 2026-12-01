@@ -2296,8 +2296,12 @@ class App:
                                   ("nums", "开奖号码", 300),
                                   ("draw_date", "开奖日期", 100)):
             self.draw_tree.heading(cid, text=title)
+            # JS-20261201-05：剩余宽度给「开奖号码」列，不再给开奖日期列。
+            # 日期只有 10 字符（2026-11-29），stretch 后撑到 900px、右边全空，
+            # 用户截图红圈就是这片空白；号码列最长（快乐8 有 20 个号），给它
+            # 才能把空间用满、长号码也不截断。
             self.draw_tree.column(cid, width=width, anchor=tk.W,
-                                  minwidth=50, stretch=(cid == "draw_date"))
+                                  minwidth=50, stretch=(cid == "nums"))
         self.draw_tree.tag_configure('mono', font=("Consolas", 9))
         self.draw_tree.pack(fill=tk.BOTH, expand=True)  # JS-20261201-03：填满高度，不留空白
         # JS-20261130-14：表格下方那片空白改成真实信息行（wraplength 自动换行），
@@ -3600,5 +3604,19 @@ class App:
 
 # ==================== 入口 ====================
 if __name__ == '__main__':
+    # JS-20261201-05：单实例保护——重复双击不再开出第二个窗口（日志写两遍、
+    # "改了没变化"看错窗口的真正元凶）。逃生舱 JINSHUIYAO_ALLOW_MULTI=1。
+    try:
+        from utils.single_instance import acquire as _acquire_instance
+        _ok, _why = _acquire_instance()
+    except Exception:
+        _ok, _why = True, "单实例模块不可用，放行"
+    if not _ok:
+        try:
+            tk.Tk().withdraw()  # 隐藏根窗口，只弹提示
+            messagebox.showinfo("金水谣助手", "助手已经在运行了，不要重复打开。\n%s\n\n如果确实需要开第二个，请先关闭已有的窗口。" % _why)
+        except Exception:
+            pass
+        sys.exit(0)
     app = App()
     app.mainloop()

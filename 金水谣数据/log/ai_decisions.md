@@ -1458,3 +1458,16 @@
 - 影响范围 / 回滚：改 gui/main_window.py、tools/check_recurring_pitfalls.py、tests/unit/test_layout_compact_1130.py、tests/unit/test_recurring_pitfalls.py + 新增 tests/unit/test_z_coverage_alignment.py + 留痕 5 处；**不改选号/奖级/统计/数据真值、不删除任何文件**。`git revert` 本提交回滚，检查点 1201_0839 可单文件恢复。
 - 关联文件：gui/main_window.py、tools/check_recurring_pitfalls.py、tests/unit/test_{layout_compact_1130,recurring_pitfalls,z_coverage_alignment}.py
 - 关联总索引：JS-20261201-02
+
+
+### 2026-12-01 速览横向空白根治 + 单实例保护（JS-20261201-05 决策）
+- 背景：用户截图红圈指出开奖速览"只用到三分之一，右边空太多"；同时贴出系统日志，每条都重复两遍（"开始抓取"×2、"抓取成功"×2）。
+- **① 横向空白根因（先量尺不猜）**：用真 Tk 最大化 2048 窗口实测——表格控件宽 1458 已填满 host，但 `stretch=(cid == "draw_date")` 让「开奖日期」列独吞剩余宽度（1400 窗口下 346px、2048 下约 900px），日期文字只有 "2026-11-29" 靠左，右边一大片空——红圈正是这里。修法：stretch 改给「开奖号码」列（内容最长，快乐8 有 20 个号），日期列收回 100px。实测 2048 下号码列 1194px、日期列 100px，空间用到实处、长号码不截断。
+- **② 日志重复两遍根因**：查进程发现 **两个助手进程同时运行**（PID 8316/9496，均 08:50:27 启动），两个进程都把日志写进同一个文件 → 每条成对。这不是抓取跑两遍，是用户重复双击开了两个窗口。危害不止日志重复：两个窗口读写同一批数据、"关掉重开"时看错窗口 → 正是用户反复遇到"改了没变化"的元凶之一。
+- 决策（单实例保护）：新增纯模块 `utils/single_instance.py`——本机运行目录锁文件记 PID，Windows 用 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` 探活（实测 `os.kill(pid,0)` 对本机 GUI 进程不可靠，11776 活着却报 DEAD）；PID 已死旧锁自动失效；逃生舱 `JINSHUIYAO_ALLOW_MULTI=1` 允许极端场景开两个；**探测/写锁任何异常一律放行**，绝不因为保护机制把用户挡在门外。入口 `if __name__` 检测已有实例则弹提示并退出。
+- 反事实：若把 stretch 继续留在日期列，改多少行数据都填不满那片空白；若把号码列撑爆后不管，日期列仍留白——所以按"内容最长者吃剩余"而非"随便一列"；若用 os.kill 探活会误判活进程为死、保护失效；若锁异常就拒绝启动，一次磁盘抖动就让用户打不开程序，比重复窗口更糟。
+- **诚实边界（未擅自处理）**：用户日志里"排列三抓取失败"、"乐彩 DNS 失败/HTTP 567/熔断中"是真实数据源问题，不属于本次布局/重复日志范围，**未改抓取逻辑、未编数据**，如实记为遗留。抓取"成功6失败1"里成功的都是真实数据（双色球1090条等）。
+- 验证：109 项界面相关测试全绿（含新增单实例 6 项、stretch 接线断言）；一致性 17 项 PASS；真 Tk 最大化量尺列宽号码1194/日期100；单实例"先红后绿"（锁路径异常未捕获的真 BUG 被测试抓出并修）；快照 refs/checkpoints/1201_0853 可回滚。
+- 影响范围 / 回滚：改 gui/main_window.py + 新增 utils/single_instance.py + 新增 tests/unit/test_z_single_instance.py；**不改选号/奖级/统计/抓取/数据真值、不删除任何文件**。`git revert` 本提交回滚，检查点 1201_0853 可单文件恢复。
+- 关联文件：gui/main_window.py、utils/single_instance.py、tests/unit/test_z_single_instance.py
+- 关联总索引：JS-20261201-03/04
