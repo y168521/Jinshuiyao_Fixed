@@ -384,7 +384,9 @@ class TestDrawer1130:
         block = src[src.index("def _build_engine_switches"):src.index("def _build_action_buttons")]
         assert "pack_forget()" in block, "抽屉能收起"
         # 展开只 pack 一层 inner，不新建子抽屉
-        toggle = src[src.index("def _toggle_engine_drawer"):src.index("def _build_action_buttons")]
+        # JS-20261201-07：切片终点改到工具箱方法起点——新增的独立抽屉不能
+        # 被算进引擎抽屉的展开层里（两者互斥并列，不是嵌套）
+        toggle = src[src.index("def _toggle_engine_drawer"):src.index("# ---- JS-20261201-07")]
         assert toggle.count("pack(") == 1, "抽屉只有一层展开，不嵌套"
 
 

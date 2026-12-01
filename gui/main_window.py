@@ -1980,12 +1980,29 @@ class App:
         eng_frame = tk.Frame(self.root, bg=T.BG_CARD)
         eng_frame.pack(fill=tk.X, padx=8, pady=4)
 
+        # JS-20261201-07：标题行改左右两栏——左边引擎开关、右边在线工具箱。
+        # 原引擎标题 fill=X 但实际文字只占约250px，2048 宽下右边1700px全空
+        # （用户反复指出的空间浪费）。工具箱标题放右侧空区，25个现成网页工具
+        # 终于在桌面有个入口；两个抽屉互斥展开，绝不嵌套第二层。
+        head_row = tk.Frame(eng_frame, bg=T.BG_CARD)
+        head_row.pack(fill=tk.X)
+
         self._engine_drawer_open = False
         self._engine_head = tk.Label(
-            eng_frame, text="", font=(T.FONT_FAMILY, 9, 'bold'),
+            head_row, text="", font=(T.FONT_FAMILY, 9, 'bold'),
             fg=T.COLOR_PRIMARY, bg=T.BG_CARD, cursor='hand2', anchor='w')
-        self._engine_head.pack(fill=tk.X, padx=(8, 8), pady=4)
+        self._engine_head.pack(side=tk.LEFT, padx=(8, 16), pady=4)
         self._engine_head.bind('<Button-1>', lambda e: self._toggle_engine_drawer())
+
+        # 右侧：在线工具箱入口（网页现成25个工具，桌面此前一个都没接）
+        from utils import web_tools as _wt
+        self._webtools_drawer_open = False
+        self._webtools_head = tk.Label(
+            head_row, text="", font=(T.FONT_FAMILY, 9, 'bold'),
+            fg=T.GOLD, bg=T.BG_CARD, cursor='hand2', anchor='w')
+        self._webtools_head.pack(side=tk.RIGHT, padx=(16, 8), pady=4)
+        self._webtools_head.bind('<Button-1>', lambda e: self._toggle_webtools_drawer())
+        self._update_webtools_head()
 
         self._engine_inner = tk.Frame(eng_frame, bg=T.BG_CARD)
         for i, eng in enumerate(self.ENGINE_LIST):
@@ -2014,13 +2031,69 @@ class App:
                  % (on, len(self.ENGINE_LIST), arrow))
 
     def _toggle_engine_drawer(self):
-        """一层抽屉：点标题展开/收起，绝不嵌套第二层。"""
-        self._engine_drawer_open = not getattr(self, "_engine_drawer_open", False)
-        if self._engine_drawer_open:
+        """一层抽屉：点标题展开/收起，绝不嵌套第二层；与工具箱互斥。"""
+        opening = not getattr(self, "_engine_drawer_open", False)
+        if opening and getattr(self, "_webtools_drawer_open", False):
+            self._toggle_webtools_drawer()   # 收起另一个，避免两个面板叠加
+        self._engine_drawer_open = opening
+        if opening:
             self._engine_inner.pack(fill=tk.X, padx=4, pady=4)
         else:
             self._engine_inner.pack_forget()
         self._update_engine_head()
+
+    # ---- JS-20261201-07 在线工具箱抽屉（复用网页现成25个工具，不重造）----
+    def _update_webtools_head(self):
+        from utils import web_tools as _wt
+        arrow = "▼ 收起" if getattr(self, "_webtools_drawer_open", False) else "▶ 展开"
+        self._webtools_head.config(
+            text="🌐 在线工具箱 %d 个   %s（点开一键进入网页工具）"
+                 % (len(_wt.WEB_TOOLS), arrow))
+
+    def _toggle_webtools_drawer(self):
+        opening = not getattr(self, "_webtools_drawer_open", False)
+        if opening and getattr(self, "_engine_drawer_open", False):
+            self._toggle_engine_drawer()   # 互斥：先收引擎抽屉
+        self._webtools_drawer_open = opening
+        if opening:
+            if not hasattr(self, "_webtools_inner"):
+                self._build_webtools_inner(self._webtools_head.master.master)
+            self._webtools_inner.pack(fill=tk.X, padx=4, pady=4)
+        else:
+            if hasattr(self, "_webtools_inner"):
+                self._webtools_inner.pack_forget()
+        self._update_webtools_head()
+
+    def _build_webtools_inner(self, parent):
+        """按业务域分组铺开工具按钮（每组≤9，7±2法则），点一下开浏览器。"""
+        from utils import web_tools as _wt
+        T = ModernTheme
+        inner = tk.Frame(parent, bg=T.BG_CARD)
+        self._webtools_inner = inner
+        for gname, tools in _wt.WEB_TOOL_GROUPS:
+            grp = tk.LabelFrame(inner, text=gname, bg=T.BG_CARD,
+                                fg=T.GOLD, font=(T.FONT_FAMILY, 9),
+                                padx=6, pady=4)
+            grp.pack(fill=tk.X, pady=(2, 4))
+            for i, (name, route) in enumerate(tools):
+                b = tk.Button(
+                    grp, text=name, font=(T.FONT_FAMILY, 9),
+                    fg=T.TEXT_PRIMARY, bg=T.BG_HOVER,
+                    activebackground=T.BG_ACTIVE, bd=0, padx=8, pady=3,
+                    cursor='hand2',
+                    command=lambda r=route, n=name: self._open_web_tool(r, n))
+                b.grid(row=i // 6, column=i % 6, sticky='w', padx=3, pady=2)
+
+    def _open_web_tool(self, route, name):
+        """用浏览器打开本机工具的页面，失败如实记日志，绝不静默。"""
+        import webbrowser
+        from utils.web_tools import tool_url
+        url = tool_url(route)
+        try:
+            webbrowser.open(url)
+            self.log("已打开在线工具：%s（%s）" % (name, url))
+        except Exception as e:
+            self.log("打开工具失败：%s %s" % (name, e), "WARNING")
 
     def _build_action_buttons(self):
         """操作按钮区 + 右侧今日概览（JS-20261130-04 填掉顶部空白）"""

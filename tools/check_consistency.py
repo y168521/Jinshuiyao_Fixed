@@ -1192,6 +1192,20 @@ def check_ratchet_baseline():
     return errors
 
 
+def check_web_tools_sync():
+    """⑱ 在线工具箱清单与网页真源一致（JS-20261201-07）。
+
+    桌面抽屉的 25 个工具来自 control-center.html；网页加了新工具而桌面清单
+    没跟，用户就会在网页看得到、桌面找不到。这里静态校验逐条一致。
+    """
+    try:
+        from utils import web_tools as wt
+        errs = wt.verify()
+        return ['  工具箱清单与网页不一致：%s' % e for e in errs]
+    except Exception as e:
+        return ['  工具箱一致性检查自身异常（不许静默放行）：%s' % e]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1213,6 +1227,7 @@ def run_all(changed_files=None):
         'PS1编码(BOM)': check_ps1_bom,
         '高频坑自动拦截': check_recurring_pitfalls,
         '测试棘轮底账完整性': check_ratchet_baseline,
+        '工具箱清单一致性': check_web_tools_sync,
     }
     all_ok = True
     report = []
