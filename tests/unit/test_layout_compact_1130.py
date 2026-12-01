@@ -163,3 +163,17 @@ def test_log_listbox_eats_remaining_height():
     """左侧日志吃剩余高度，不再在底部留白。"""
     src = _src()
     assert "self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)" in src
+
+
+def test_top_rows_use_horizontal_space():
+    """JS-20261201-06：顶部两行的横向空白必须被利用，不许只挤一侧。"""
+    src = _src()
+    # 按钮行的概览容器必须 expand 吃满剩余宽度（原来只贴右边缘）
+    assert "self._overview_host.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)" in src
+    # 概览卡在 strip 内均匀铺开（expand=True + fill=Y）
+    assert "card.pack(side=tk.LEFT, padx=6, ipadx=10, expand=True, fill=tk.Y)" in src
+    # 筛选栏右侧必须有结果统计，填掉左边控件之外的空白
+    assert "_pred_result_label" in src
+    assert "self._pred_result_label.pack(side=tk.RIGHT" in src
+    block = src[src.index("rows, total, pages, empty_reason, error"):src.index("for idx, p in enumerate(rows):")]
+    assert "_pred_result_label" in block and "total" in block, "统计必须用真实查询总数，不能写死"

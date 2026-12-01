@@ -1339,6 +1339,15 @@ class App:
         _btn("查询", self._on_pred_query)
         _btn("清空", self._on_pred_reset)
 
+        # JS-20261201-06：筛选控件只占左边一小段，右边一整片空着（2048 宽下
+        # 约 1700px）。这里放真实筛选结果统计——共几条/第几页/已复盘多少，
+        # 数据来自 refresh_pred_panel 已有的 total/pages，不另算、不编造。
+        # 用户一眼看到"筛出多少"，不用去翻页栏数。
+        self._pred_result_label = tk.Label(
+            bar, text="共 — 条", bg=T.BG_DEEP, fg=T.TEXT_MUTED,
+            font=(T.FONT_FAMILY, 9), anchor='e')
+        self._pred_result_label.pack(side=tk.RIGHT, padx=(8, 12))
+
     def _build_pred_pager(self, parent):
         """底部翻页栏：首页 / 上一页 / 页码 / 下一页 / 末页。"""
         T = ModernTheme
@@ -1438,6 +1447,12 @@ class App:
         # 填充数据（列顺序：期号/彩种/号码/类型/方案/SQI/命中/覆盖度/状态/日期）
         # 走统一查询层：筛选 → 排序 → 分页，只拿当前页
         rows, total, pages, empty_reason, error = self._query_pred_page()
+        # JS-20261201-06：筛选结果统计填进筛选栏右侧空白（原来一整段浪费）
+        res_lbl = getattr(self, "_pred_result_label", None)
+        if res_lbl is not None:
+            res_lbl.configure(text=("共 %d 条 · 第 %d/%d 页%s"
+                                    % (total, self._pred_page, max(1, pages),
+                                       " · 查询失败" if error else "")))
 
         for idx, p in enumerate(rows):
             period = str(p.get("period", ""))
@@ -1602,6 +1617,10 @@ class App:
         if host is None:
             return
         self._overview_labels = {}
+        # JS-20261201-06：卡片分布在整个 host 宽度（host 已 expand 填满按钮行
+        # 剩余空间），用 grid 均匀分布，不再挤在最左/最右留一大段空。
+        strip = tk.Frame(host, bg=T.BG_DEEP)
+        strip.pack(fill=tk.BOTH, expand=True)
         cards = [
             ("今日开奖", "overview_lots"),
             ("最新期号", "overview_period"),
@@ -1609,8 +1628,8 @@ class App:
             ("复盘进度", "overview_review"),
         ]
         for title, key in cards:
-            card = tk.Frame(host, bg=T.BG_CARD, padx=8, pady=2)
-            card.pack(side=tk.LEFT, padx=4, ipadx=6)
+            card = tk.Frame(strip, bg=T.BG_CARD, padx=8, pady=2)
+            card.pack(side=tk.LEFT, padx=6, ipadx=10, expand=True, fill=tk.Y)
             tk.Label(card, text=title, font=(T.FONT_FAMILY, 8),
                      fg=T.TEXT_MUTED, bg=T.BG_CARD).pack(anchor='w')
             lbl = tk.Label(card, text="…", font=(T.FONT_FAMILY, 10, 'bold'),
@@ -1624,9 +1643,9 @@ class App:
             elif key == "overview_lots":
                 lbl.bind('<Button-1>', lambda e: self.today())
             self._overview_labels[key] = lbl
-        tk.Button(host, text="刷新", font=(T.FONT_FAMILY, 8),
+        tk.Button(strip, text="刷新", font=(T.FONT_FAMILY, 8),
                   fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
-                  command=self._refresh_overview).pack(side=tk.LEFT, padx=6)
+                  command=self._refresh_overview).pack(side=tk.RIGHT, padx=6)
         self._refresh_overview()
 
     def _refresh_overview(self):
@@ -2027,8 +2046,11 @@ class App:
         for text, cmd in secondary:
             self._mk_button(btn_frame, text, cmd, primary=False)
         # 右侧概览容器（_build_overview_panel 往里填，占掉按钮右边的大片空白）
+        # JS-20261201-06：expand=True 让它吃满按钮行剩余宽度，卡片在内部均匀
+        # 铺开——此前只 pack(side=RIGHT) 贴在最右，中间一大段空白（2048 宽下
+        # 约 1000px）没人用，用户截图反复指出。现在空白由卡片分布填满。
         self._overview_host = tk.Frame(btn_row, bg=T.BG_DEEP)
-        self._overview_host.pack(side=tk.RIGHT, fill=tk.Y)
+        self._overview_host.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
     def _mk_button(self, parent, text, cmd, primary=False, register=True):
         """统一的按钮工厂：主操作金色实心，次要操作深蓝灰描边。
