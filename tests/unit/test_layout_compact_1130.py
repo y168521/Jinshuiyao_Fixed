@@ -123,14 +123,20 @@ def test_rowheight_is_compact():
 
 
 def test_draw_overview_has_four_columns_and_fits_six_rows():
-    """速览表：补开奖日期列（真实数据），高度贴合 6 行，不被纵向拉出空白。"""
+    """速览表：4 列真实数据 + 高度按容器自适应填满（JS-20261201-03）。
+
+    旧断言钉死 height=6 / expand=False（每彩种只显示最新1期），用户截图反馈
+    "系统日志旁边空缺很多"——表格下方空一大片。新设计：表格 expand=True 填满，
+    每彩种显示最近 N 期（N 由 draw_rows_for_height 按容器高度算），空白变真实数据。
+    """
     src = _src()
     assert '("draw_date", "开奖日期"' in src, "补一列真实开奖日期"
-    assert "height=6" in src, "6 个彩种一次显示完"
-    assert "pack(fill=tk.X, expand=False)" in src, "表格高度贴合内容"
+    assert "pack(fill=tk.BOTH, expand=True)" in src, "表格填满右侧高度，不留空白"
+    assert "draw_rows_for_height" in src, "每彩种期数按容器高度算，纯函数可测"
     assert 'latest.get("time"' in src, "日期必须来自真实开奖数据，不编"
     block = src[src.index("def _refresh_draw_overview"):src.index("def _update_draw_info")]
     assert "nums, draw_date" in block, "4 列必须填 4 个值，别再只给 3 个留空列"
+    assert "_draw_per_lot" in block, "按高度算出的期数必须真用在填充上"
 
 
 def test_draw_overview_fills_right_side_with_real_info():
@@ -145,7 +151,9 @@ def test_draw_info_wraplength_follows_container():
     """信息行折行宽度随窗口变化，不是 760 写死；幂等防事件递归。"""
     src = _src()
     assert "def _auto_wrap_draw_info" in src
-    assert "host.bind('<Configure>', self._auto_wrap_draw_info)" in src
+    # JS-20261201-03：Configure 改绑统一回调，里面既算折行宽度也算表格行数
+    assert "host.bind('<Configure>', self._on_draw_host_configure)" in src
+    assert "self._auto_wrap_draw_info(event)" in src, "统一回调内仍要更新折行"
     assert "configure(wraplength=wrap)" in src, "折行宽度动态更新"
     assert "_draw_info_wrap" in src, "幂等判断，防 Configure 递归"
     assert "def _update_draw_info" in src

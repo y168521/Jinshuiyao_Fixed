@@ -176,6 +176,30 @@ def matched_text(p):
     return s or "-"
 
 
+def coverage_display(p):
+    """「覆盖度」列显示值——JS-20261201-04 与中号列同源同口径。
+
+    此前该列直接读历史存的 `coverage`（复盘时用集合交集算的），而中号列
+    JS-20261130-13 起按位算。数字型彩种（3D/排列三/七星彩）两者打架：
+    用户截图出现「覆盖率33%但中号是-」「覆盖率0%却显示03」。
+    这里改成现算：命中个数 / 开奖号总数，命中口径复用 matched_parts，
+    与中号列完全一致。不改历史数据、不影响大脑学习用的 hits。
+    """
+    actual = str(p.get("actual", "") or "").strip()
+    if not p.get("reviewed") or not actual or actual == "待开奖":
+        return None  # 未复盘/没开奖号 → 显示"-"，不编 0%
+    front, back = matched_parts(p)   # 与中号列同源；没中就是 0%（不信历史假值）
+    try:
+        from engines.crowd_avoid import parse_nums
+        af, ab = parse_nums(actual, str(p.get("lot", "")))
+        total = len(af) + len(ab)
+    except Exception:
+        return None
+    if not total:
+        return None
+    return (len(front) + len(back)) / total
+
+
 def _crowd_text(p):
     """给一行预测算撞号风险文字（只读，不改号码）。失败降级为"-"。"""
     try:
@@ -216,6 +240,19 @@ def build_today_crowd_rows(lots):
         except Exception:
             rows.append({"彩种": lot, "号码": "", "风险": "生成失败", "报告": {}})
     return rows
+
+
+def draw_rows_for_height(host_h, row_h=20, header_h=52, lot_count=6, max_per_lot=6):
+    """JS-20261201-03：开奖速览按容器高度算"每彩种显示几期"。
+
+    底部右侧之前写死 6 行（每彩种最新 1 期），下方空一大片（用户截图反馈）。
+    这里按可用高度动态算行数：把空白变成"每个彩种最近 N 期"的真实开奖历史，
+    既不浪费空间也不编数据。纯函数、确定性、可单测。
+    """
+    avail = max(0, int(host_h) - header_h)
+    total = max(lot_count, avail // max(1, row_h))
+    per_lot = max(1, total // max(1, lot_count))
+    return min(max_per_lot, per_lot)
 
 
 def _prize_text(p):
@@ -1412,7 +1449,9 @@ class App:
             hits = p.get("hits", "")
             hits_str = str(hits) if hits != "" else "-"
             matched = matched_text(p)  # JS-20261130-12：命中的具体号码
-            coverage = p.get("coverage")
+            # JS-20261201-04：覆盖度与中号同源（现算按位/交集），不再读历史
+            # coverage 集合交集值——否则「33%但中号-」自相矛盾。
+            coverage = coverage_display(p)
             cov_str = f"{coverage*100:.0f}%" if coverage is not None else "-"
             reviewed = p.get("reviewed", False)
             # 状态纯文字，不铺整行彩色——密集表格里颜色要留给真正的高风险行
@@ -1546,6 +1585,10 @@ class App:
         # JS-20261128-01：今日附赠避撞号"打开就有"，不再等用户先点一次今日预测。
         # 纯本地组号、不联网、不写 predictions.json；慢一拍做，不拖慢窗口出现。
         self.root.after(500, self._auto_fill_today_crowd)
+        # JS-20261201-03：定时自动刷新。首次延迟 60 秒跑（错开上面几件启动事），
+        # 之后每 60 秒检查数据指纹，变了才重绘主表格/开奖速览/避撞面板。
+        self._last_data_fingerprint = self._data_fingerprint()
+        self.root.after(60000, self._auto_refresh_all)
 
     def _build_overview_panel(self):
         """顶部按钮区右侧的「今日概览」——JS-20261130-04 治空白。
@@ -1587,10 +1630,14 @@ class App:
         self._refresh_overview()
 
     def _refresh_overview(self):
-        """刷新概览卡（真实数据；异常时显示…不编造）。"""
+        """刷新概览卡（真实数据；异常时逐卡降级，不编造、不连累其它卡）。"""
         labels = getattr(self, "_overview_labels", None)
         if not labels or not all(w.winfo_exists() for w in labels.values()):
             return
+        # JS-20261201-03：本函数此前漏了 T=ModernTheme，走到数据新鲜度分支
+        # 用 T.COPPER/T.GOLD 时必抛 NameError → except 把四张卡全打成"…"，
+        # 用户看到"卡片没用"。补上后正常显示真实值；except 也改为逐卡降级+留痕。
+        T = ModernTheme
         try:
             from models.lottery_data import Data
             lots = get_today_lots()
@@ -1626,10 +1673,104 @@ class App:
             # 复盘进度
             reviewed = sum(1 for p in self.preds if isinstance(p, dict) and p.get("reviewed"))
             labels["overview_review"].config(text="%d 条已复盘" % reviewed)
-        except Exception:
-            for lbl in labels.values():
-                lbl.config(text="…")
+        except Exception as e:
+            # 逐卡降级：只把拿不到数据的卡显示"—"，已成功刷新的卡保留真值。
+            # 绝不静默——留 WARNING，否则用户又会看到"全是省略号却没人知道为什么"。
+            logger.warning("[概览卡] 刷新失败(逐卡降级): %s", e)
+            for key, lbl in labels.items():
+                if lbl.cget("text") in ("", "…"):
+                    lbl.config(text="—")
         self.root.after(60000, self._refresh_overview)
+
+    # JS-20261201-03 定时自动刷新：窗口开着一整天，数据更新后界面要跟着变，
+    # 不能只在启动时读一次（用户截图 08:33 看到的还是 07:07 启动时的数据）。
+    AUTO_REFRESH_MS = 60000  # 每 60 秒检查一次；指纹没变就不重绘，避免无谓闪烁
+
+    def _data_fingerprint(self):
+        """数据指纹：预测库 + 避撞库 + 今日开奖数据文件的 mtime/size。
+
+        只读文件元信息，不读内容——开销极小；任一变化说明有新数据落盘。
+        """
+        sig = []
+        for p in (PRED_CACHE,):
+            try:
+                st = os.stat(p)
+                sig.append((p, int(st.st_mtime), st.st_size))
+            except Exception:
+                sig.append((p, -1, -1))
+        try:
+            from utils.crowd_ticket_store import STORE as _crowd_store
+            st = os.stat(_crowd_store)
+            sig.append((_crowd_store, int(st.st_mtime), st.st_size))
+        except Exception:
+            pass
+        try:
+            from models.lottery_data import Data
+            from datetime import datetime as _dt
+            today = _dt.now().strftime("%Y-%m-%d")
+            for lot in (get_today_lots() or []):
+                arr = Data.load(lot) or []
+                if arr:
+                    last = arr[-1]
+                    sig.append((lot, str(last.get("period", "")),
+                                str(last.get("time", ""))))
+        except Exception:
+            pass
+        return tuple(sig)
+
+    def _auto_refresh_all(self):
+        """定时重读数据并刷新主表格/开奖速览/避撞面板/公告。
+
+        只在数据指纹变化时重绘；避撞面板从独立库读今天已生成的记录，
+        **绝不重新生成号码**（重生成会污染避撞库、改变基准期）。
+        刷新走当前筛选/排序/分页参数，保留用户正在看的页，不打断操作。
+        """
+        try:
+            fp = self._data_fingerprint()
+            if getattr(self, "_last_data_fingerprint", None) == fp:
+                return  # 数据没变，什么都不做
+            self._last_data_fingerprint = fp
+            preds = _load_preds_data()
+            changed = (len(preds) != len(getattr(self, "preds", []))) or (preds != getattr(self, "preds", []))
+            self.preds = preds
+            if changed:
+                self.refresh_pred_panel()
+            if hasattr(self, "draw_tree"):
+                self._refresh_draw_overview()
+            self._refresh_crowd_from_store()
+            if hasattr(self, "_crowd_detail"):
+                self._refresh_notice_from_data()
+            if changed:
+                self.log("数据已自动更新（%d条预测），界面已刷新"
+                         % len(preds))
+        except Exception as e:
+            # 自动刷新失败只留痕，绝不拖垮窗口；下一轮 fingerprint 仍会重试
+            logger.warning("[自动刷新] 失败(下一轮重试): %s", e)
+        finally:
+            try:
+                self.root.after(self.AUTO_REFRESH_MS, self._auto_refresh_all)
+            except Exception:
+                pass  # 窗口已关闭，after 自然停止
+
+    def _refresh_crowd_from_store(self):
+        """从避撞独立库读今天的记录，转成面板 rows 格式渲染（不重新生成）。"""
+        try:
+            from utils.crowd_ticket_store import load_tickets
+            from datetime import datetime as _dt
+            today = _dt.now().strftime("%Y-%m-%d")
+            rows = []
+            for t in (load_tickets() or []):
+                if str(t.get("date", "")) != today:
+                    continue
+                rows.append({
+                    "彩种": t.get("lot", ""),
+                    "号码": t.get("nums", ""),
+                    "风险": t.get("risk", "-"),
+                    "报告": {"提示": []},  # 库里只存 shape，理由从风险兜底
+                })
+            self._render_crowd_bar(rows)
+        except Exception as e:
+            logger.warning("[避撞面板] 自动刷新失败(降级保留旧内容): %s", e)
 
     def _auto_fill_today_crowd(self):
         """窗口打开后自动填今日附赠避撞单注（用户不用先点任何按钮）。
@@ -2146,8 +2287,9 @@ class App:
         tk.Label(host, text="📋 各彩种最新开奖（期号各不相同，非顶部那期）",
                  font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
-        # JS-20261130-14：补真实「开奖日期」列（空白变信息），号码列贴合内容
-        # 不再横跨整个右侧；高度贴合 6 行，不被纵向拉出一大片空白行。
+        # JS-20261201-03：表格填满右侧容器高度（原来写死6行、下方空一大片，
+        # 用户截图明确反馈"系统日志旁边空缺很多"）。填的是每彩种最近 N 期真实
+        # 开奖，N 由容器高度算，空白变成有用的历史数据。
         cols = ("lot", "period", "nums", "draw_date")
         self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=6)
         for cid, title, width in (("lot", "彩种", 70), ("period", "期号", 90),
@@ -2157,7 +2299,7 @@ class App:
             self.draw_tree.column(cid, width=width, anchor=tk.W,
                                   minwidth=50, stretch=(cid == "draw_date"))
         self.draw_tree.tag_configure('mono', font=("Consolas", 9))
-        self.draw_tree.pack(fill=tk.X, expand=False)
+        self.draw_tree.pack(fill=tk.BOTH, expand=True)  # JS-20261201-03：填满高度，不留空白
         # JS-20261130-14：表格下方那片空白改成真实信息行（wraplength 自动换行），
         # 并写明双击联动——不是摆设，点一下就能筛主表格做开奖号↔预测号对照。
         self._draw_info = tk.Label(
@@ -2166,7 +2308,7 @@ class App:
         self._draw_info.pack(fill=tk.X, padx=6, pady=(5, 2))
         # JS-20261130-14：初始 wraplength 只是首次布局前的兜底；真正的值随右侧
         # 容器宽度动态算（绑父容器而非标签自身，避免改 wraplength 触发事件递归）。
-        host.bind('<Configure>', self._auto_wrap_draw_info)
+        host.bind('<Configure>', self._on_draw_host_configure)
         # JS-20261130-05：1+1≥2——点开奖速览某彩种，主表格立刻筛出该彩种预测，
         # 开奖号与预测号对照看（不是各显示各的孤立面板）。
         self.draw_tree.bind('<Double-1>', self._on_draw_cross_filter)
@@ -2201,19 +2343,21 @@ class App:
             from models.lottery_data import Data
             for it in t.get_children():
                 t.delete(it)
+            # JS-20261201-03：每彩种显示最近 N 期真实开奖（N 由容器高度算），
+            # 按日期倒序（最新在上）；双击任一行仍按彩种联动主表格。
+            per = max(1, int(getattr(self, "_draw_per_lot", 1)))
             for lot in (LOT_ALL or ["双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "快乐8"])[:6]:
                 arr = Data.load(lot) or []
                 if not arr:
                     continue
-                latest = arr[-1]
-                nums = str(latest.get("nums", ""))[:60]
-                # JS-20261130-14：第4列填真实开奖日期（数据里的 time 字段），
-                # 不编、不拿生成时间冒充；没有就显示「—」。
-                draw_date = str(latest.get("time", "") or "").strip() or "—"
-                t.insert("", tk.END,
-                         values=(lot, fmt_period(lot, latest.get("period", "")),
-                                 nums, draw_date),
-                         tags=('mono',))
+                for latest in list(reversed(arr[-per:])):
+                    nums = str(latest.get("nums", ""))[:60]
+                    # 第4列填真实开奖日期（数据里的 time 字段），不编、不拿生成时间冒充。
+                    draw_date = str(latest.get("time", "") or "").strip() or "—"
+                    t.insert("", tk.END,
+                             values=(lot, fmt_period(lot, latest.get("period", "")),
+                                     nums, draw_date),
+                             tags=('mono',))
         except Exception as e:
             # JS-20261201：11-28 新增 UI 带进来的静默吞异常，降级显示但留痕
             logger.warning("[开奖速览] 刷新失败(降级继续): %s", e)
@@ -2240,6 +2384,26 @@ class App:
             txt = "双击上方任一行可筛主表格；号码太长请双击预测行看详情（自动折行看全）"
         lbl.configure(text=txt)
         self._auto_wrap_draw_info()
+
+    def _on_draw_host_configure(self, event=None):
+        """右侧容器尺寸变化：折行 + 按高度重算每彩种期数（幂等防递归）。"""
+        self._auto_wrap_draw_info(event)
+        host = getattr(self, "_draw_overview_host", None)
+        if host is None or not host.winfo_exists():
+            return
+        h = (event.height if event is not None
+             and getattr(event, "height", 0) > 1 else host.winfo_height())
+        if h <= 1:
+            return
+        try:
+            from models.lottery_data import Data
+            n_lots = len(get_today_lots() or [])
+            per = draw_rows_for_height(h, lot_count=max(1, n_lots))
+        except Exception:
+            per = 1
+        if getattr(self, "_draw_per_lot", None) != per:
+            self._draw_per_lot = per
+            self._refresh_draw_overview()   # 期数变了才重填，避免 Configure 递归
 
     def _auto_wrap_draw_info(self, event=None):
         """信息行折行宽度跟随右侧容器，窗口怎么变都不撑出空白、不切半截字。"""

@@ -59,7 +59,13 @@ def check_callbacks(tree):
             continue
         # bind/after 只扫位置参数；command= 只扫那个关键字的值。
         # 不能把 Scrollbar(self.box, command=...) 里的 self.box 也当成回调方法。
-        if fname in ('bind', 'after', 'after_idle'):
+        # JS-20261201-03：after(ms, callback) 的第一个参数是延时毫秒数（可能是
+        # self.AUTO_REFRESH_MS 这种常量），不是回调；只检查第二个及以后。
+        # bind(event, callback) 第一个是事件串、第二个才是回调，但现有调用多为
+        # bind('<Configure>', self._fn) 或 command=self._fn，保持全扫兼容。
+        if fname in ('after', 'after_idle'):
+            args = list(call.args)[1:]
+        elif fname == 'bind':
             args = list(call.args)
         else:
             args = [k.value for k in call.keywords if k.arg == 'command']

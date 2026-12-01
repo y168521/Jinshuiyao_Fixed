@@ -36,6 +36,34 @@ class App:
         assert len(errs) == 2
         assert '_missing_resize' in errs[0]
 
+    def test_after_delay_constant_is_not_false_positive(self):
+        """after(延时常量, 回调)：第一个参数是毫秒数不是回调，不许误报。
+
+        JS-20261201-03 真实事故：self.root.after(self.AUTO_REFRESH_MS,
+        self._auto_refresh_all) 被闸门误判成"AUTO_REFRESH_MS 没定义"，
+        拦下提交。真回调在第二个参数，常量在第一个。
+        """
+        ok = '''
+class App:
+    AUTO_REFRESH_MS = 60000
+    def build(self):
+        self.root.after(self.AUTO_REFRESH_MS, self._refresh)
+    def _refresh(self):
+        pass
+'''
+        assert cr.check_callbacks(ast.parse(ok)) == []
+
+    def test_after_still_catches_undefined_real_callback(self):
+        """放宽第一个参数后，第二个参数（真回调）未定义仍必须报错，不许放松。"""
+        bad = '''
+class App:
+    AUTO_REFRESH_MS = 60000
+    def build(self):
+        self.root.after(self.AUTO_REFRESH_MS, self._missing)
+'''
+        errs = cr.check_callbacks(ast.parse(bad))
+        assert len(errs) == 1 and '_missing' in errs[0]
+
     def test_attribute_chain_and_lambda_are_not_false_positives(self):
         """self.tree.yview / lambda 里的方法调用不该被误判成未定义回调。"""
         ok = '''

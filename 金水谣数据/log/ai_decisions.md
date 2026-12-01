@@ -1443,3 +1443,18 @@
 - 影响范围 / 回滚：改 3 个文件（基线 json、经验箱、队列）+ 归档夹 2 个新文件；**不改产品代码、不改选号/统计/奖级/数据真值、不删除任何文件**。`git revert` 本提交或检查点 `1201_0756/0757` 可回滚；基线副本在 `_ratchet/code_health_baseline_before_1201.json`。
 - 关联文件：金水谣数据/log/code_health_baseline.json、金水谣数据/log/经验收集箱.md、金水谣数据/log/待蒸馏队列.md、90_归档文档/2026-12-01_待蒸馏队列消化/
 - 关联总索引：JS-20261201-01
+
+
+### 2026-12-01 界面三处实证修复：概览卡省略号 / 布局空白 / 覆盖率口径（JS-20261201-03/04 决策）
+- 背景：用户连发 5+ 张截图反馈。本轮先如实承认"边做边漏、没做精做细"，改完后做一次系统性自检而非继续挤牙膏。
+- **① 概览卡全变"…"是真 BUG**：用户截图显示今日开奖/最新期号/数据新鲜度/复盘进度四张卡全是省略号，以为"没用"。根因实测：`_refresh_overview` 里用了 `T.COPPER/T.GOLD/T.JADE`，但函数开头**漏了 `T = ModernTheme`**（其它函数都有）→ 走到任意颜色分支必抛 NameError → except 把四张卡全打成"…"。用真 Tk 实例化复现：调用后四卡全"…"；修复后显示真实值「5个彩种/2026137/1天前·建议抓取/4960条已复盘」。except 改为逐卡降级 + logger.warning，不再静默全打省略号。
+- **② 系统日志旁空白**：用户截图指出日志右侧开奖速览下方空一大片。根因：速览表写死 `height=6`（每彩种最新1期）、`pack(fill=X, expand=False)`，而容器 expand 吃满高度 → 表格下方空约 250px。修法：表格改 `pack(fill=BOTH, expand=True)` 填满；新增纯函数 `draw_rows_for_height(host_h, row_h, header_h, lot_count, max_per_lot)` 按容器高度算每彩种期数（200→1/300→2/442→3/600→4/800→6）；每彩种显示最近 N 期真实开奖、按日期倒序，空白变有用历史数据；host 的 Configure 改绑 `_on_draw_host_configure`（含折行 + 行数重算，期数没变不重填 → 幂等防递归）。真实窗口量尺：host 357px / tree 282px / 18 行（6彩种×3期），无空白。
+- **③ 覆盖率与中号口径打架**：用户截图「覆盖率33%但中号-」「覆盖率0%却显示03」。根因：中号列 JS-20261130-13 起按位算（`matched_parts`），覆盖度列仍读历史存的 `coverage`（复盘时集合交集 hits/开奖号数）。全量统计：coverage>0 的 2270 行里 **518 行矛盾**，全部集中在数字型彩种（排列三226/福彩3D203/七星彩89），官方判定全未中奖。修法：新增纯函数 `coverage_display(p)`——命中口径复用 `matched_parts`（与中号同源），命中数/开奖号总数；未复盘/无开奖号返回 None 显示"-"；界面覆盖度列改调它，不信历史假值。不改历史数据、不动大脑学习用的 hits。验证：2270 行矛盾从 518→0。
+- **④ 定时自动刷新（用户明确选择）**：窗口 07:07 启动、截图 08:33 仍是旧数据——产品只在启动时读一次。新增 `_auto_refresh_all()`：`_data_fingerprint()`（预测库+避撞库+开奖数据 mtime/size）变化才重读 preds、刷主表格/开奖速览/避撞面板/公告；60 秒循环接在 build_ui。避撞面板 `_refresh_crowd_from_store()` **只读独立库今天的记录，绝不重新生成号码**（防污染库、基准期漂移），测试钉死自动刷新路径里不出现 `gen_single`/`build_today_crowd_rows`。
+- **⑤ 闸门自身误报（动手修闸门而非绕过）**：一致性「高频坑自动拦截」把 `after(self.AUTO_REFRESH_MS, self._auto_refresh_all)` 的第一个参数（延时常量）误判成未定义回调，拦下提交。修 `check_recurring_pitfalls.check_callbacks`：`after/after_idle` 只检查第二个及以后的参数，bind 保持全扫；新增 2 项测试——好代码（常量作延时）放行、坏代码（真回调未定义）仍报错，绝不放松真约束。闸门 10 项全绿。
+- 反事实：若概览卡只改显示"…"为别的字样而不修 NameError，仍是假绿；若速览只拉高表格不填数据，空白换个地方出现；若把覆盖率直接改成读中号长度而不除总数，口径又漂移；若自动刷新重新生成避撞号，会污染独立库、毁掉基准期防未来函数；若绕过闸门 SKIP，误报会一直存在并可能掩盖真回调缺失。
+- 验证：93 项界面相关测试全绿（中号12/覆盖率7/布局/今日避撞/beautify/health_watch）；闸门10项；一致性17项 PASS；真实 Tk 实例化端到端自检四区；先红后绿（覆盖率、闸门各先红）；快照 refs/checkpoints/1201_0839 可回滚。
+- 诚实边界：自检显示"1天前·建议抓取"——双色球/七星彩数据 1 天多没更新，是真实数据陈旧（界面已如实警示），不是本次代码问题，未擅自抓取。
+- 影响范围 / 回滚：改 gui/main_window.py、tools/check_recurring_pitfalls.py、tests/unit/test_layout_compact_1130.py、tests/unit/test_recurring_pitfalls.py + 新增 tests/unit/test_z_coverage_alignment.py + 留痕 5 处；**不改选号/奖级/统计/数据真值、不删除任何文件**。`git revert` 本提交回滚，检查点 1201_0839 可单文件恢复。
+- 关联文件：gui/main_window.py、tools/check_recurring_pitfalls.py、tests/unit/test_{layout_compact_1130,recurring_pitfalls,z_coverage_alignment}.py
+- 关联总索引：JS-20261201-02
