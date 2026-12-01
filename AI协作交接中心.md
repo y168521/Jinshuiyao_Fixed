@@ -1337,3 +1337,14 @@
   - 验证：verify=[]、真实Tk展开4组25按钮、互斥生效、115项全绿、一致性18项PASS、编译OK。
   - 不改选号/奖级/统计/抓取/数据、无删除；`git revert` 回滚。
   - 关联：JS-20261201-03/04/05/06
+
+
+- **JS-20261201-08（2026-12-01）· 工具分类整改 + 砍重复公告 + 底部三栏（含查历史奖）**：
+  - 用户最新三条批评：①"不是彩票系统的工具你也整合进去了，对应的东西就应该在对应的地方"；②"有各彩最新开奖，开奖公告又是多余的了"；③速览号码列右边大片空白（新截图红圈）+"收集的东西不够全面，比如查历史奖"。
+  - 工具分类：`utils/web_tools.py` 新增 `DESKTOP_LOTTERY_GROUPS`（17个彩票工具：彩票分析9/计算工具5/开奖与数据3）与 `NON_LOTTERY_TOOLS`（8个非彩票工具），桌面抽屉只渲染彩票组，非彩票收进一个「系统·AI·运维控制台」总入口（开 /control-center）；测试钉死"25个工具桌面彩票组与非彩票组不重不漏、抽屉不渲染全量 WEB_TOOL_GROUPS"。
+  - 砍重复：删掉底部「📢 开奖公告」栏（与"各彩种最新开奖"完全重复）；`toggle_notice/update_notice/clear_notice_text` 保留为兼容空操作，`_refresh_notice_from_data` 只刷新速览+概览卡。
+  - 空间重划：底部从两栏改三栏——日志(固定560) | 开奖速览(固定600宽，列宽全部贴合内容 stretch=False，号码列右边不再一大片空白) | **「历史开奖·查奖」面板(吃剩余宽度)**。
+  - 补功能缺口「查历史奖」：查任意一期开奖号码+官方奖级对照（规则真源 config/lottery_prize_rules.json，浮动奖显示"浮动(至少¥x)"）；再输入自己的号码可对一对（复用 judge_prize 官方判定，不重造口径）；打开窗口自动查最新一期（"打开就有"原则）。纯函数 find_draw_record / format_prize_brief / judge_my_ticket 可无头单测。
+  - 验证：89项相关测试全绿（新增 test_z_prize_query 6项、web_tools 分类2项、公告栏删除断言、单实例测试按新设计更新）；一致性18项 PASS；高频坑 PASS；真实窗口 PrintWindow 截图三栏无大空白、查奖面板自动填充最新开奖；编译OK。
+  - 影响范围/回滚：改 gui/main_window.py、utils/web_tools.py、tests/{test_today_crowd_bar,test_z_web_tools,test_z_single_instance}.py，新增 tests/unit/test_z_prize_query.py；不改选号/抓取/数据、无删除；`git revert` 本提交回滚，检查点 1201_0929 可单文件恢复。
+  - 关联：JS-20261201-03/05/06/07

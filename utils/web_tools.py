@@ -65,6 +65,31 @@ WEB_TOOL_GROUPS = (
         "/scheduler-board", "/knowledge-browser", "/changelog")]),
 )
 
+# ---- JS-20261201-08 工具分类整改（用户明确要求："不是彩票系统的工具你也整合
+# 进去了……对应的东西就应该在对应的地方"）------------------------------------
+# 桌面彩票窗口的抽屉只放**彩票系统自己的工具**；系统/AI/知识/运维类工具
+# 不在彩票窗口里铺开成一堆按钮，只留一个控制台入口（对应的东西在对的地方）。
+DESKTOP_LOTTERY_GROUPS = (
+    ("彩票分析", [t for t in WEB_TOOLS if t[1] in (
+        "/lottery", "/lottery/dashboard", "/lottery/omission-heatmap",
+        "/lottery/head-tail-analysis", "/lottery/number-follow-up",
+        "/lottery/historical-same-period", "/lottery/trend-classification",
+        "/lottery/omission-table", "/lottery/hot-rank")]),
+    ("计算工具", [t for t in WEB_TOOLS if t[1] in (
+        "/lottery/rotation-matrix", "/lottery/filter-panel",
+        "/lottery/prize-calculator", "/lottery/ac-calculator",
+        "/lottery/combo-calculator")]),
+    ("开奖与数据", [t for t in WEB_TOOLS if t[1] in (
+        "/lottery/audit-dashboard", "/lottery/sources-health",
+        "/prediction-tracker")]),
+)
+
+# 非彩票工具：不属于彩票业务域，桌面只给一个"控制台"总入口，不逐个铺开
+NON_LOTTERY_TOOLS = [t for t in WEB_TOOLS if t[1] in (
+    "/showcase", "/system-tools", "/daily-report", "/automation-status",
+    "/ai-usage", "/scheduler-board", "/knowledge-browser", "/changelog")]
+CONSOLE_ROUTE = "/control-center"
+
 # 精英用户高频：常驻显示，不收进抽屉（About Face：高频永远可见）
 WEB_TOOLS_QUICK = ["/lottery", "/lottery/dashboard",
                    "/lottery/omission-heatmap", "/prediction-tracker"]

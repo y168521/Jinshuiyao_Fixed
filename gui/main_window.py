@@ -244,7 +244,6 @@ def build_today_crowd_rows(lots):
 
 def draw_rows_for_height(host_h, row_h=20, header_h=52, lot_count=6, max_per_lot=6):
     """JS-20261201-03：开奖速览按容器高度算"每彩种显示几期"。
-
     底部右侧之前写死 6 行（每彩种最新 1 期），下方空一大片（用户截图反馈）。
     这里按可用高度动态算行数：把空白变成"每个彩种最近 N 期"的真实开奖历史，
     既不浪费空间也不编数据。纯函数、确定性、可单测。
@@ -253,6 +252,88 @@ def draw_rows_for_height(host_h, row_h=20, header_h=52, lot_count=6, max_per_lot
     total = max(lot_count, avail // max(1, row_h))
     per_lot = max(1, total // max(1, lot_count))
     return min(max_per_lot, per_lot)
+
+
+# ---- JS-20261201-08 历史开奖·查奖（用户点名缺口："查历史奖等等"）-----------
+def find_draw_record(arr, period=""):
+    """从开奖数据里找一期：期号留空=最新一期；找不到返回 None（不编数据）。
+
+    纯函数：arr 是 models.lottery_data.Data.load(lot) 的结果列表，
+    元素含 period/nums/time 字段。
+    """
+    if not arr:
+        return None
+    key = str(period or "").strip()
+    if not key:
+        return arr[-1]
+    for rec in arr:
+        if str(rec.get("period", "")) == key:
+            return rec
+    return None
+
+
+def format_prize_brief(lot, rec, rules=None):
+    """某期开奖 + 官方奖级对照的文字摘要（查历史奖的结果行）。
+
+    - rec 为 None → 返回"查无此期"（绝不编造开奖号）。
+    - 奖级来自 config/lottery_prize_rules.json（人工核对真源），
+      浮动奖显示"浮动(至少¥xxx)"，固定奖显示"¥xxx"。
+    - 该彩种无规则 → 只显示开奖号，奖级写"暂缺"（诚实铁律）。
+    """
+    if rec is None:
+        return None
+    nums = str(rec.get("nums", "") or "—")
+    date = str(rec.get("time", "") or "").strip() or "—"
+    lines = ["第%s期（%s开奖）：%s" % (fmt_period(lot, rec.get("period", "")),
+                                     date, nums)]
+    try:
+        from utils.lottery_prize import load_rules
+        if rules is None:
+            rules = load_rules()
+        tiers = ((rules or {}).get("rules", {}).get(lot, {}) or {}).get("tiers", [])
+    except Exception:
+        tiers = []
+    if not tiers:
+        lines.append("奖级对照：暂缺（规则真源里没有该彩种）")
+        return "\n".join(lines)
+    parts = []
+    for t in tiers:
+        prize = t.get("prize")
+        if prize == "浮动":
+            minv = t.get("min")
+            amt = "浮动(至少¥%s)" % format(int(minv), ",") if minv else "浮动"
+        else:
+            amt = "¥%s" % format(int(prize), ",")
+        parts.append("%s %s=%s" % (t.get("tier", ""), t.get("cond", ""), amt))
+    lines.append("奖级对照（中=条件）：" + " ｜ ".join(parts))
+    return "\n".join(lines)
+
+
+def judge_my_ticket(lot, my_nums, actual_nums, rules=None):
+    """拿自己的号码对某一期开奖，按官方奖级判定（复用 judge_prize，不重造）。"""
+    if not str(my_nums or "").strip():
+        return None
+    try:
+        from utils.lottery_prize import judge_prize
+        r = judge_prize(lot, str(my_nums).strip(), str(actual_nums or "").strip(),
+                        rules=rules)
+    except Exception as e:
+        return {"status": "error", "msg": str(e)[:80]}
+    if r.get("status") == "win":
+        prize = r.get("prize")
+        if isinstance(prize, int):
+            amt = "¥%s" % format(prize, ",")
+        elif prize == "浮动":
+            amt = "浮动（金额以官方为准）"
+        else:
+            amt = "待核"
+        return {"status": "win", "msg": "中奖：%s（%s）" % (r.get("tier"), amt)}
+    if r.get("status") == "lose":
+        return {"status": "lose", "msg": "未中奖（按官方奖级判定）"}
+    return {"status": r.get("status", "no_rule"),
+            "msg": {"no_rule": "该彩种暂无官方奖级规则，无法判定",
+                    "not_applicable": "该玩法不适用官方奖级判定"}.get(
+                        r.get("status"), "无法判定")}
 
 
 def _prize_text(p):
@@ -2043,12 +2124,15 @@ class App:
         self._update_engine_head()
 
     # ---- JS-20261201-07 在线工具箱抽屉（复用网页现成25个工具，不重造）----
+    # JS-20261201-08 分类整改：抽屉只放彩票系统自己的工具；系统/AI/知识/运维
+    # 不是彩票业务，只留一个控制台入口，不再混在彩票工具里逐个铺开。
     def _update_webtools_head(self):
         from utils import web_tools as _wt
         arrow = "▼ 收起" if getattr(self, "_webtools_drawer_open", False) else "▶ 展开"
+        n_lot = sum(len(g) for _, g in _wt.DESKTOP_LOTTERY_GROUPS)
         self._webtools_head.config(
-            text="🌐 在线工具箱 %d 个   %s（点开一键进入网页工具）"
-                 % (len(_wt.WEB_TOOLS), arrow))
+            text="🎯 彩票工具箱 %d 个   %s（点开一键进入网页工具）"
+                 % (n_lot, arrow))
 
     def _toggle_webtools_drawer(self):
         opening = not getattr(self, "_webtools_drawer_open", False)
@@ -2065,12 +2149,17 @@ class App:
         self._update_webtools_head()
 
     def _build_webtools_inner(self, parent):
-        """按业务域分组铺开工具按钮（每组≤9，7±2法则），点一下开浏览器。"""
+        """按彩票业务域分组铺开工具按钮（每组≤9，7±2法则），点一下开浏览器。
+
+        JS-20261201-08：非彩票工具（组件库/系统工具箱/大脑日报/AI 用量等）
+        不在这里铺开——它们不属于彩票业务，收进底部一个"系统·AI 控制台"
+        总入口，对应的东西在对的地方。
+        """
         from utils import web_tools as _wt
         T = ModernTheme
         inner = tk.Frame(parent, bg=T.BG_CARD)
         self._webtools_inner = inner
-        for gname, tools in _wt.WEB_TOOL_GROUPS:
+        for gname, tools in _wt.DESKTOP_LOTTERY_GROUPS:
             grp = tk.LabelFrame(inner, text=gname, bg=T.BG_CARD,
                                 fg=T.GOLD, font=(T.FONT_FAMILY, 9),
                                 padx=6, pady=4)
@@ -2083,6 +2172,20 @@ class App:
                     cursor='hand2',
                     command=lambda r=route, n=name: self._open_web_tool(r, n))
                 b.grid(row=i // 6, column=i % 6, sticky='w', padx=3, pady=2)
+        # 非彩票工具：一个控制台总入口，不逐个铺开（对应的东西在对的地方）
+        console_row = tk.Frame(inner, bg=T.BG_CARD)
+        console_row.pack(fill=tk.X, pady=(2, 4))
+        tk.Button(
+            console_row, text="🛠 系统·AI·运维控制台（%d 个非彩票工具）"
+                              % len(_wt.NON_LOTTERY_TOOLS),
+            font=(T.FONT_FAMILY, 9), fg=T.GOLD, bg=T.BG_HOVER,
+            activebackground=T.BG_ACTIVE, bd=0, padx=8, pady=3, cursor='hand2',
+            command=lambda: self._open_web_tool(_wt.CONSOLE_ROUTE,
+                                                "系统·AI·运维控制台")
+        ).pack(side=tk.LEFT, padx=3)
+        tk.Label(console_row, text="组件库/系统工具/大脑日报/AI 用量等不在彩票窗口铺开，都在控制台里",
+                 bg=T.BG_CARD, fg=T.INK_FAINT,
+                 font=(T.FONT_FAMILY, 8)).pack(side=tk.LEFT, padx=8)
 
     def _open_web_tool(self, route, name):
         """用浏览器打开本机工具的页面，失败如实记日志，绝不静默。"""
@@ -2281,7 +2384,7 @@ class App:
             self._resizing_pred_cols = False
 
     def _build_log_area(self):
-        """底部日志区 + 公告栏"""
+        """底部：日志 | 各彩种最新开奖 | 历史开奖·查奖（JS-20261201-08）"""
         T = ModernTheme
         self._bottom_frame = tk.Frame(self.root, bg=T.BG_DEEP)
         # JS-20261128-08：只有底部区独占剩余空间（表格区固定）——
@@ -2289,34 +2392,10 @@ class App:
         # 表格也expand会在resize时把日志压成缝；都不expand则底部留白。
         self._bottom_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
 
-        # 公告栏
-        # JS-20261128-11：压成一行（标题→按钮→内容同排），去掉60px固定高度——
-        # 无头量尺实测：最大化1082高时各区块请求合计1093，多出的11px把日志压成4.5行；
-        # 公告栏固定60px里内容只有一行、下面全是富余，压到贴合内容后总请求≤1082。
-        # pack顺序决定空间分配：标题(左) → 按钮(右) → 内容(中间吃剩余)，顺序不能乱。
-        self.notice_visible = True
-        self.notice_frame = tk.Frame(self._bottom_frame, bg=T.BG_CARD)
-        self.notice_frame.pack(fill=tk.X, pady=(0, 4))
-
-        notice_row = tk.Frame(self.notice_frame, bg=T.BG_CARD)
-        notice_row.pack(fill=tk.X, padx=8, pady=3)
-        tk.Label(notice_row, text="📢 开奖公告", font=(T.FONT_FAMILY, 9, 'bold'),
-                 fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT, padx=(0, 8))
-        notice_btn_frame = tk.Frame(notice_row, bg=T.BG_CARD)
-        notice_btn_frame.pack(side=tk.RIGHT)
-        tk.Button(notice_btn_frame, text="刷新", font=(T.FONT_FAMILY, 8),
-                  fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
-                  command=self._refresh_notice_from_data).pack(side=tk.LEFT, padx=2)
-        tk.Button(notice_btn_frame, text="清空", font=(T.FONT_FAMILY, 8),
-                  fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
-                  command=self.clear_notice_text).pack(side=tk.LEFT, padx=2)
-        tk.Button(notice_btn_frame, text="隐藏", font=(T.FONT_FAMILY, 8),
-                  fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
-                  command=self.toggle_notice).pack(side=tk.LEFT, padx=2)
-        self.notice_text = tk.Label(notice_row, text="欢迎使用金水谣万物引擎",
-                                    font=(T.FONT_FAMILY, 9), fg=T.TEXT_SECONDARY,
-                                    bg=T.BG_CARD, anchor='w', justify=tk.LEFT)
-        self.notice_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        # JS-20261201-08：删除「开奖公告」栏——它显示的"各彩最新开奖汇总"
+        # 与右侧「各彩种最新开奖」表格完全重复（用户明确指出多余）。
+        # 原 notice_* 方法保留为兼容空操作，公告功能由开奖速览承担。
+        self.notice_visible = False
 
         # 日志区
         self._log_frame = tk.Frame(self._bottom_frame, bg=T.BG_CARD)
@@ -2329,6 +2408,8 @@ class App:
 
         # JS-20261130-04：底部改成左右两栏——左侧日志固定4行（用户"用一般就行"），
         # 右侧「最新开奖速览」吃掉原来的大块空白（真实数据，不是摆设）。
+        # JS-20261201-08：底部改三栏——日志(固定560) | 开奖速览(固定宽、
+        # 列宽贴合内容不再右侧大片空白) | 历史开奖·查奖(吃剩余宽度)。
         bottom_row = tk.Frame(self._log_frame, bg=T.BG_CARD)
         bottom_row.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
@@ -2349,8 +2430,16 @@ class App:
         self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         # 右侧开奖速览区（_build_draw_overview 填充）
-        self._draw_overview_host = tk.Frame(bottom_row, bg=T.BG_CARD)
-        self._draw_overview_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # JS-20261201-08：速览列宽贴合内容后固定宽（宽列不再是"号码后面一大片
+        # 空白"）；省下的横向空间给「历史开奖·查奖」面板（用户点名的缺口）。
+        self._draw_overview_host = tk.Frame(bottom_row, bg=T.BG_CARD, width=600)
+        self._draw_overview_host.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
+        self._draw_overview_host.pack_propagate(False)
+        self._build_draw_overview()
+        # 最右栏：历史开奖·查奖（吃剩余宽度，对应"查历史奖"的功能缺口）
+        self._prize_query_host = tk.Frame(bottom_row, bg=T.BG_CARD)
+        self._prize_query_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._build_prize_query()
         self.lb.bind('<Button-3>', self._show_log_context_menu)
         # Listbox 不支持原生 Ctrl+A/Ctrl+C，手动绑定（JS-20260803-18）
         self.lb.bind('<Control-a>', self._log_select_all)
@@ -2370,8 +2459,6 @@ class App:
         self.lb.bind('<ButtonPress-1>', self._log_drag_start)
         self.lb.bind('<B1-Motion>', self._log_drag_motion)
         self.lb.bind('<ButtonRelease-1>', self._log_drag_end)
-        # JS-20261130-04：右侧开奖速览（吃掉日志区原来的大块空白）
-        self._build_draw_overview()
 
     def _build_draw_overview(self):
         """底部右侧「最新开奖速览」——真实数据表格，占掉日志旁空白。"""
@@ -2379,24 +2466,22 @@ class App:
         host = getattr(self, "_draw_overview_host", None)
         if host is None:
             return
-        tk.Label(host, text="📋 各彩种最新开奖（期号各不相同，非顶部那期）",
+        tk.Label(host, text="📋 各彩种最新开奖（双击行可筛主表格）",
                  font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
         # JS-20261201-03：表格填满右侧容器高度（原来写死6行、下方空一大片，
         # 用户截图明确反馈"系统日志旁边空缺很多"）。填的是每彩种最近 N 期真实
         # 开奖，N 由容器高度算，空白变成有用的历史数据。
+        # JS-20261201-08：列宽全部贴合内容不再拉伸——号码列 stretch 后右边
+        # 一大片空白（用户最新截图红圈），省下的宽度给「历史开奖·查奖」面板。
         cols = ("lot", "period", "nums", "draw_date")
         self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=6)
-        for cid, title, width in (("lot", "彩种", 70), ("period", "期号", 90),
-                                  ("nums", "开奖号码", 300),
-                                  ("draw_date", "开奖日期", 100)):
+        for cid, title, width in (("lot", "彩种", 58), ("period", "期号", 84),
+                                  ("nums", "开奖号码", 356),
+                                  ("draw_date", "开奖日期", 84)):
             self.draw_tree.heading(cid, text=title)
-            # JS-20261201-05：剩余宽度给「开奖号码」列，不再给开奖日期列。
-            # 日期只有 10 字符（2026-11-29），stretch 后撑到 900px、右边全空，
-            # 用户截图红圈就是这片空白；号码列最长（快乐8 有 20 个号），给它
-            # 才能把空间用满、长号码也不截断。
             self.draw_tree.column(cid, width=width, anchor=tk.W,
-                                  minwidth=50, stretch=(cid == "nums"))
+                                  minwidth=50, stretch=False)
         self.draw_tree.tag_configure('mono', font=("Consolas", 9))
         self.draw_tree.pack(fill=tk.BOTH, expand=True)  # JS-20261201-03：填满高度，不留空白
         # JS-20261130-14：表格下方那片空白改成真实信息行（wraplength 自动换行），
@@ -2477,7 +2562,7 @@ class App:
             except Exception:
                 cnt = 0
             txt = ("今日开奖：%s ｜ 今日避撞单注：%d 注（独立留存，可与预测作对照）\n"
-                   "双击上方任一行 → 主表格立刻筛出该彩种；号码太长双击预测行看详情（自动折行看全）"
+                   "双击任一行 → 主表格筛出该彩种；右侧「历史开奖·查奖」可查任意一期与奖级"
                    % ("、".join(lots) if lots else "今日无开奖（休市）", cnt))
         except Exception:
             txt = "双击上方任一行可筛主表格；号码太长请双击预测行看详情（自动折行看全）"
@@ -2522,6 +2607,132 @@ class App:
             return                     # 幂等：宽度没变不重设，防 Configure 递归
         self._draw_info_wrap = wrap
         lbl.configure(wraplength=wrap)
+
+    # ---- JS-20261201-08 历史开奖·查奖（补"查历史奖"功能缺口，吃掉速览右侧空白）----
+    def _build_prize_query(self):
+        """「历史开奖 · 查奖」面板：查任意一期开奖号码 + 官方奖级对照 +
+        自己的号码对一对。数据全走本地真源（Data.load + 规则 JSON），不编造。
+        """
+        T = ModernTheme
+        host = getattr(self, "_prize_query_host", None)
+        if host is None:
+            return
+        tk.Label(host, text="🔎 历史开奖 · 查奖（期号留空=最新一期）",
+                 font=(T.FONT_FAMILY, 9, 'bold'),
+                 fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
+
+        row1 = tk.Frame(host, bg=T.BG_CARD)
+        row1.pack(fill=tk.X, padx=6)
+        tk.Label(row1, text="彩种", font=(T.FONT_FAMILY, 9),
+                 fg=T.TEXT_SECONDARY, bg=T.BG_CARD).pack(side=tk.LEFT)
+        self._pq_lot_var = tk.StringVar(value=LOT_ALL[0] if LOT_ALL else "双色球")
+        ttk.Combobox(row1, textvariable=self._pq_lot_var, values=list(LOT_ALL),
+                     width=8, state='readonly',
+                     font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=(2, 8))
+        tk.Label(row1, text="期号", font=(T.FONT_FAMILY, 9),
+                 fg=T.TEXT_SECONDARY, bg=T.BG_CARD).pack(side=tk.LEFT)
+        self._pq_period_var = tk.StringVar()
+        tk.Entry(row1, textvariable=self._pq_period_var, width=10,
+                 font=(T.FONT_FAMILY, 9), bg=T.BG_INPUT, fg=T.TEXT_PRIMARY,
+                 insertbackground=T.TEXT_PRIMARY, bd=0,
+                 relief='flat').pack(side=tk.LEFT, padx=2)
+        tk.Button(row1, text="查开奖", font=(T.FONT_FAMILY, 9),
+                  fg=T.TEXT_PRIMARY, bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
+                  bd=0, padx=8, pady=2, cursor='hand2',
+                  command=self._pq_query).pack(side=tk.LEFT, padx=6)
+
+        row2 = tk.Frame(host, bg=T.BG_CARD)
+        row2.pack(fill=tk.X, padx=6, pady=(4, 0))
+        tk.Label(row2, text="我的号码", font=(T.FONT_FAMILY, 9),
+                 fg=T.TEXT_SECONDARY, bg=T.BG_CARD).pack(side=tk.LEFT)
+        self._pq_my_var = tk.StringVar()
+        tk.Entry(row2, textvariable=self._pq_my_var, width=24,
+                 font=(T.FONT_FAMILY, 9), bg=T.BG_INPUT, fg=T.TEXT_PRIMARY,
+                 insertbackground=T.TEXT_PRIMARY, bd=0,
+                 relief='flat').pack(side=tk.LEFT, padx=2)
+        tk.Button(row2, text="对一对", font=(T.FONT_FAMILY, 9),
+                  fg=T.GOLD, bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
+                  bd=0, padx=8, pady=2, cursor='hand2',
+                  command=self._pq_judge).pack(side=tk.LEFT, padx=6)
+        tk.Label(row2, text="如 01,05,12,18,25,33+08", font=(T.FONT_FAMILY, 8),
+                 fg=T.INK_FAINT, bg=T.BG_CARD).pack(side=tk.LEFT, padx=4)
+
+        self._pq_result = tk.Label(
+            host, text="", font=(T.FONT_FAMILY, 9), fg=T.TEXT_SECONDARY,
+            bg=T.BG_CARD, anchor='nw', justify=tk.LEFT)
+        self._pq_result.pack(fill=tk.BOTH, expand=True, padx=6, pady=(6, 2))
+        host.bind('<Configure>', self._pq_wrap)
+        # JS-20261201-08：打开窗口就自动查最新一期（与避撞单注"打开就有"同一
+        # 原则）——面板不许初始空一大块，最新开奖+奖级对照直接摆在用户眼前。
+        self.root.after(500, self._pq_query)
+
+    def _pq_wrap(self, event=None):
+        """结果文字折行宽度随面板宽度（幂等，防 Configure 递归）。"""
+        lbl = getattr(self, "_pq_result", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            w = (event.width if event is not None
+                 and getattr(event, "width", 0) > 1
+                 else lbl.master.winfo_width())
+        except Exception:
+            w = 0
+        if w <= 1:
+            return
+        wrap = max(200, int(w) - 24)
+        if getattr(self, "_pq_wrap_len", None) == wrap:
+            return
+        self._pq_wrap_len = wrap
+        lbl.configure(wraplength=wrap)
+
+    def _pq_load(self):
+        """读当前彩种数据与规则（真源；失败如实返回异常）。"""
+        from models.lottery_data import Data
+        from utils.lottery_prize import load_rules
+        lot = self._pq_lot_var.get().strip()
+        arr = Data.load(lot) or []
+        return lot, arr, load_rules()
+
+    def _pq_query(self):
+        """查某期开奖：显示开奖号码 + 官方奖级对照。"""
+        try:
+            lot, arr, rules = self._pq_load()
+            rec = find_draw_record(arr, self._pq_period_var.get())
+            if rec is None:
+                self._pq_result.config(
+                    text="查无此期（期号写法见左侧速览，如 2026137）",
+                    fg=ModernTheme.COPPER)
+                return
+            self._pq_result.config(text=format_prize_brief(lot, rec, rules),
+                                   fg=ModernTheme.TEXT_SECONDARY)
+        except Exception as e:
+            self._pq_result.config(text="查询失败：%s" % str(e)[:120],
+                                   fg=ModernTheme.COPPER)
+            logger.warning("[查奖] 查询失败: %s", e)
+
+    def _pq_judge(self):
+        """拿"我的号码"对最近查询的那期开奖，按官方奖级判定。"""
+        try:
+            lot, arr, rules = self._pq_load()
+            rec = find_draw_record(arr, self._pq_period_var.get())
+            if rec is None:
+                self._pq_result.config(
+                    text="请先查到一期开奖，再拿号码对一对", fg=ModernTheme.COPPER)
+                return
+            r = judge_my_ticket(lot, self._pq_my_var.get(),
+                                rec.get("nums", ""), rules=rules)
+            brief = format_prize_brief(lot, rec, rules)
+            if r is None:
+                self._pq_result.config(text=brief, fg=ModernTheme.TEXT_SECONDARY)
+                return
+            color = ModernTheme.JADE if r.get("status") == "win" else \
+                    ModernTheme.TEXT_SECONDARY
+            self._pq_result.config(
+                text="%s\n\n对奖结果：%s" % (brief, r.get("msg")), fg=color)
+        except Exception as e:
+            self._pq_result.config(text="对奖失败：%s" % str(e)[:120],
+                                   fg=ModernTheme.COPPER)
+            logger.warning("[查奖] 对奖失败: %s", e)
 
     # ------------------------------------------------------------------
     # 双击查看详情
@@ -2658,54 +2869,29 @@ class App:
                   command=lambda: self._safe_copy(nums_str)).pack(pady=10)
 
     # ------------------------------------------------------------------
-    # 公告栏管理
+    # 公告栏（JS-20261201-08：公告栏 UI 已删——与「各彩种最新开奖」完全重复。
+    # 方法保留为兼容空操作，外部调用不会崩）
     # ------------------------------------------------------------------
     def toggle_notice(self):
-        """切换公告栏显示/隐藏"""
-        if self.notice_visible:
-            self.notice_frame.pack_forget()
-            self.notice_visible = False
-        else:
-            self.notice_frame.pack(fill=tk.X, pady=(0, 4), before=self._log_frame)
-            self.notice_visible = True
+        """公告栏已删除：无操作（兼容保留）"""
 
     def _find_log_frame(self):
-        """查找日志区域frame用于公告栏位置定位（兼容方法）"""
+        """查找日志区域frame（兼容方法）"""
         return getattr(self, '_log_frame', None)
 
     def clear_notice_text(self):
-        """清空公告栏文字"""
-        self.notice_text.config(text="")
+        """公告栏已删除：无操作（兼容保留）"""
 
     def update_notice(self, text):
-        """更新公告栏内容
-
-        Args:
-            text: 公告内容
-        """
-        self.notice_text.config(text=str(text))
+        """公告栏已删除：无操作（兼容保留；公告内容由开奖速览承担）"""
 
     def _refresh_notice_from_data(self):
-        """从本地数据刷新公告栏：显示各彩种最新开奖（不依赖抓取动作）"""
+        """刷新开奖速览与顶部概览卡（原公告栏内容与速览重复，已并入速览）"""
         try:
-            lots = LOT_ALL if LOT_ALL else ["双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "快乐8"]
-            notice_lines = []
-            for lot in lots:
-                arr = Data.load(lot)
-                if arr:
-                    latest = arr[-1]
-                    per = latest.get("period", "")
-                    nums = latest.get("nums", "")
-                    notice_lines.append(f"{lot} 第{fmt_period(lot, per)}期: {nums}")
-            if notice_lines:
-                summary = "最新开奖汇总 | " + " | ".join(notice_lines[:4])
-            else:
-                summary = "暂无开奖数据，请点击「抓取数据」获取最新开奖"
-            self.update_notice(summary)
-            self._refresh_draw_overview()  # JS-20261130-04：开奖速览同步刷新
+            self._refresh_draw_overview()  # 各彩种最新开奖（原公告内容的真源）
             self._refresh_overview()       # 顶部概览卡同步刷新
         except Exception as e:
-            self.log(f"公告栏刷新失败: {e}", "WARNING")
+            self.log(f"开奖速览刷新失败: {e}", "WARNING")
 
     # ------------------------------------------------------------------
     # 导入彩票数据

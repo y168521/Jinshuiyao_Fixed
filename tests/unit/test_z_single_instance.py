@@ -59,11 +59,19 @@ def test_lock_failure_fails_open(tmp_path, monkeypatch):
     assert ok is True and "放行" in why
 
 
-def test_wired_into_entry_and_stretch_is_nums():
-    """入口必须真接单实例保护；速览剩余宽度必须给号码列不是日期列。"""
+def test_wired_into_entry_and_bottom_three_columns():
+    """入口必须真接单实例保护；底部三栏布局（JS-20261201-08 新设计）。
+
+    旧断言钉死"速览号码列吃剩余"——那是号码列右侧一大片空白的根源
+    （用户最新截图红圈）。新设计：速览列宽全部贴合内容不再拉伸，
+    省下的横向宽度给「历史开奖·查奖」面板。
+    """
     root = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
     src = open(os.path.join(root, "gui", "main_window.py"), encoding="utf-8").read()
     assert "from utils.single_instance import acquire" in src
     assert "if not _ok:" in src and "sys.exit(0)" in src, "检测到重复实例必须退出"
-    assert 'stretch=(cid == "nums")' in src, "号码列吃剩余，否则日期列撑大留白"
+    block = src[src.index("def _build_draw_overview"):src.index("def _on_draw_cross_filter")]
+    assert "stretch=False" in block, "速览列宽贴合内容，不再号码后面一大片空白"
+    assert "stretch=(cid == \"nums\")" not in block, "旧拉伸设计不得残留"
+    assert "self._build_prize_query()" in src, "速览省下的宽度必须给查奖面板"

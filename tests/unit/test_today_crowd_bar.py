@@ -183,22 +183,21 @@ class TestIntegrationWiring:
         assert "self._bottom_frame.pack_propagate(False)" not in src
         assert "self.crowd_tree = ttk.Treeview" not in src, "右侧表已删"
 
-    def test_notice_bar_one_row_compact(self):
-        """JS-20261128-11：公告栏压成一行（标题+内容+按钮同排）。
+    def test_notice_bar_removed_not_duplicated(self):
+        """JS-20261201-08：开奖公告栏删除——与「各彩种最新开奖」完全重复。
 
-        实测量尺：最大化1082高时各区块请求合计1093，超出的11px把日志压成4.5行；
-        公告栏固定60px里内容只占一行，是唯一的富余——压到贴合内容约32px后
-        总请求≤1082，最大化不再压缩。"""
+        用户明确指出"有各彩最新开奖，开奖公告又是多余的了"。公告栏 UI 整块
+        删除；兼容方法保留为空操作（外部调用不崩），公告内容由开奖速览承担。
+        """
         src = _src()
-        block = src[src.index("self.notice_frame = tk.Frame"):src.index("# 日志区")]
-        assert "height=60" not in block, "公告栏不许再固定60px高"
-        assert "pack_propagate" not in block, "公告栏不再锁死布局"
-        assert "notice_row" in block, "标题/内容/按钮要放进同一行容器"
-        # pack 顺序决定空间分配：标题(左) → 按钮(右) → 内容(中间吃剩余)
-        title_pos = block.index("开奖公告")
-        btn_pos = block.index("notice_btn_frame")
-        text_pos = block.index("self.notice_text")
-        assert title_pos < btn_pos < text_pos, "顺序必须是 标题→按钮→内容，否则按钮被内容挤出窗口"
+        assert "self.notice_frame" not in src, "公告栏 UI 必须整块删除，不许重复展示"
+        assert "📢 开奖公告" not in src, "公告标题不许残留"
+        assert "def toggle_notice" in src, "兼容方法保留（外部调用不崩）"
+        assert "def update_notice" in src
+        assert "def _refresh_notice_from_data" in src, "速览/概览卡刷新入口保留"
+        block = src[src.index("def _refresh_notice_from_data"):
+                    src.index("def import_lottery_data")]
+        assert "update_notice(" not in block, "刷新入口不得再往已删除的公告栏写"
 
 
 class TestCrowdTicketCheck:

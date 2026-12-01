@@ -30,6 +30,37 @@ def test_groups_respect_seven_plus_two():
     assert set(all_grouped) == set(wt.WEB_TOOLS)
 
 
+def test_desktop_drawer_is_lottery_only():
+    """JS-20261201-08 工具分类整改：桌面抽屉只放彩票系统自己的工具。
+
+    用户明确要求："不是彩票系统的工具你也整合进去了，对应的东西就应该
+    在对应的地方"——系统/AI/知识/运维类只留控制台总入口，不混进彩票工具。
+    """
+    for gname, tools in wt.DESKTOP_LOTTERY_GROUPS:
+        assert 0 < len(tools) <= 9, "桌面组「%s」超过7±2" % gname
+        for name, route in tools:
+            assert route.startswith("/lottery") or route == "/prediction-tracker", \
+                "桌面抽屉混进非彩票工具：%s (%s)" % (name, route)
+    desktop_all = [r for _, g in wt.DESKTOP_LOTTERY_GROUPS for _, r in g]
+    non = {r for _, r in wt.NON_LOTTERY_TOOLS}
+    assert not (set(desktop_all) & non), "彩票工具与非彩票工具不得重叠"
+    # 25 个工具必须有归属：桌面彩票 or 非彩票控制台，不重不漏
+    assert set(desktop_all) | non == {r for _, r in wt.WEB_TOOLS}
+    assert len(desktop_all) + len(non) == len(wt.WEB_TOOLS)
+    assert wt.CONSOLE_ROUTE == "/control-center"
+
+
+def test_gui_drawer_renders_desktop_groups_not_all():
+    """GUI 抽屉按桌面彩票分组渲染，非彩票收进控制台入口。"""
+    src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
+    assert "for gname, tools in _wt.DESKTOP_LOTTERY_GROUPS:" in src, \
+        "抽屉必须按桌面彩票分组渲染"
+    assert "for gname, tools in _wt.WEB_TOOL_GROUPS:" not in src, \
+        "不许把全部25个工具(含非彩票)平铺进彩票窗口"
+    assert "NON_LOTTERY_TOOLS" in src and "CONSOLE_ROUTE" in src, \
+        "非彩票工具必须有控制台总入口"
+
+
 def test_routes_are_registered_in_server():
     """每条路由必须在服务器静态映射或路由表里真注册，不能是死链。"""
     srv = open(os.path.join(ROOT, "server", "handlers", "static.py"),
