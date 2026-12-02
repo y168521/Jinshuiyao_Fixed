@@ -336,6 +336,60 @@ def judge_my_ticket(lot, my_nums, actual_nums, rules=None):
                         r.get("status"), "无法判定")}
 
 
+def build_crowd_history_rows(tickets=None, load_draws=None):
+    """历史避撞单注列表（JS-20261202-01）：每注按日期倒序 + 核对结果。
+
+    用户问"历史记录哪里看"——数据其实一直在独立库里（每天生成都留档），
+    但界面只显示今天。这里把历史整理成可显示的行：
+      日期 / 彩种 / 号码 / 基准期 / 核对结果 / 核对期号 / 风险 / 形态
+    核对统一走 check_ticket（基准期之后才认、官方奖级、不编金额）。
+    纯函数、可无头单测；load_draws 可注入，方便测试不碰真实数据。
+    """
+    if tickets is None:
+        try:
+            from utils.crowd_ticket_store import load_tickets
+            tickets = load_tickets()
+        except Exception as e:
+            logger.warning("[避撞历史] 读库失败: %s", e)
+            return []
+    if load_draws is None:
+        from models.lottery_data import Data
+        load_draws = lambda lot: Data.load(lot) or []
+    try:
+        from utils.crowd_ticket_store import check_ticket
+    except Exception as e:
+        logger.warning("[避撞历史] 核对模块缺失: %s", e)
+        return []
+
+    out = []
+    for t in (tickets or []):
+        if not isinstance(t, dict):
+            continue
+        lot = str(t.get("lot", ""))
+        nums = str(t.get("nums", ""))
+        try:
+            r = check_ticket(t, load_draws(lot) or [])
+        except Exception as e:
+            logger.warning("[避撞历史] 单注核对失败(如实标无法判定): %s", e)
+            r = {"status": "无法判定", "period": "", "prize": None}
+        shape = t.get("shape") or {}
+        shape_text = " ".join("%s%s" % (k, v) for k, v in shape.items()
+                              if k in ("和值", "最大跳空", "最长连号"))
+        out.append({
+            "日期": str(t.get("date", "")),
+            "彩种": lot,
+            "号码": nums,
+            "基准期": str(t.get("base_period", "")),
+            "核对结果": r.get("status", "待开奖"),
+            "核对期号": str(r.get("period", "") or ""),
+            "奖金": str(r.get("prize") or ""),
+            "风险": str(t.get("risk", "")),
+            "形态": shape_text,
+        })
+    out.sort(key=lambda x: (x["日期"], x["彩种"]), reverse=True)
+    return out
+
+
 def _prize_text(p):
     """给一行预测算奖金参考文字。拿不到真实数据就说"待复盘"，不编。"""
     tier = p.get("prize_tier")
@@ -1681,6 +1735,9 @@ class App:
         # JS-20261128-01：今日附赠避撞号"打开就有"，不再等用户先点一次今日预测。
         # 纯本地组号、不联网、不写 predictions.json；慢一拍做，不拖慢窗口出现。
         self.root.after(500, self._auto_fill_today_crowd)
+        # JS-20261202-01：历史摘要打开就有（历史库里真实核对结果）
+        self.root.after(700, self._refresh_crowd_history_summary)
+        self.root.after(750, self._refresh_log_data_summary)
         # JS-20261201-03：定时自动刷新。首次延迟 60 秒跑（错开上面几件启动事），
         # 之后每 60 秒检查数据指纹，变了才重绘主表格/开奖速览/避撞面板。
         self._last_data_fingerprint = self._data_fingerprint()
@@ -1840,6 +1897,8 @@ class App:
             self._refresh_crowd_from_store()
             if hasattr(self, "_crowd_detail"):
                 self._refresh_notice_from_data()
+            self._refresh_crowd_history_summary()  # JS-20261202-01：历史摘要跟随数据变
+            self._refresh_log_data_summary()
             if changed:
                 self.log("数据已自动更新（%d条预测），界面已刷新"
                          % len(preds))
@@ -2313,6 +2372,16 @@ class App:
         tk.Label(bar_top, text="打开自动生成 · 不提高中奖率 · 只减少万一中奖后的分奖人数",
                  bg=T.BG_CARD, fg=T.INK_FAINT,
                  font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=10)
+        # JS-20261202-01：标题行右侧空白 → 历史记录入口 + 最近核对摘要。
+        # 用户问"历史记录哪里看"——数据一直留档，界面此前没入口。
+        self._crowd_history_label = tk.Label(
+            bar_top, text="", bg=T.BG_CARD, fg=T.TEXT_MUTED,
+            font=(T.FONT_FAMILY, 9), anchor='e')
+        self._crowd_history_label.pack(side=tk.RIGHT, padx=(6, 2))
+        tk.Button(bar_top, text="📜 历史记录", font=(T.FONT_FAMILY, 9),
+                  fg=T.GOLD, bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
+                  bd=0, padx=8, pady=2, cursor='hand2',
+                  command=self._show_crowd_history).pack(side=tk.RIGHT, padx=4)
         # JS-20261128-05：整行宽的明细区——每注一行「彩种 + 完整号码 + 风险 + 避撞理由」。
         # 右侧小表太窄会截断长号码，这里 1300px 宽保证号码一个不缺、理由看得见。
         self._crowd_detail = tk.Frame(self._crowd_bar, bg=T.BG_CARD)
@@ -2405,6 +2474,13 @@ class App:
         log_header.pack(fill=tk.X, padx=8, pady=(4, 0))
         tk.Label(log_header, text="系统日志", font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
+        # JS-20261202-01：日志标题右侧空白 → 数据健康摘要（真实条数/新鲜度），
+        # 与顶部概览卡不同维度：这里按彩种列出条数，点一下抓数据。
+        self._log_data_label = tk.Label(
+            log_header, text="", bg=T.BG_CARD, fg=T.TEXT_MUTED,
+            font=(T.FONT_FAMILY, 8), anchor='e', cursor='hand2')
+        self._log_data_label.pack(side=tk.RIGHT, padx=6)
+        self._log_data_label.bind('<Button-1>', lambda e: self.fetch_all())
 
         # JS-20261130-04：底部改成左右两栏——左侧日志固定4行（用户"用一般就行"），
         # 右侧「最新开奖速览」吃掉原来的大块空白（真实数据，不是摆设）。
@@ -2657,6 +2733,28 @@ class App:
         tk.Label(row2, text="如 01,05,12,18,25,33+08", font=(T.FONT_FAMILY, 8),
                  fg=T.INK_FAINT, bg=T.BG_CARD).pack(side=tk.LEFT, padx=4)
 
+        # JS-20261202-01：面板下方空白 → 最近开奖速查（7个彩种最新期号，
+        # 点一下就填好彩种+期号并查询，不用手打；数据来自本地真源）。
+        quick = tk.LabelFrame(host, text="最近开奖速查（点一下即查）",
+                              bg=T.BG_CARD, fg=T.GOLD,
+                              font=(T.FONT_FAMILY, 8), padx=4, pady=2)
+        quick.pack(fill=tk.X, padx=6, pady=(5, 0))
+        self._pq_quick_btns = []
+        for i, lot in enumerate(LOT_ALL or []):
+            try:
+                from models.lottery_data import Data
+                arr = Data.load(lot) or []
+                last = fmt_period(lot, arr[-1].get("period", "")) if arr else "暂无"
+            except Exception:
+                last = "暂无"
+            b = tk.Button(quick, text="%s %s" % (lot, last),
+                          font=(T.FONT_FAMILY, 8), fg=T.TEXT_PRIMARY,
+                          bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
+                          bd=0, padx=6, pady=2, cursor='hand2',
+                          command=lambda l=lot: self._pq_quick(l))
+            b.grid(row=i // 4, column=i % 4, sticky='w', padx=2, pady=1)
+            self._pq_quick_btns.append((b, lot))
+
         self._pq_result = tk.Label(
             host, text="", font=(T.FONT_FAMILY, 9), fg=T.TEXT_SECONDARY,
             bg=T.BG_CARD, anchor='nw', justify=tk.LEFT)
@@ -2684,6 +2782,15 @@ class App:
             return
         self._pq_wrap_len = wrap
         lbl.configure(wraplength=wrap)
+
+    def _pq_quick(self, lot):
+        """点「最近开奖速查」：选彩种、清期号（=最新一期）、立刻查询。"""
+        try:
+            self._pq_lot_var.set(lot)
+            self._pq_period_var.set("")   # 留空=最新一期，绝不编期号
+            self._pq_query()
+        except Exception as e:
+            self.log("速查失败：%s" % str(e)[:80], "WARNING")
 
     def _pq_load(self):
         """读当前彩种数据与规则（真源；失败如实返回异常）。"""
@@ -3473,6 +3580,99 @@ class App:
         except Exception as e:
             # JS-20261201：11-28 新增 UI 带进来的静默吞异常，降级显示但留痕
             logger.warning("[避撞明细] 渲染失败(降级继续): %s", e)
+
+    # ---- JS-20261202-01 日志标题行数据摘要（真实条数，点一下抓数据）------
+    def _refresh_log_data_summary(self):
+        lbl = getattr(self, "_log_data_label", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            from models.lottery_data import Data
+            parts = []
+            for lot in (LOT_ALL or [])[:7]:
+                n = len(Data.load(lot) or [])
+                parts.append("%s%d" % (lot[:2], n))
+            lbl.config(text="本地开奖库：" + " ｜ ".join(parts) + " · 点击抓取")
+        except Exception as e:
+            logger.warning("[日志数据摘要] 刷新失败: %s", e)
+
+    # ---- JS-20261202-01 避撞单注历史记录（用户问"历史记录哪里看"）--------
+    def _refresh_crowd_history_summary(self):
+        """避撞栏右侧摘要：历史总注数 + 已核对中了多少（真实数据，不摆设）。"""
+        lbl = getattr(self, "_crowd_history_label", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            rows = build_crowd_history_rows()
+            done = [r for r in rows if r["核对结果"] != "待开奖"]
+            wins = [r for r in rows if r["核对结果"].startswith("中")]
+            days = len(set(r["日期"] for r in rows))
+            txt = "历史 %d 天 %d 注 · 已核对 %d 注 · 中 %d 注" % (
+                days, len(rows), len(done), len(wins))
+            if wins:
+                w = wins[0]
+                txt += "（最近：%s %s %s）" % (w["日期"], w["彩种"], w["核对结果"])
+            lbl.config(text=txt, fg=ModernTheme.JADE if wins else ModernTheme.TEXT_MUTED)
+        except Exception as e:
+            logger.warning("[避撞历史] 摘要刷新失败: %s", e)
+
+    def _show_crowd_history(self):
+        """弹出历史记录窗：全部避撞单注 + 核对结果，双击行联动主表格。"""
+        T = ModernTheme
+        top = tk.Toplevel(self.root)
+        top.title("避撞单注 · 历史记录（含开奖核对）")
+        top.configure(bg=T.BG_DEEP)
+        top.minsize(1120, 0)   # 高度贴合内容，不强制拉伸留一大块空白
+        top.transient(self.root)
+        top.grab_set()
+        cols = ("日期", "彩种", "号码", "基准期", "核对结果", "核对期号", "风险", "形态")
+        tk.Label(top, text="每注按生成时最新开奖期作基准，只认之后开出的期核对；中奖按官方奖级，不编金额",
+                 bg=T.BG_DEEP, fg=T.TEXT_MUTED,
+                 font=(T.FONT_FAMILY, 9)).pack(fill=tk.X, padx=10, pady=(8, 4))
+        frame = tk.Frame(top, bg=T.BG_DEEP)
+        frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
+        tree = ttk.Treeview(frame, columns=cols, show='headings', height=12)
+        widths = (("日期", 90), ("彩种", 64), ("号码", 460), ("基准期", 80),
+                  ("核对结果", 92), ("核对期号", 80), ("风险", 46), ("形态", 220))
+        for cid, w in widths:
+            tree.heading(cid, text=cid)
+            tree.column(cid, width=w, anchor=tk.W, minwidth=40, stretch=False)
+        tree.tag_configure('mono', font=("Consolas", 9))
+        tree.tag_configure('win', foreground=T.JADE)
+        sb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=tree.yview)
+        xsb = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, command=tree.xview)
+        tree.configure(yscrollcommand=sb.set, xscrollcommand=xsb.set)
+        tree.grid(row=0, column=0, sticky='nsew')
+        sb.grid(row=0, column=1, sticky='ns')
+        xsb.grid(row=1, column=0, sticky='ew')
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+
+        def _fill():
+            for it in tree.get_children():
+                tree.delete(it)
+            rows = build_crowd_history_rows()
+            for r in rows:
+                tags = ('mono',) if r["核对结果"] == "待开奖" else \
+                       ('mono', 'win') if r["核对结果"].startswith("中") else ('mono',)
+                tree.insert("", tk.END, values=tuple(r[c] for c in cols), tags=tags)
+            tk.Label(top, text="共 %d 注（中奖 %d 注 · 待开奖 %d 注）" % (
+                len(rows), sum(1 for r in rows if r["核对结果"].startswith("中")),
+                sum(1 for r in rows if r["核对结果"] == "待开奖")),
+                bg=T.BG_DEEP, fg=T.TEXT_MUTED,
+                font=(T.FONT_FAMILY, 9)).pack(anchor='w', padx=10, pady=(2, 8))
+
+        def _on_row(event):
+            item = tree.identify_row(event.y)
+            if not item:
+                return
+            vals = tree.item(item, "values")
+            if vals and len(vals) > 1:
+                self._filter_table_by_lot(str(vals[1]), "避撞历史")
+
+        tree.bind('<Double-1>', _on_row)
+        _fill()
+        self.log("已打开避撞单注历史记录（含核对结果）")
 
     @staticmethod
     def _crowd_reason(rep, risk):
