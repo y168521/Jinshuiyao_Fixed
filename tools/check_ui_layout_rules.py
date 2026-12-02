@@ -46,21 +46,18 @@ SRC_PATH = os.path.join(_BASE, "gui", "main_window.py")
 STRETCH_COLS = {"nums", "matched", "date", "scheme", "prize"}
 
 
-def check_src(src):
-    """对一份 main_window.py 源码做静态检查，返回问题列表（空=放行）。"""
-    errs = []
+def _check_column_autofit(src, errs):
+    """规则 1+2：列宽/明细列数必须自适应窗口，不许写死。
 
-    # 规则 1：列宽按内容分配，且是可无头测试的纯函数 + 首次初始化 + 窗口变化重算
-    # 依据：Fluent 非固定画布 / Primer 列宽 min-max / Tkinter <Configure> 惯例
+    依据：Fluent 非固定画布 / Primer 列宽 min-max / Tkinter <Configure> 惯例；
+    微软 UX 清单「布局平衡 / 可用空间不留截断与大片空白」。
+    """
     if "def allocate_pred_column_widths(avail)" not in src:
         errs.append("列宽分配必须是可无头测试的纯函数 allocate_pred_column_widths")
     if "bind('<Configure>', self._auto_resize_pred_columns)" not in src:
         errs.append("列宽自适应必须绑父容器 <Configure>（放大/缩小都要重算）")
     if "after(80, self._auto_resize_pred_columns)" not in src:
         errs.append("首次布局后要手动调一次列宽（winfo_width 初始常为 1）")
-
-    # 规则 2：明细列数按可用宽度算，右侧空白变真实内容；不许写死 3 列
-    # 依据：微软 UX 清单「布局平衡 / 可用空间不留截断与大片空白」、Material 五问法
     if "def crowd_detail_cols" not in src:
         errs.append("避撞明细列数必须按容器宽度动态算 crowd_detail_cols")
     if "bind('<Configure>', self._relayout_crowd_detail)" not in src:
@@ -68,8 +65,12 @@ def check_src(src):
     if re.search(r"row=idx\s*//\s*3\s*,\s*column=idx\s*%\s*3", src):
         errs.append("明细不得再写死 3 列（2048 宽窗口右侧会空 700 多 px）")
 
-    # 规则 3：窄列定义宽 >= 内容需要（「组六复式」被切半字就是 60 < 76）
-    # 依据：微软 UX 清单「避免截断文本」、Primer「换行优先于截断」
+
+def _check_narrow_columns(src, errs):
+    """规则 3：窄列定义宽必须 >= 内容需要（「组六复式」被切半就是 60 < 76）。
+
+    依据：微软 UX 清单「避免截断文本」、Primer「换行优先于截断」。
+    """
     try:
         tree = ast.parse(src)
         cols = content = None
@@ -95,6 +96,17 @@ def check_src(src):
                                 % (cid, width, need))
     except Exception as e:
         errs.append("UI 布局规则 AST 解析失败（不许静默放行）：%s" % e)
+
+
+def check_src(src):
+    """对一份 main_window.py 源码做静态检查，返回问题列表（空=放行）。"""
+    errs = []
+
+    # 规则 1+2：列宽与明细列数自适应（抽成独立函数，避免本函数过长）
+    _check_column_autofit(src, errs)
+
+    # 规则 3：窄列定义宽 >= 内容需要（AST 部分抽成独立函数，避免本函数过长）
+    _check_narrow_columns(src, errs)
 
     # 规则 4：号码列封顶，别把某一列撑成 839px 巨列（用户明确否过）
     # 依据：Primer Explicit/Grow 带 max 约束；SAP 列宽上下限夹取

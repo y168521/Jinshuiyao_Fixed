@@ -1402,3 +1402,17 @@
   - 验证：新增 `test_z_crowd_qxc_layout.py` 15 项 + `test_z_ui_layout_rules.py` 3 项；改 `test_today_crowd_bar.py` 旧写死 3 列断言为动态断言；`test_layout_compact_1130.py` 3 项旧红（窄列被撑宽 / 号码列 1083px / 单调性）随新算法修绿；相关套件合计 119 passed；一致性 19 项 PASS；编译 OK；最终全量以干净环境 + 仓库外全新 basetemp 复跑确认。
   - 影响/回滚：改 gui/main_window.py、engines/crowd_avoid.py、tools/check_consistency.py、tests/unit/test_today_crowd_bar.py、tools/ai_guard_rules.md + 新增 tools/check_ui_layout_rules.py、两个 test_z_*.py；不改开奖/抓取/概率真值、不改选号逻辑、无删除。`git revert` 回滚。
   - 关联：JS-20261203-02/03（多收集多验证）、JS-20261130-15（能静态判定的做成闸门）、JS-20261130-14（自适应列宽）、JS-20261130-07~10（AI 可信地基）
+
+- **JS-20261203-06（2026-12-03）· 数据准确性修正（七乐彩判奖低3档）+ 引擎开关审计（6个摆设）+ 大脑去污**：
+  - 用户要求「整个项目查缺补漏、数据准确性、方法用了哪些/哪些没用、智能大脑学习使用都要完善」。
+  - **判奖规则全彩种对照官方**：双色球/大乐透/福彩3D/排列三/快乐8 均正确（大乐透已是 2026-01-31 起 7 奖级）；七星彩自带「近似、非连续3位可能漏判」说明；**只有七乐彩是硬错**——官方最低奖需中 4 个基本号，规则却写成「中1个=七等奖」，整体低 3 档。
+  - **修正**：config/lottery_prize_rules.json 七乐彩改为官方 7 档（7+0 / 6+1 / 6+0 / 5+1 / 5+0 / 4+1 / 4+0）；因开奖数据只存 7 个基本号、无特别号，含 +1 的档位永远判不到、落回低一档（保守不虚高），note 已写清边界与修正原因。
+  - **重算历史**：predictions.json 七乐彩 330 条已复盘记录全部重判，**286 条假中奖归位**；真实率 86.67% → **5.15%**（剩 12 条七等奖 ¥5、5 条五等奖 ¥50）。改前备份在 `金水谣数据/log/backup_qxc_fix_*`。
+  - **防复发**：新增 `tests/unit/test_z_prize_rules_official.py` 6 项（七乐彩最低档必须是 [[4,0]]、只中1个必判未中、中4个判七等奖¥5、其它彩种门槛、历史中奖率<20% 防再虚涨）；`test_z_crowd_history` 旧断言「中/六等奖¥10」正是被错误门槛带出来的假中奖，改为「未中奖」并补一条真实中奖正例。
+  - **引擎开关审计**：14 个开关里只有 6 个真被 prediction_service 读取（antikill / morph / killcheck / correlation / cold_tunnel / hurst），vote 与 hot_freq 是另外两条路；**trend / turning / missing / cycle / filter / risk 这 6 个只存了值、从没被读取，拨了不影响任何结果**。界面已给这 6 个加「（暂未生效）」，抽屉标题显示「6 个标了暂未生效：拨了不影响结果」。
+  - **大脑去污**：七乐彩三方案权重（原「智能融合」被假成绩抬到 0.368）重置为均匀 1/3，并记 `data_fix_notes`；其它彩种学习保留。993 次复盘的真实结论仍是「三套方案没拉开差距（0.23~0.38）」，所以不硬挑一个报号。
+  - **方法盘点（哪些在用/哪些没有）**：真参与选号 = 6 个生效开关 + 投票 + 热频(3D专用)；三套方案 = 默认方案 / 智能融合 / 参考方案；实验台 8 种网传方法（追热/追冷/重号/邻号/30期窗口/奇偶反转/大小反转/012路）**只在 tools/method_lab.py 验证过、未接入选号**（16 组全噪声，|z|≤2.238）；engines/ 其余多为同步/进化/健康等运维模块，不是选号方法。
+  - **代码健康**：本轮"新增超标"已清零（拆细 check_ui_layout_rules.py 与 crowd_avoid.py）；剩 `gui/main_window.py`(2614→3209 巨型 build_ui) 与 `tests/unit/test_today_crowd_bar.py`(136→141) 记为结构债挂账，不在数据修正轮强拆。
+  - 验证：相关 117 项绿 + 一致性 19 项 PASS + 编译 OK。
+  - 影响/回滚：改 config/lottery_prize_rules.json、gui/main_window.py、engines/crowd_avoid.py、tools/check_ui_layout_rules.py、tests/unit/test_z_crowd_history.py、tools/ai_guard_rules.md + 新增 test_z_prize_rules_official.py；数据动 predictions.json、brain_state.json（均有备份）。`git revert` + 备份回滚。
+  - 关联：JS-20261203-04/05（七乐彩"像漏了"）、JS-20261130-07~10（AI 可信地基）、JS-20261203-01（概率真源）

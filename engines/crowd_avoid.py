@@ -162,6 +162,37 @@ def check_crowd(lot, nums_str):
     return {"风险": level, "提示": tips, "形态": shape}
 
 
+def _gen_positional(rng, lot, rule, band, avoid_crowd):
+    """七星彩按位生成：6 位 0-9 可重复 + 1 位特别号。
+
+    JS-20261203-04：以前随机一注直接返回、绕过避撞筛选（200 个 seed 里 33 个报高风险）；
+    现在同样最多试 200 次（和值落常见区间、连号不超过 2），避不开就退化并如实说明。
+    """
+    lo, hi, k = rule["red"]
+    flo, fhi, _fk = rule["special_code"]
+    degraded = False
+    front = tail = None
+    for _ in range(200 if avoid_crowd else 1):
+        front = [rng.randint(lo, hi) for _ in range(k)]
+        tail = rng.randint(flo, fhi)
+        if avoid_crowd and band:
+            if not (band[0] <= sum(front) <= band[1]):
+                continue
+            if max_consecutive(front) >= 3:
+                continue
+        break
+    else:
+        degraded = True
+        front = [rng.randint(lo, hi) for _ in range(k)]
+        tail = rng.randint(flo, fhi)
+    nums = "".join(str(x) for x in front) + "+" + "%02d" % tail
+    report = check_crowd(lot, nums)
+    if degraded:
+        report["提示"].insert(0, "200 次没避开全部极端形态，已退化为随机一注（没骗你说优化成功）")
+        report["风险"] = "高"
+    return nums, report
+
+
 def gen_single(lot, avoid_crowd=True, seed=None):
     """按玩法规则单独组一注，返回 (号码串, 检查报告)。
 
@@ -176,37 +207,12 @@ def gen_single(lot, avoid_crowd=True, seed=None):
     positional = bool(rule.get("special_code")) and lot == "七星彩"
     pool = list(range(lo, hi + 1))
     band = SUM_BAND.get(lot)
-    tries, degraded = 0, False
-
     # 七星彩是"6位数字+1位特别号"，每一位独立 0-9（可重复），
-    # 不是从 0-9 里不重复抽 6 个。这里单独按位生成，避免拼成 '013489' 被当成 1 个数。
+    # 不是从 0-9 里不重复抽 6 个。按位生成逻辑抽到 _gen_positional，避免本函数过长。
     if positional:
-        # JS-20261203-04：这条分支以前「随机一注就直接 return」，完全绕过下面
-        # 200 次避撞筛选，实测 200 个 seed 里 33 个报「高」风险（其它彩种几乎不会）。
-        # 现在和其它彩种走同一套筛选：和值落常见区间、连号不超过 2，
-        # 最多试 200 次；避不开就退化并如实说明，不假装优化成功。
-        flo, fhi, _fk = rule["special_code"]
-        for _ in range(200 if avoid_crowd else 1):
-            tries += 1
-            front = [rng.randint(lo, hi) for _ in range(k)]
-            tail = rng.randint(flo, fhi)
-            if avoid_crowd and band:
-                if not (band[0] <= sum(front) <= band[1]):
-                    continue
-                if max_consecutive(front) >= 3:
-                    continue
-            break
-        else:
-            degraded = True
-            front = [rng.randint(lo, hi) for _ in range(k)]
-            tail = rng.randint(flo, fhi)
-        nums = "".join(str(x) for x in front) + "+" + "%02d" % tail
-        report = check_crowd(lot, nums)
-        if degraded:
-            report["提示"].insert(0, "200 次没避开全部极端形态，已退化为随机一注（没骗你说优化成功）")
-            report["风险"] = "高"
-        return nums, report
+        return _gen_positional(rng, lot, rule, band, avoid_crowd)
 
+    tries, degraded = 0, False
     for _ in range(200 if avoid_crowd else 1):
         tries += 1
         front = sorted(rng.sample(pool, k))

@@ -897,6 +897,14 @@ class App:
         "morph", "killcheck", "correlation", "cold_tunnel", "hurst", "vote", "hot_freq"
     ]
 
+    # JS-20261203-06：真正被 prediction_service 读取的开关。
+    # 其余 6 个（trend/turning/missing/cycle/filter/risk）只存了值、从没被读取，
+    # 拨了不影响任何结果——界面上必须标出来，不能让人以为调了参数。
+    ENGINE_EFFECTIVE = {
+        "antikill", "morph", "killcheck", "correlation",
+        "cold_tunnel", "hurst", "vote", "hot_freq",
+    }
+
     # ------------------------------------------------------------------
     # 初始化
     # ------------------------------------------------------------------
@@ -2326,6 +2334,8 @@ class App:
             row = i // 7
             col = i % 7
             eng_name = ENGINE_NAMES.get(eng, eng)
+            if eng not in self.ENGINE_EFFECTIVE:
+                eng_name += "（暂未生效）"
             cb = tk.Checkbutton(self._engine_inner, text=eng_name,
                                 font=(T.FONT_FAMILY, 9),
                                 variable=self.tc[eng], bg=T.BG_CARD,
@@ -2343,9 +2353,10 @@ class App:
         on = sum(1 for eng in self.ENGINE_LIST if self.tc.get(eng)
                  and self.tc[eng].get())
         arrow = "▼ 收起" if getattr(self, "_engine_drawer_open", False) else "▶ 展开"
+        inactive = len([e for e in self.ENGINE_LIST if e not in self.ENGINE_EFFECTIVE])
         self._engine_head.config(
-            text="引擎开关 %d/%d 开启   %s（高级设置，按需调整）"
-                 % (on, len(self.ENGINE_LIST), arrow))
+            text="引擎开关 %d/%d 开启   %s（%d 个标了暂未生效：拨了不影响结果）"
+                 % (on, len(self.ENGINE_LIST), arrow, inactive))
 
     def _toggle_engine_drawer(self):
         """一层抽屉：点标题展开/收起，绝不嵌套第二层；与工具箱互斥。"""
