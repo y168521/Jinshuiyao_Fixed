@@ -296,7 +296,10 @@ def test_main_record_with_permission_returns_zero(tmp_path, monkeypatch):
 def test_real_baseline_is_committed_and_clean():
     assert os.path.isfile(mod.BASELINE), "底账必须入库，不能只在临时区"
     d = mod.load_baseline()
-    assert d["schema"] == 1 and d["failures"]
+    # JS-20261203-03：13 项历史红全修好后底账合法清零（failures={}）；
+    # 旧断言要求 failures 非空会误报真绿。空=已清零，非空=存量记底账，
+    # 两种都合法；关键是 schema/总数/指纹格式正确。
+    assert d["schema"] == 1 and isinstance(d["failures"], dict)
     assert d.get("baseline_total_tests", 0) > 0
     for k, v in d["failures"].items():
         assert "::" in k, "每条必须有稳定指纹"

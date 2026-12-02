@@ -1890,8 +1890,8 @@ class App:
                     last = arr[-1]
                     sig.append((lot, str(last.get("period", "")),
                                 str(last.get("time", ""))))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("[数据指纹] 开奖数据读取失败(降级不计入指纹): %s", e)
         return tuple(sig)
 
     def _auto_refresh_all(self):
@@ -1992,8 +1992,8 @@ class App:
         style = ttk.Style()
         try:
             style.theme_use('clam')
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("[样式] clam主题不可用(用默认主题): %s", e)
         # 数字/号码用等宽字体（找不到 Consolas 时退回系统默认，仍是等宽优先）
         mono = ("Consolas", "Courier New", "monospace")
         ui = (T.FONT_FAMILY, 11)
@@ -4033,8 +4033,8 @@ class App:
                         arr = Data.load(lt)
                         if arr:
                             latest_periods[lt] = max(int(d.get("period", 0)) for d in arr)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning("[复盘] 彩种%s最新期读取失败(降级): %s", lt, e)
             for p in unrev:
                 processed += 1
                 if processed % 5 == 0:
@@ -4168,8 +4168,8 @@ if __name__ == '__main__':
         try:
             tk.Tk().withdraw()  # 隐藏根窗口，只弹提示
             messagebox.showinfo("金水谣助手", "助手已经在运行了，不要重复打开。\n%s\n\n如果确实需要开第二个，请先关闭已有的窗口。" % _why)
-        except Exception:
-            pass
+        except Exception as e:
+            print("[单实例] 提示窗显示失败(不影响退出): %s" % e)
         sys.exit(0)
     app = App()
     app.mainloop()
