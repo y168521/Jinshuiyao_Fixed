@@ -390,6 +390,20 @@ def build_crowd_history_rows(tickets=None, load_draws=None):
     return out
 
 
+def budget_reality_text(budget, lot="双色球", price=2):
+    """预算→注数→头奖仍不中的概率（JS-20261203-01，视频3.4数学事实）。
+
+    纯函数可单测；概率取全彩种真源，查不到返回 None（不编数字）。
+    """
+    from utils.jackpot_probability import jackpot_total
+    total = jackpot_total(lot)
+    if not total or budget < price:
+        return None
+    tickets = int(budget) // int(price)
+    not_win = (1.0 - 1.0 / total) ** tickets
+    return "≈%d注 · 头奖仍不中 %.4f%%" % (tickets, not_win * 100)
+
+
 def _prize_text(p):
     """给一行预测算奖金参考文字。拿不到真实数据就说"待复盘"，不编。"""
     tier = p.get("prize_tier")
@@ -1340,13 +1354,17 @@ class App:
     # 显示头奖概率
     # ------------------------------------------------------------------
     def show_prob(self, lot=None):
-        """显示各彩种头奖概率（薄委托，messagebox留在GUI层）"""
-        probs = _LOTTERY_PROBS
-        if lot and lot in probs:
-            messagebox.showinfo("头奖概率", f"{lot}: {probs[lot]}")
+        """显示头奖概率（JS-20261203-01：接全彩种真源，替换写死的错误表）。
+
+        旧版写死的概率字符串有 3 处错数（排列三/七乐彩/快乐8），
+        现在统一从 config.LOTTERY_RULES 算，红蓝玩法与 ProbabilityEngine
+        交叉一致；且明说"选号不改概率、历史不推断未来"。
+        """
+        from utils.jackpot_probability import format_prob, jackpot_total, all_lots_text
+        if lot and jackpot_total(lot):
+            messagebox.showinfo("头奖概率", format_prob(lot))
         else:
-            msg = "\n".join(f"{k}: {v}" for k, v in probs.items())
-            messagebox.showinfo("各彩种头奖概率", msg)
+            messagebox.showinfo("各彩种头奖概率", all_lots_text())
 
     # ------------------------------------------------------------------
     # 预测面板刷新
@@ -1738,6 +1756,7 @@ class App:
         # JS-20261202-01：历史摘要打开就有（历史库里真实核对结果）
         self.root.after(700, self._refresh_crowd_history_summary)
         self.root.after(750, self._refresh_log_data_summary)
+        self.root.after(800, self._refresh_budget_reality)
         # JS-20261201-03：定时自动刷新。首次延迟 60 秒跑（错开上面几件启动事），
         # 之后每 60 秒检查数据指纹，变了才重绘主表格/开奖速览/避撞面板。
         self._last_data_fingerprint = self._data_fingerprint()
@@ -2054,6 +2073,8 @@ class App:
         lot_combo = ttk.Combobox(row1, textvariable=self.lot_var, values=LOT_ALL,
                                  width=10, state='readonly', font=(T.FONT_FAMILY, 10))
         lot_combo.pack(side=tk.LEFT, padx=2)
+        # JS-20261203-01：换彩种→预算旁的概率提示跟着换（真源，不写死）
+        self.lot_var.trace_add('write', lambda *_: self._refresh_budget_reality())
         self._action_btns.append(lot_combo)
 
         tk.Label(row1, text="期号:", font=(T.FONT_FAMILY, 10),
@@ -2085,6 +2106,12 @@ class App:
 
         tk.Label(row1, text=f"元 (上限{MAX_BUDGET_LIMIT})", font=(T.FONT_FAMILY, 9),
                  fg=T.TEXT_MUTED, bg=T.BG_DEEP).pack(side=tk.LEFT, padx=(2, 8))
+        # JS-20261203-01：预算不再是干巴巴的限额——填完立刻显示能买多少注、
+        # 头奖仍不中的概率（复用概率真源，不改选号逻辑）。视频3.4的数学事实。
+        self._budget_prob_label = tk.Label(
+            row1, text="", font=(T.FONT_FAMILY, 8),
+            fg=T.TEXT_MUTED, bg=T.BG_DEEP, anchor='w')
+        self._budget_prob_label.pack(side=tk.LEFT, padx=(2, 8))
 
         prob_btn = tk.Button(row1, text="概率", font=(T.FONT_FAMILY, 9),
                              fg=T.TEXT_PRIMARY, bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
@@ -3203,9 +3230,24 @@ class App:
             self.max_budget = budget
             self.budget_entry_var.set(str(budget))
             self.log(f"预算已更新: {budget}元")
+            # JS-20261203-01：立刻显示这笔钱意味着多少注/头奖多 unlikely
+            self._refresh_budget_reality(budget)
         except (ValueError, TypeError):
             self.budget_entry_var.set(str(self.max_budget))
             self.log("预算输入无效，已恢复默认值", "WARNING")
+
+    def _refresh_budget_reality(self, budget=None):
+        """预算旁的诚实提示：能买几注、头奖仍不中多少（真源，不吓唬不诱导）。"""
+        lbl = getattr(self, "_budget_prob_label", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            lot = (self.lot_var.get() if hasattr(self, "lot_var") else "双色球")
+            txt = budget_reality_text(budget if budget is not None else self.max_budget,
+                                      lot=lot)
+            lbl.config(text=txt or "")
+        except Exception as e:
+            logger.warning("[预算提示] 刷新失败: %s", e)
 
     # ------------------------------------------------------------------
     # 走势图
