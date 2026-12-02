@@ -2572,7 +2572,38 @@ class App:
         # JS-20261130-05：1+1≥2——点开奖速览某彩种，主表格立刻筛出该彩种预测，
         # 开奖号与预测号对照看（不是各显示各的孤立面板）。
         self.draw_tree.bind('<Double-1>', self._on_draw_cross_filter)
+        # JS-20261202-02 整合：单击左栏开奖行→对奖台自动带入该彩种+期号
+        self.draw_tree.bind('<<TreeviewSelect>>', self._on_draw_select_for_prize)
         self._refresh_draw_overview()
+
+    def _on_draw_select_for_prize(self, event=None):
+        """左栏选中一期 → 右栏对奖台带入彩种/期号并显示该期奖级对照。
+
+        与双击筛主表格并存：单击=看这期奖级，双击=筛主表格对照预测，
+        两件事互不冲突（1+1≥2：左选期、右对奖、主表对照）。
+        """
+        try:
+            t = getattr(self, "draw_tree", None)
+            if t is None or not t.winfo_exists():
+                return
+            sel = t.selection()
+            if not sel:
+                return
+            vals = t.item(sel[0], "values")
+            if not vals or len(vals) < 2:
+                return
+            lot = str(vals[0])
+            period = str(vals[1]).strip()
+            # 期号显示可能带"第X期"格式，取纯数字部分给查找函数
+            import re
+            m = re.search(r'\d+', period)
+            if not m:
+                return
+            self._pq_lot_var.set(lot)
+            self._pq_period_var.set(m.group(0))
+            self._pq_query()
+        except Exception as e:
+            logger.warning("[对奖台] 左栏联动失败(不影响原功能): %s", e)
 
     def _on_draw_cross_filter(self, event):
         """点开奖速览→联动主表格筛选该彩种，实现『开奖↔预测』对照。"""
@@ -2684,38 +2715,48 @@ class App:
         self._draw_info_wrap = wrap
         lbl.configure(wraplength=wrap)
 
-    # ---- JS-20261201-08 历史开奖·查奖（补"查历史奖"功能缺口，吃掉速览右侧空白）----
+    # ---- JS-20261202-02 对奖台（与左侧开奖速览整合：左看号选期，右对奖）----
     def _build_prize_query(self):
-        """「历史开奖 · 查奖」面板：查任意一期开奖号码 + 官方奖级对照 +
-        自己的号码对一对。数据全走本地真源（Data.load + 规则 JSON），不编造。
+        """「对奖台」——只做左侧开奖表没有的事：官方奖级对照 + 号码核对。
+
+        JS-20261202-02 整合（用户指出两处功能重复）：
+          · 删除左侧已有的重复查询控件（彩种下拉/查询按钮/7 个彩种快捷按钮）——左栏表格已是同一份数据的查看入口，再做就是重复。
+          · 当前彩种+期号改由**点左侧任一行自动带入**（1+1≥2 联动）；
+            左侧只显示最近 N 期，如需更早期号，保留一个期号输入框兜底。
+          · 保留"我的号码对一对"——这是左侧完全没有的功能。
         """
         T = ModernTheme
         host = getattr(self, "_prize_query_host", None)
         if host is None:
             return
-        tk.Label(host, text="🔎 历史开奖 · 查奖（期号留空=最新一期）",
+        tk.Label(host, text="🎯 对奖台 · 奖级对照（点左侧开奖行自动带入）",
                  font=(T.FONT_FAMILY, 9, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(anchor='w', pady=(2, 3))
 
+        # 当前期上下文：由左侧选中行带入；不重复显示开奖号码（左侧表里有）
+        self._pq_context = tk.Label(
+            host, text="点左侧任一行 → 自动显示该期奖级对照",
+            font=(T.FONT_FAMILY, 9, 'bold'), fg=T.ICE, bg=T.BG_CARD,
+            anchor='w')
+        self._pq_context.pack(fill=tk.X, padx=6)
+
+        # 唯一保留的查询控件：左侧只显示最近 N 期，这里可输入更早的期号
         row1 = tk.Frame(host, bg=T.BG_CARD)
-        row1.pack(fill=tk.X, padx=6)
-        tk.Label(row1, text="彩种", font=(T.FONT_FAMILY, 9),
-                 fg=T.TEXT_SECONDARY, bg=T.BG_CARD).pack(side=tk.LEFT)
-        self._pq_lot_var = tk.StringVar(value=LOT_ALL[0] if LOT_ALL else "双色球")
-        ttk.Combobox(row1, textvariable=self._pq_lot_var, values=list(LOT_ALL),
-                     width=8, state='readonly',
-                     font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=(2, 8))
-        tk.Label(row1, text="期号", font=(T.FONT_FAMILY, 9),
-                 fg=T.TEXT_SECONDARY, bg=T.BG_CARD).pack(side=tk.LEFT)
+        row1.pack(fill=tk.X, padx=6, pady=(4, 0))
+        tk.Label(row1, text="查更早期号", font=(T.FONT_FAMILY, 8),
+                 fg=T.TEXT_MUTED, bg=T.BG_CARD).pack(side=tk.LEFT)
         self._pq_period_var = tk.StringVar()
         tk.Entry(row1, textvariable=self._pq_period_var, width=10,
                  font=(T.FONT_FAMILY, 9), bg=T.BG_INPUT, fg=T.TEXT_PRIMARY,
                  insertbackground=T.TEXT_PRIMARY, bd=0,
                  relief='flat').pack(side=tk.LEFT, padx=2)
-        tk.Button(row1, text="查开奖", font=(T.FONT_FAMILY, 9),
+        tk.Button(row1, text="定位", font=(T.FONT_FAMILY, 8),
                   fg=T.TEXT_PRIMARY, bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
-                  bd=0, padx=8, pady=2, cursor='hand2',
-                  command=self._pq_query).pack(side=tk.LEFT, padx=6)
+                  bd=0, padx=6, pady=2, cursor='hand2',
+                  command=self._pq_query).pack(side=tk.LEFT, padx=4)
+        tk.Label(row1, text="（留空=当前彩种最新一期）",
+                 font=(T.FONT_FAMILY, 8), fg=T.INK_FAINT,
+                 bg=T.BG_CARD).pack(side=tk.LEFT)
 
         row2 = tk.Frame(host, bg=T.BG_CARD)
         row2.pack(fill=tk.X, padx=6, pady=(4, 0))
@@ -2733,35 +2774,13 @@ class App:
         tk.Label(row2, text="如 01,05,12,18,25,33+08", font=(T.FONT_FAMILY, 8),
                  fg=T.INK_FAINT, bg=T.BG_CARD).pack(side=tk.LEFT, padx=4)
 
-        # JS-20261202-01：面板下方空白 → 最近开奖速查（7个彩种最新期号，
-        # 点一下就填好彩种+期号并查询，不用手打；数据来自本地真源）。
-        quick = tk.LabelFrame(host, text="最近开奖速查（点一下即查）",
-                              bg=T.BG_CARD, fg=T.GOLD,
-                              font=(T.FONT_FAMILY, 8), padx=4, pady=2)
-        quick.pack(fill=tk.X, padx=6, pady=(5, 0))
-        self._pq_quick_btns = []
-        for i, lot in enumerate(LOT_ALL or []):
-            try:
-                from models.lottery_data import Data
-                arr = Data.load(lot) or []
-                last = fmt_period(lot, arr[-1].get("period", "")) if arr else "暂无"
-            except Exception:
-                last = "暂无"
-            b = tk.Button(quick, text="%s %s" % (lot, last),
-                          font=(T.FONT_FAMILY, 8), fg=T.TEXT_PRIMARY,
-                          bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
-                          bd=0, padx=6, pady=2, cursor='hand2',
-                          command=lambda l=lot: self._pq_quick(l))
-            b.grid(row=i // 4, column=i % 4, sticky='w', padx=2, pady=1)
-            self._pq_quick_btns.append((b, lot))
-
+        self._pq_lot_var = tk.StringVar(value=LOT_ALL[0] if LOT_ALL else "双色球")
         self._pq_result = tk.Label(
             host, text="", font=(T.FONT_FAMILY, 9), fg=T.TEXT_SECONDARY,
             bg=T.BG_CARD, anchor='nw', justify=tk.LEFT)
         self._pq_result.pack(fill=tk.BOTH, expand=True, padx=6, pady=(6, 2))
         host.bind('<Configure>', self._pq_wrap)
-        # JS-20261201-08：打开窗口就自动查最新一期（与避撞单注"打开就有"同一
-        # 原则）——面板不许初始空一大块，最新开奖+奖级对照直接摆在用户眼前。
+        # 打开就有：默认显示双色球最新一期的奖级对照（不是重复号码表）
         self.root.after(500, self._pq_query)
 
     def _pq_wrap(self, event=None):
@@ -2783,39 +2802,46 @@ class App:
         self._pq_wrap_len = wrap
         lbl.configure(wraplength=wrap)
 
-    def _pq_quick(self, lot):
-        """点「最近开奖速查」：选彩种、清期号（=最新一期）、立刻查询。"""
-        try:
-            self._pq_lot_var.set(lot)
-            self._pq_period_var.set("")   # 留空=最新一期，绝不编期号
-            self._pq_query()
-        except Exception as e:
-            self.log("速查失败：%s" % str(e)[:80], "WARNING")
-
     def _pq_load(self):
-        """读当前彩种数据与规则（真源；失败如实返回异常）。"""
+        """读当前彩种数据与规则（真源；失败如实返回异常）。彩种由左侧带入。"""
         from models.lottery_data import Data
         from utils.lottery_prize import load_rules
         lot = self._pq_lot_var.get().strip()
         arr = Data.load(lot) or []
         return lot, arr, load_rules()
 
+    def _pq_set_context(self, lot, rec):
+        """更新当前期上下文（彩种/期号/日期，不重复显示开奖号码）。"""
+        lbl = getattr(self, "_pq_context", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        if rec is None:
+            lbl.config(text="未选中期号 · 点左侧任一开奖行")
+            return
+        lbl.config(text="当前：%s 第%s期（%s开奖）· 奖级对照如下"
+                   % (lot, fmt_period(lot, rec.get("period", "")),
+                      str(rec.get("time", "") or "—").strip()))
+
     def _pq_query(self):
-        """查某期开奖：显示开奖号码 + 官方奖级对照。"""
+        """显示当前期奖级对照（开奖号码在左侧表里，这里不重复显示）。"""
         try:
             lot, arr, rules = self._pq_load()
             rec = find_draw_record(arr, self._pq_period_var.get())
+            self._pq_set_context(lot, rec)
             if rec is None:
                 self._pq_result.config(
-                    text="查无此期（期号写法见左侧速览，如 2026137）",
+                    text="查无此期（期号写法见左侧开奖表，如 2026137）",
                     fg=ModernTheme.COPPER)
                 return
-            self._pq_result.config(text=format_prize_brief(lot, rec, rules),
+            # 只取奖级对照行——号码那行由左侧开奖表承担，避免两处重复
+            brief = format_prize_brief(lot, rec, rules) or ""
+            tiers = "\n".join(l for l in brief.splitlines() if l.startswith("奖级对照"))
+            self._pq_result.config(text=tiers or "奖级对照暂缺",
                                    fg=ModernTheme.TEXT_SECONDARY)
         except Exception as e:
             self._pq_result.config(text="查询失败：%s" % str(e)[:120],
                                    fg=ModernTheme.COPPER)
-            logger.warning("[查奖] 查询失败: %s", e)
+            logger.warning("[对奖台] 查询失败: %s", e)
 
     def _pq_judge(self):
         """拿"我的号码"对最近查询的那期开奖，按官方奖级判定。"""
@@ -2828,14 +2854,18 @@ class App:
                 return
             r = judge_my_ticket(lot, self._pq_my_var.get(),
                                 rec.get("nums", ""), rules=rules)
-            brief = format_prize_brief(lot, rec, rules)
+            self._pq_set_context(lot, rec)
+            brief = format_prize_brief(lot, rec, rules) or ""
+            tiers = "\n".join(l for l in brief.splitlines() if l.startswith("奖级对照"))
             if r is None:
-                self._pq_result.config(text=brief, fg=ModernTheme.TEXT_SECONDARY)
+                self._pq_result.config(text=tiers or "奖级对照暂缺",
+                                       fg=ModernTheme.TEXT_SECONDARY)
                 return
             color = ModernTheme.JADE if r.get("status") == "win" else \
                     ModernTheme.TEXT_SECONDARY
             self._pq_result.config(
-                text="%s\n\n对奖结果：%s" % (brief, r.get("msg")), fg=color)
+                text="%s\n\n对奖结果：%s" % (tiers or "奖级对照暂缺", r.get("msg")),
+                fg=color)
         except Exception as e:
             self._pq_result.config(text="对奖失败：%s" % str(e)[:120],
                                    fg=ModernTheme.COPPER)

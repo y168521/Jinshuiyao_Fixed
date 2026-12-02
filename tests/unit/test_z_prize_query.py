@@ -58,16 +58,40 @@ def test_judge_my_ticket_reuses_official_judge():
 
 
 def test_query_panel_is_wired_into_gui():
-    """面板必须真接进底部三栏：速览固定宽不再拉伸、查奖面板吃剩余宽度。"""
+    """面板必须真接进底部三栏：速览固定宽不再拉伸、对奖台吃剩余宽度。"""
     src = open(os.path.join(ROOT, "gui", "main_window.py"),
                encoding="utf-8").read()
     assert "def _build_prize_query" in src
     assert "self._build_prize_query()" in src, "面板必须真被调用，不做摆设"
     assert "stretch=False" in src, "速览列宽贴合内容，不再号码后面一大片空白"
     assert "self._prize_query_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)" \
-        in src, "查奖面板吃掉速览省下的横向空间"
+        in src, "对奖台吃掉速览省下的横向空间"
     # 查不到要如实提示，不许静默
     assert "查无此期" in src
+
+
+def test_draw_and_prize_are_integrated_not_duplicated():
+    """JS-20261202-02 整合：左看号选期、右对奖，不许两栏重复同一份数据。
+
+    用户截图指出"这两个功能重复了，为什么不整合"。梳理结论：
+      重复=彩种/期号/开奖号码/查开奖按钮（左表已有）
+      独有=奖级对照/我的号码对一对（只有右边有）
+    整合后右栏必须删掉重复的查询控件，改由点左行自动带入。
+    """
+    src = open(os.path.join(ROOT, "gui", "main_window.py"),
+               encoding="utf-8").read()
+    block = src[src.index("def _build_prize_query"):src.index("def _pq_wrap")]
+    assert "最近开奖速查" not in block, "7个速查按钮与左表完全重复，必须删"
+    assert "查开奖" not in block, "查开奖入口与左表重复，必须删"
+    assert "对奖台" in block and "奖级对照" in block, "右栏只留独有的对奖功能"
+    assert "查更早期号" in block, "左表只显示最近N期，更早期号入口是补充而非重复"
+    assert "点左侧开奖行自动带入" in block, "彩种/期号由左栏带入，不再单独下拉选"
+    # 联动必须真接线：单击左表行→对奖台带入
+    assert "def _on_draw_select_for_prize" in src
+    assert "self.draw_tree.bind('<<TreeviewSelect>>', self._on_draw_select_for_prize)" in src
+    # 结果区不许再把开奖号码显示一遍（左表已有）
+    query = src[src.index("def _pq_query"):src.index("def _pq_judge")]
+    assert "startswith(\"奖级对照\")" in query, "结果只显示奖级对照，不重复号码"
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

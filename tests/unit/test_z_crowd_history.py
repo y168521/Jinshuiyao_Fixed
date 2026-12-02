@@ -49,15 +49,13 @@ def test_history_callable_without_tickets():
 
 
 def test_history_wired_into_gui_and_empty_spaces_filled():
-    """历史入口/摘要/速查/日志摘要必须真接进 GUI，不是口头承诺。"""
+    """历史入口/摘要/日志摘要必须真接进 GUI，不是口头承诺。"""
     src = open(os.path.join(ROOT, "gui", "main_window.py"),
                encoding="utf-8").read()
     assert "def _show_crowd_history" in src and "📜 历史记录" in src, \
         "历史记录必须有可见入口"
     assert "def _refresh_crowd_history_summary" in src
     assert "self._refresh_crowd_history_summary()" in src, "摘要必须被调用"
-    assert "def _pq_quick" in src and "最近开奖速查" in src, \
-        "查奖面板下方空白必须填真实数据"
     assert "def _refresh_log_data_summary" in src and "本地开奖库" in src, \
         "日志标题右侧空白必须填真实条数"
     assert "check_ticket(t, load_draws(lot) or [])" in src, \
