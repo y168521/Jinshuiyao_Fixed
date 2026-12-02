@@ -82,10 +82,17 @@ class TestIntegrationWiring:
         assert 'font=("Consolas", 10)' in src, "底部明细号码等宽完整"
 
     def test_detail_font_readable(self):
-        """底部明细字号要大、行距要松，看得清。"""
+        """底部明细字号要大、行距要松，看得清。
+
+        JS-20261203-04：列数不再写死 3 列——实测 2048 宽窗口里 3 列每格
+        669px、内容只要 250px，右侧白白空出 700 多 px。改成按容器宽度动态
+        排 4~6 列（窗口窄自动收拢），字号/等宽字体的可读性要求不变。
+        """
         src = _src()
         render = src[src.index("def _render_crowd_bar"):src.index("def _show_crowd_popup")]
-        assert 'line.grid(row=idx // 3, column=idx % 3' in render, "明细3列并排省高度"
+        assert "ncol = crowd_detail_cols" in render, "明细按宽度动态排，不再写死3列"
+        assert "row=idx // ncol, column=idx % ncol" in render
+        assert 'line.grid(row=idx // 3, column=idx % 3' not in render
         assert 'font=("Consolas", 10)' in render, "号码字号10，避免超高压缩日志"
 
     def test_crowd_table_on_right_side(self):

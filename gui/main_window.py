@@ -58,14 +58,16 @@ PRED_TABLE_COLUMNS = (
     ("period", "期号", 100),
     ("lot", "彩种", 70),
     ("nums", "号码", 300),
-    ("type", "类型", 60),
+    # JS-20261203-04：60px 把「组六复式」4 个字切掉半边（用户截图反复指出
+    # 「有的空间压缩到没有了」）。窄列按最长内容给足，不再写死一个偏小的值。
+    ("type", "类型", 80),
     ("scheme", "方案", 90),
-    ("confidence", "SQI", 50),
-    ("hits", "命中", 50),
+    ("confidence", "SQI", 56),
+    ("hits", "命中", 56),
     # JS-20261130-12：命中的具体号码（预测号∩开奖号）。「命中」列只有个数，
     # 具体中哪几个要肉眼比对；挑成一列一眼可见。全中时较长，看不全就双击看详情。
     ("matched", "中号", 130),
-    ("coverage", "覆盖度", 60),
+    ("coverage", "覆盖度", 68),
     ("status", "状态", 70),
     # JS-20261006-01：此列原名「日期」却显示 date（=生成时间），国庆休市期间
     # 10-01 生成的号要到 10-05 才开奖，两者差 4 天，用户看到「日期不对」。
@@ -91,35 +93,57 @@ PRED_COL_MIN = {"nums": 220, "matched": 90, "date": 90,
 PRED_COL_WEIGHT = {"nums": 5, "matched": 2, "date": 2,
                    "scheme": 1, "prize": 1}
 
+# JS-20261203-04：每列「内容真正需要多宽」（含表头与单元格内边距，像素估算）。
+# 旧做法把剩余宽度全按权重分给 5 个长列，最大化窗口里 date/matched 被撑到
+# 243px 却只装 '2026-12-01' / '-'，而 type 只有 60px 把「组六复式」切半字
+# ——正是用户反复强调的「该压缩的不压缩，有的压缩到没有了」。
+# 现在先按内容给足，再按内容比例小幅分配剩余并设软上限；省下的横向空间
+# 不再让稀疏列虚胖，而是优先给号码列（快乐8 20 个号确实需要宽）。
+PRED_COL_CONTENT = {
+    "period": 96, "lot": 66, "nums": 420, "type": 76, "scheme": 84,
+    "confidence": 50, "hits": 50, "matched": 96, "coverage": 60,
+    "status": 64, "date": 96, "crowd": 76, "prize": 90,
+}
+
 
 def allocate_pred_column_widths(avail):
-    """纯函数：给定表格可用像素，算出每列该多宽（可无头量化测试）。
+    """纯函数：按「内容需要」分配列宽（JS-20261203-04，可无头量化测试）。
 
-    做法参考 pandastable.adjustColumnWidths() 的「按权重分配 + 设最小宽」，
-    以及 Tkinter <Configure> 动态列宽的通行写法（绑定父容器、初始化一次）。
-    规则：
-      ① 窄列（不在 STRETCH_COLS）永远用定义宽度，窗口再大也不撑出空隙；
-      ② 长内容列先保底（号码列绝不压到看不全），剩余按权重分；
-      ③ 窗口太窄装不下时，宁可让总和超出可用宽度、出横向滚动条，
-         也不压缩号码列（JS-20261128-03/05 铁律：长号码绝不截断）；
-      ④ 同一宽度输入必返回同一结果，供调用方做幂等判断，防 Configure 抖动。
+    旧做法把剩余宽度全按权重分给 5 个长列，最大化窗口里 date/matched 被撑到
+    243px 却只装 '2026-12-01' / '-'，而 type 只有 60px 把「组六复式」切半字。
+    新规则：
+      ① 窄列恒定 = 定义宽（JS-20261130-14 既定，窗口再大也不撑出空隙）；
+      ② 长列先按「内容需要」保底（PRED_COL_CONTENT，号码列要装快乐8 20 个号）；
+      ③ 剩余按权重分，但号码列封顶 780px（用户否过 839px 巨列），
+         超出的转给其它长列——既不让短内容列吃掉太多，也不留右侧空白；
+      ④ 窗口太窄装不下时宁可超出可用宽度出横向滚动条，也不压缩长号码
+         （JS-20261128-03/05 铁律）；
+      ⑤ 同一输入必返回同一结果（幂等），防 <Configure> 抖动。
     """
     cols = list(PRED_TABLE_COLUMNS)
     widths = {cid: w for cid, _, w in cols if cid not in STRETCH_COLS}
-    fixed_sum = sum(widths.values())
-    # 预留每列边框/内边距 + 纵向滚动条，避免算满后 ttk 再二次拉伸
-    spare = int(avail) - fixed_sum - 2 * len(cols) - 18
+    target = max(0, int(avail) - 2 * len(cols) - 18)
     stretch_ids = [cid for cid, _, _ in cols if cid in STRETCH_COLS]
-    mins = {cid: PRED_COL_MIN.get(cid, 70) for cid in stretch_ids}
-    if spare >= sum(mins.values()):
-        extra = spare - sum(mins.values())
-        wsum = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in stretch_ids)) or 1.0
-        for cid in stretch_ids:
-            widths[cid] = int(mins[cid] + extra * PRED_COL_WEIGHT.get(cid, 1) / wsum)
-    else:
-        # 窗口偏窄：只给保底，不硬压；由横向滚动条兜底
+    mins = {cid: max(PRED_COL_MIN.get(cid, 70), PRED_COL_CONTENT.get(cid, 70))
+            for cid in stretch_ids}
+    if sum(widths.values()) + sum(mins.values()) >= target:
         for cid in stretch_ids:
             widths[cid] = mins[cid]
+        return widths        # 窄窗口：横向滚动条兜底，绝不压缩内容
+    leftover = target - sum(widths.values()) - sum(mins.values())
+    wsum = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in stretch_ids)) or 1.0
+    for cid in stretch_ids:
+        widths[cid] = mins[cid] + int(leftover * PRED_COL_WEIGHT.get(cid, 1) / wsum)
+    NUMS_CAP = 780
+    if widths["nums"] > NUMS_CAP:
+        over = widths["nums"] - NUMS_CAP
+        widths["nums"] = NUMS_CAP
+        others = [cid for cid in stretch_ids if cid != "nums"]
+        w2 = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in others)) or 1.0
+        for cid in others:
+            widths[cid] += int(over * PRED_COL_WEIGHT.get(cid, 1) / w2)
+    # 取整误差补齐，保证列宽总和刚好贴合可用宽度（否则右侧留白 / 被 Tk 乱撑）
+    widths["nums"] += target - sum(widths.values())
     return widths
 
 
@@ -240,6 +264,128 @@ def build_today_crowd_rows(lots):
         except Exception:
             rows.append({"彩种": lot, "号码": "", "风险": "生成失败", "报告": {}})
     return rows
+
+
+def display_crowd_nums(lot, nums):
+    """避撞单注「显示用」号码（JS-20261203-04），不改生成/落库口径。
+
+    七星彩生成与落库是「6 位拼接+特别号」(696225+06)，这是 crowd_avoid
+    按位拆数算形态的内部格式；但界面、开奖速览、官方奖级判定都用 7 位
+    逗号格式。用户看到 696225+06 认不出是七星彩，还以为「漏了」。
+    这里只做显示归一，复用 store.normalize_nums + number_utils.format_display
+    （两处现成真源，不造第三套口径）；核对仍走 check_ticket 的归一兜底。
+    """
+    s = str(nums or "").strip()
+    if not s:
+        return ""
+    from utils.number_utils import format_display
+    from utils.crowd_ticket_store import normalize_nums
+    return format_display(lot, normalize_nums(lot, s))
+
+
+def build_brain_status_text(state):
+    """把智能大脑的真实学习状态写成一句人话（JS-20261203-05，纯函数可测）。
+
+    用户反馈「有的功能智能大脑好像都没用过」——核查发现后台其实一直在用：
+    brain_state.json 里累计复盘 981 次、7 个彩种策略权重、今天还在更新，
+    预测时传 brain=self.brain、复盘时 learn_from_review。但桌面窗口一个字
+    都看不到，用户自然以为没接上。这里只把状态显示出来：
+
+    边界（诚实铁律，绝不越线）：**只显示学习状态，不给选号建议、不改任何
+    选号逻辑**——显著性闸门至今 0 条规律通过（JS-20261130-07~10），
+    让 AI 提打法建议只会学到噪声。数据全来自 brain_state.json，不编。
+    """
+    if not isinstance(state, dict):
+        return "大脑：暂无学习数据"
+    try:
+        n = int(state.get("total_reviews") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    weights = state.get("strategy_weights") or {}
+    updated = str(state.get("last_updated") or "").strip()
+    if not n:
+        return "大脑：尚未复盘学习"
+    txt = "大脑已学 %d 次复盘 · %d 个彩种" % (n, len(weights))
+    if updated:
+        txt += " · 最近 %s" % updated[:16]
+    return txt
+
+
+def next_draw_text(lot, today=None):
+    """人话：这个彩种下次什么时候开奖（JS-20261203-04）。
+
+    用户问「七星彩是不是漏了」——按开奖日其实一注没丢，界面却没说原因。
+    写清「周五 12-04」比堆技术解释管用；daily 玩法写「每天开奖」。
+    """
+    import datetime
+    from config import LOTTERY_RULES
+    rule = (LOTTERY_RULES or {}).get(lot)
+    if not rule:
+        return ""
+    draw = rule.get("draw_days")
+    if draw == "daily":
+        return "每天开奖"
+    if not isinstance(draw, list) or not draw:
+        return ""
+    d = today or datetime.date.today()
+    names = "一二三四五六日"
+    for i in range(1, 8):
+        nd = d + datetime.timedelta(days=i)
+        if nd.weekday() in draw:
+            return "周%s %s" % (names[nd.weekday()], nd.strftime("%m-%d"))
+    return ""
+
+
+def build_other_lot_archive_rows(today_rows=None, tickets=None):
+    """今日没开奖的彩种，把最近一注「真实留档」列出来（JS-20261203-04）。
+
+    按开奖日核对，七星彩一注都没丢（周二/五/日开奖，周四本就不出），但
+    界面只列今日彩种又不说原因，看着就像漏了。这里从独立避撞库里如实取
+    其余彩种最近一注：不编数据、不生成新注、不写库；中不中点「历史记录」
+    看完整官方奖级核对。附带把避撞明细区右侧那片空白变成真实信息。
+    """
+    if tickets is None:
+        from utils.crowd_ticket_store import load_tickets
+        tickets = load_tickets()
+    today_lots = {str(r.get("彩种", "")).strip() for r in (today_rows or [])}
+    latest = {}
+    for t in tickets or []:
+        if not isinstance(t, dict):
+            continue
+        lot = str(t.get("lot", "")).strip()
+        if not lot or lot in today_lots:
+            continue
+        d = str(t.get("date", ""))
+        if lot not in latest or d > str(latest[lot].get("date", "")):
+            latest[lot] = t
+    from config import LOTTERY_RULES
+    out = []
+    for lot in (LOTTERY_RULES or {}):
+        t = latest.get(lot)
+        if not t:
+            continue
+        out.append({
+            "彩种": lot,
+            "号码": display_crowd_nums(lot, t.get("nums", "")),
+            "风险": str(t.get("risk", "-") or "-"),
+            "留档日期": str(t.get("date", "")),
+            "下次开奖": next_draw_text(lot),
+        })
+    return out
+
+
+def crowd_detail_cols(avail_width, min_cell=420, max_cols=6):
+    """避撞明细按可用宽度算「排几列」（JS-20261203-04，纯函数可无头测）。
+
+    实测 2048 宽窗口里明细容器 2008px，旧写死 3 列 → 每格 669px，
+    每注内容只要 ~250px，右侧凭空空出 700 多 px（用户反复说「空一大片」）。
+    按每注至少需要 420px 算列数，窗口越宽排得越满、越窄自动收成 1~2 列；
+    留档行和今日注一起参与排列，不另起一行浪费高度。
+    """
+    avail = int(avail_width or 0)
+    if avail <= 0:
+        return 3                       # 控件还没映射时的兜底
+    return max(1, min(max_cols, avail // max(1, min_cell)))
 
 
 def draw_rows_for_height(host_h, row_h=20, header_h=52, lot_count=6, max_per_lot=6):
@@ -378,7 +524,8 @@ def build_crowd_history_rows(tickets=None, load_draws=None):
         out.append({
             "日期": str(t.get("date", "")),
             "彩种": lot,
-            "号码": nums,
+            # JS-20261203-04：七星彩显示成 7 位逗号官方格式，别再显示 696225+06
+            "号码": display_crowd_nums(lot, nums),
             "基准期": str(t.get("base_period", "")),
             "核对结果": r.get("status", "待开奖"),
             "核对期号": str(r.get("period", "") or ""),
@@ -1757,6 +1904,8 @@ class App:
         self.root.after(700, self._refresh_crowd_history_summary)
         self.root.after(750, self._refresh_log_data_summary)
         self.root.after(800, self._refresh_budget_reality)
+        # JS-20261203-05：大脑学习状态打开就有（真实复盘次数，不摆设）
+        self.root.after(850, self._refresh_brain_status)
         # JS-20261201-03：定时自动刷新。首次延迟 60 秒跑（错开上面几件启动事），
         # 之后每 60 秒检查数据指纹，变了才重绘主表格/开奖速览/避撞面板。
         self._last_data_fingerprint = self._data_fingerprint()
@@ -1917,6 +2066,7 @@ class App:
             if hasattr(self, "_crowd_detail"):
                 self._refresh_notice_from_data()
             self._refresh_crowd_history_summary()  # JS-20261202-01：历史摘要跟随数据变
+            self._refresh_brain_status()           # JS-20261203-05：大脑学习状态跟随复盘变
             self._refresh_log_data_summary()
             if changed:
                 self.log("数据已自动更新（%d条预测），界面已刷新"
@@ -2396,7 +2546,10 @@ class App:
         bar_top.pack(fill=tk.X, padx=12, pady=(6, 0))
         tk.Label(bar_top, text="今日附赠 · 避撞单注", bg=T.BG_CARD, fg=T.GOLD,
                  font=(T.FONT_FAMILY, 10, 'bold')).pack(side=tk.LEFT)
-        tk.Label(bar_top, text="打开自动生成 · 不提高中奖率 · 只减少万一中奖后的分奖人数",
+        # JS-20261203-04：用户问「避撞单注是不是漏了七星彩」——按开奖日其实
+        # 一注没丢，但界面不说原因就看着像漏。写清各彩种开奖日，一眼自明。
+        tk.Label(bar_top,
+                 text="今日只列开奖彩种 · 七星彩周二/五/日、大乐透周一/三/六、七乐彩周一/三/五 · 其余见下方留档 · 不提高中奖率",
                  bg=T.BG_CARD, fg=T.INK_FAINT,
                  font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=10)
         # JS-20261202-01：标题行右侧空白 → 历史记录入口 + 最近核对摘要。
@@ -2409,10 +2562,21 @@ class App:
                   fg=T.GOLD, bg=T.BG_HOVER, activebackground=T.BG_ACTIVE,
                   bd=0, padx=8, pady=2, cursor='hand2',
                   command=self._show_crowd_history).pack(side=tk.RIGHT, padx=4)
+        # JS-20261203-05：用户「智能大脑好像都没用过」——后台一直在学（981次
+        # 复盘、7个彩种权重），窗口却一个字看不到。这里显示真实学习状态，
+        # 点一下去控制台看大脑日报；只展示，绝不给选号建议。
+        self._brain_status_label = tk.Label(
+            bar_top, text="大脑：读取中", bg=T.BG_CARD, fg=T.JADE,
+            font=(T.FONT_FAMILY, 9), anchor='e', cursor='hand2')
+        self._brain_status_label.pack(side=tk.RIGHT, padx=(6, 2))
+        self._brain_status_label.bind(
+            '<Button-1>', lambda e: self._open_brain_console())
         # JS-20261128-05：整行宽的明细区——每注一行「彩种 + 完整号码 + 风险 + 避撞理由」。
         # 右侧小表太窄会截断长号码，这里 1300px 宽保证号码一个不缺、理由看得见。
         self._crowd_detail = tk.Frame(self._crowd_bar, bg=T.BG_CARD)
         self._crowd_detail.pack(fill=tk.BOTH, expand=True, padx=12, pady=(4, 6))
+        # JS-20261203-04：窗口尺寸变化只重排列数，把右侧空白持续变成内容
+        self._crowd_detail.bind('<Configure>', self._relayout_crowd_detail)
 
         self.tree.grid(row=0, column=0, sticky='nsew')
         tree_scroll.grid(row=0, column=1, sticky='ns')
@@ -3595,7 +3759,7 @@ class App:
         except Exception:
             return "待开奖"
 
-    def _render_crowd_bar(self, rows):
+    def _render_crowd_bar(self, rows, include_archive=True):
         """今日避撞单注统一写进底部整行明细（JS-20261130-04）。
 
         右侧重复的避撞表已删——用户指出"表格下方已有明细，右侧再做一表多余，
@@ -3618,40 +3782,108 @@ class App:
                     tk.Label(self._crowd_detail, text="今日无开奖彩种，暂无避撞单注",
                              bg=T.BG_CARD, fg=T.INK_FAINT,
                              font=(T.FONT_FAMILY, 9)).pack(anchor='w')
-                # 3列并排（5注→2行），每列给足宽度，号码不再截断
-                for idx, (r, check_text) in enumerate(zip(rows, check_texts)):
+                # JS-20261203-04：今日注 + 其余彩种「最近留档」合并铺满 3 列。
+                # 右侧原本空一大片（用户反复说「该压缩的不压缩」），现在放真实
+                # 留档；留档行颜色淡一档并标日期/下次开奖，不冒充今日新注。
+                # 弹窗只出「当前选中彩种」一注时，别把今日面板替换成留档清单
+                archive = (build_other_lot_archive_rows(rows)
+                           if include_archive else [])
+                render_items = [(r, False) for r in rows]
+                render_items.extend((a, True) for a in archive)
+                ncol = crowd_detail_cols(max(self._crowd_detail.winfo_width(),
+                                             self._crowd_bar.winfo_width()))
+                self._crowd_detail_cols = ncol
+                for idx, (r, is_archive) in enumerate(render_items):
                     lot = str(r.get("彩种", ""))
                     nums = str(r.get("号码", "")) or "生成失败"
                     risk = str(r.get("风险", "-"))
-                    rep = r.get("报告", {}) or {}
-                    reason = self._crowd_reason(rep, risk)
                     line = tk.Frame(self._crowd_detail, bg=T.BG_CARD, cursor='hand2')
-                    line.grid(row=idx // 3, column=idx % 3, sticky='w',
+                    line.grid(row=idx // ncol, column=idx % ncol, sticky='w',
                               padx=(0, 16), pady=1)
                     # 1+1≥2：点避撞注→主表格筛该彩种，避撞号与预测号对照
                     line.bind('<Button-1>',
                               lambda e, l=lot: self._filter_table_by_lot(l))
                     risk_color = {"高": T.COPPER, "中": T.GOLD,
                                   "低": T.JADE}.get(risk, T.INK_DIM)
-                    tk.Label(line, text=lot, bg=T.BG_CARD, fg=T.GOLD,
+                    fg_lot = T.TEXT_MUTED if is_archive else T.GOLD
+                    fg_num = T.TEXT_MUTED if is_archive else T.ICE
+                    # 号码统一按官方格式显示（七星彩 7 位逗号），不截长号
+                    shown = (display_crowd_nums(lot, nums)
+                             if nums != "生成失败" else nums)
+                    tk.Label(line, text=lot, bg=T.BG_CARD, fg=fg_lot,
                              font=(T.FONT_FAMILY, 10, 'bold'), width=8,
                              anchor='w').pack(side=tk.LEFT)
-                    tk.Label(line, text=nums, bg=T.BG_CARD, fg=T.ICE,
+                    tk.Label(line, text=shown, bg=T.BG_CARD, fg=fg_num,
                              font=("Consolas", 10), anchor='w').pack(side=tk.LEFT)
-                    tk.Label(line, text=" " + risk, bg=T.BG_CARD, fg=risk_color,
-                             font=(T.FONT_FAMILY, 9), anchor='w').pack(side=tk.LEFT)
-                    tk.Label(line, text=" · " + reason[:12], bg=T.BG_CARD,
-                             fg=T.INK_DIM, font=(T.FONT_FAMILY, 8),
-                             anchor='w').pack(side=tk.LEFT)
-                    if check_text != "待开奖":
-                        tk.Label(line, text=" ｜" + check_text, bg=T.BG_CARD,
-                                 fg=T.JADE if check_text.startswith("中") else T.TEXT_MUTED,
-                                 font=(T.FONT_FAMILY, 8), anchor='w').pack(side=tk.LEFT)
-                for c in range(3):
-                    self._crowd_detail.columnconfigure(c, weight=1)
+                    if is_archive:
+                        tk.Label(line, text=" 留档%s · 下次%s" % (
+                            r.get("留档日期", ""), r.get("下次开奖", "")),
+                            bg=T.BG_CARD, fg=T.INK_DIM,
+                            font=(T.FONT_FAMILY, 8), anchor='w').pack(side=tk.LEFT)
+                    else:
+                        rep = r.get("报告", {}) or {}
+                        reason = self._crowd_reason(rep, risk)
+                        tk.Label(line, text=" " + risk, bg=T.BG_CARD, fg=risk_color,
+                                 font=(T.FONT_FAMILY, 9), anchor='w').pack(side=tk.LEFT)
+                        tk.Label(line, text=" · " + reason[:12], bg=T.BG_CARD,
+                                 fg=T.INK_DIM, font=(T.FONT_FAMILY, 8),
+                                 anchor='w').pack(side=tk.LEFT)
+                        check_text = (check_texts[idx]
+                                      if idx < len(check_texts) else "待开奖")
+                        if check_text != "待开奖":
+                            tk.Label(line, text=" ｜" + check_text, bg=T.BG_CARD,
+                                     fg=T.JADE if check_text.startswith("中") else T.TEXT_MUTED,
+                                     font=(T.FONT_FAMILY, 8), anchor='w').pack(side=tk.LEFT)
+                for c in range(8):
+                    self._crowd_detail.columnconfigure(
+                        c, weight=1 if c < ncol else 0)
         except Exception as e:
             # JS-20261201：11-28 新增 UI 带进来的静默吞异常，降级显示但留痕
             logger.warning("[避撞明细] 渲染失败(降级继续): %s", e)
+
+    def _relayout_crowd_detail(self, event=None):
+        """窗口拉宽/缩窄时只重排避撞明细的列数（JS-20261203-04）。
+
+        不重建控件、不重读库；列数没变就直接返回（幂等），避免 <Configure>
+        自己触发自己。旧的列权重一并清掉，否则缩窄后残留空列又留一片白。
+        """
+        detail = getattr(self, "_crowd_detail", None)
+        if detail is None or not detail.winfo_exists():
+            return
+        try:
+            width = (event.width if event is not None
+                     and getattr(event, "width", 0) > 1
+                     else detail.winfo_width())
+            ncol = crowd_detail_cols(width)
+            if ncol == getattr(self, "_crowd_detail_cols", None):
+                return
+            self._crowd_detail_cols = ncol
+            lines = [w for w in detail.winfo_children()
+                     if isinstance(w, tk.Frame)]
+            for i, line in enumerate(lines):
+                line.grid(row=i // ncol, column=i % ncol, sticky='w',
+                          padx=(0, 16), pady=1)
+            for c in range(8):
+                detail.columnconfigure(c, weight=1 if c < ncol else 0)
+        except Exception as e:
+            logger.warning("[避撞明细] 重排列数失败(保留原布局): %s", e)
+
+    def _open_brain_console(self):
+        """点大脑状态 → 控制台看大脑日报/AI 用量（单一真源取路由）。"""
+        from utils.web_tools import CONSOLE_ROUTE
+        self._open_web_tool(CONSOLE_ROUTE, "系统·AI·运维控制台")
+
+    def _refresh_brain_status(self):
+        """把脑状态刷成真实数字（只读 self.brain.state，不编、不改选号）。"""
+        lbl = getattr(self, "_brain_status_label", None)
+        if lbl is None or not lbl.winfo_exists():
+            return
+        try:
+            brain = getattr(self, "brain", None)
+            state = getattr(brain, "state", None) if brain is not None else None
+            lbl.config(text=build_brain_status_text(state))
+        except Exception as e:
+            logger.warning("[大脑状态] 刷新失败(保留旧值): %s", e)
 
     # ---- JS-20261202-01 日志标题行数据摘要（真实条数，点一下抓数据）------
     def _refresh_log_data_summary(self):
@@ -3784,7 +4016,9 @@ class App:
 
             body = tk.Frame(dlg, bg=ModernTheme.BG_CARD)
             body.pack(fill=tk.BOTH, expand=True, padx=16, pady=4)
-            tk.Label(body, text=nums, bg=ModernTheme.BG_CARD,
+            # JS-20261203-04：七星彩弹窗也显示 7 位逗号官方格式，复制出去能直接对奖
+            shown = display_crowd_nums(lot, nums)
+            tk.Label(body, text=shown, bg=ModernTheme.BG_CARD,
                      fg=ModernTheme.ICE, font=("Consolas", 18, 'bold')).pack(
                          anchor='w', padx=14, pady=(10, 4))
             lv = rep.get("风险", "-")
@@ -3817,13 +4051,14 @@ class App:
 
             foot = tk.Frame(dlg, bg=ModernTheme.DEEP)
             foot.pack(fill=tk.X, padx=16, pady=(4, 14))
-            self._mk_button(foot, "复制号码", lambda: self._copy_text(nums),
+            self._mk_button(foot, "复制号码", lambda: self._copy_text(shown),
                             primary=True, register=False)
             self._mk_button(foot, "关闭", dlg.destroy, primary=False, register=False)
-            # 主界面那块面板也同步显示，两处不脱节
+            # 主界面那块面板也同步显示，两处不脱节（弹窗场景不追加留档清单）
             self._render_crowd_bar([{"彩种": lot, "号码": nums,
-                                     "风险": rep.get("风险", "-")}])
-            self.log("已生成避撞单注：%s（%s，不提高中奖率）" % (nums, rep.get("风险", "")), "INFO")
+                                     "风险": rep.get("风险", "-")}],
+                                   include_archive=False)
+            self.log("已生成避撞单注：%s（%s，不提高中奖率）" % (shown, rep.get("风险", "")), "INFO")
         except Exception as e:
             self.log("避撞单注失败：%s" % str(e)[:200], "ERROR")
 

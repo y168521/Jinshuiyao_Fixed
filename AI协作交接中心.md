@@ -1391,3 +1391,14 @@
   - 验证：相关测试 22+18+3 项全绿、一致性18项PASS；编译OK。
   - 影响/回滚：改 gui/main_window.py、tests/unit/test_z_ratchet.py、两个前端HTML + 新增 tools/method_lab.py、tests/unit/test_z_honest_boundary.py、实验报告；不改选号/抓取/数据真值、无删除。`git revert` 回滚，检查点 1203_0627 可单文件恢复。
   - 关联：JS-20261203-01（蓝球验证）、JS-20261130-07~10（显著性闸门）
+
+- **JS-20261203-04/05（2026-12-03）· 七星彩「像漏了」查清 + 空间该压不压根治 + 外部规范变闸门 + 大脑可见性**：
+  - 用户连续反馈：①「避撞单注好像漏了七星彩」；②「该压缩的空间不压缩，有的空间压缩到没有了，强调了很多次了」；③「收集的东西不够全面，UI 窗口的布局应该很完善」；④「整合的东西好像也不是很完善，有的功能智能大脑好像都没用过」。
+  - **先核真值，不凭观感补数据**：七星彩周二/五/日开奖，当天周四，`get_today_lots()` 只列当日开奖的 4 个彩种；库里 `2026-12-01`（周二）已有 `696225+06`，历史核对正常 —— **按开奖日一注没丢**。查出的三处「看着像漏了」真因：界面没说明「今日只列开奖彩种」；`gen_single("七星彩")` 的 positional 分支随机一注直接 return、完全绕过避撞筛选；内部 `6位拼接+特别号` 与全系统 7 位逗号官方显示/对奖口径不一致（实测 `judge_prize` 对 `330010+07` 返回 not_applicable）。
+  - **04 修复**：①避撞栏标题写明各彩种开奖日 +「今日只列开奖彩种」，新增 `build_other_lot_archive_rows()` 把其余彩种**真实留档**（留档日期 + 下次开奖）铺进明细，绝不编数据；②positional 分支也走最多 200 次避撞筛选（和值带 + 连号<3），失败如实退化并标高风险（「200 次没避开全部极端形态，已退化为随机一注（没骗你说优化成功）」）；③`display_crowd_nums()` 复用 `normalize_nums()` + `format_display()`，显示/复制/历史统一 `06,09,06,02,02,05,06`，生成/落库口径不动。
+  - **布局用真实窗口像素测**（PrintWindow 按 PID 抓，2048×1112；避撞明细容器 2008px 但内容只请求约 1276px，右侧空 700+；「类型」列 60px 把「组六复式」切半）：①类型列 60→80；②重写 `allocate_pred_column_widths()` —— 窄列恒定贴内容、长列先保底再按权重吃剩余、`NUMS_CAP=780` 防巨列、取整误差补 nums，宽窗口短列不再虚胖；③`crowd_detail_cols()` 按可用宽度算 1~6 列 + 绑 `<Configure>` 的 `_relayout_crowd_detail()` 幂等重排，宽窗口填满、窄窗口收拢，旧写死 3 列禁止回来。
+  - **05 把外部调研变成闸门**（不再「发现问题→就地修」）：多源检索 Microsoft Fluent Layout / Windows 桌面 UX 清单 / GitHub Primer Data table / SAP Fiori Table Column Widths / Material 3 Breakpoints / NN/g Progressive Disclosure / Few·Tufte 数据墨水比 / Tkinter `<Configure>` 社区实践 → 新增 `tools/check_ui_layout_rules.py`，注册 `check_consistency.py` 第 19 项「UI布局规则一致性」；8 类静态判据含自适应列宽与绑定、动态列数不写死、列定义不小于内容需要、NUMS_CAP、pack 展开策略、开奖日说明、高频按钮常驻、大脑状态。`test_z_ui_layout_rules.py` 证明闸门有效（真实源码放行 / 坏源码逐条被拦 / 语法坏掉报 AST 失败）。
+  - **智能大脑「没用过」是误会但确实缺可见性**：`brain_state.json` 的 `total_reviews=981`、7 个彩种策略权重，预测传 `brain=self.brain`、复盘走 `learn_from_review` —— 后台一直在学，桌面没有状态。新增 `build_brain_status_text()` 状态标签（「大脑已学 N 次复盘 · N 个彩种 · 最近…」）、点击跳系统·AI·运维控制台、启动 850ms + 复盘后刷新。**边界**：只显示真实学习状态，绝不因显著性闸门 0 条通过就让 AI 给选号建议（沿用 JS-20261130-07~10）。
+  - 验证：新增 `test_z_crowd_qxc_layout.py` 15 项 + `test_z_ui_layout_rules.py` 3 项；改 `test_today_crowd_bar.py` 旧写死 3 列断言为动态断言；`test_layout_compact_1130.py` 3 项旧红（窄列被撑宽 / 号码列 1083px / 单调性）随新算法修绿；相关套件合计 119 passed；一致性 19 项 PASS；编译 OK；最终全量以干净环境 + 仓库外全新 basetemp 复跑确认。
+  - 影响/回滚：改 gui/main_window.py、engines/crowd_avoid.py、tools/check_consistency.py、tests/unit/test_today_crowd_bar.py、tools/ai_guard_rules.md + 新增 tools/check_ui_layout_rules.py、两个 test_z_*.py；不改开奖/抓取/概率真值、不改选号逻辑、无删除。`git revert` 回滚。
+  - 关联：JS-20261203-02/03（多收集多验证）、JS-20261130-15（能静态判定的做成闸门）、JS-20261130-14（自适应列宽）、JS-20261130-07~10（AI 可信地基）

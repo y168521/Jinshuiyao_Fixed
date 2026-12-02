@@ -1206,6 +1206,15 @@ def check_web_tools_sync():
         return ['  工具箱一致性检查自身异常（不许静默放行）：%s' % e]
 
 
+def check_ui_layout_rules():
+    """JS-20261203-05：外部布局规范沉淀成提交前闸门（第19项）。"""
+    try:
+        from tools.check_ui_layout_rules import run
+        return run()
+    except Exception as e:
+        return ['  UI布局规则闸门自身异常（不许静默放行）：%s' % e]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1228,6 +1237,7 @@ def run_all(changed_files=None):
         '高频坑自动拦截': check_recurring_pitfalls,
         '测试棘轮底账完整性': check_ratchet_baseline,
         '工具箱清单一致性': check_web_tools_sync,
+        'UI布局规则一致性': check_ui_layout_rules,
     }
     all_ok = True
     report = []
