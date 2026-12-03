@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 # 避免开机瞬间所有"启动即补"任务 + 后台审查同时抢占 CPU/网络，
 # 统一延后 60 秒错峰，同时保证"开机 1 分钟内即可自动补给"。
 _FIRST_RUN_DELAY = 60
+# JS-20261203-25：重任务互斥组——同一时刻只允许一个在跑（都吃磁盘/网络/CPU）
+_HEAVY_MUTEX_TASKS = {"data_refresh", "auto_review"}
+_HEAVY_LOCK = threading.Lock()
 
 # JS-20260925-04：跨重启补跑 —— 长周期任务的 last_run 持久化。
 # 背景（实测取证）：服务实际连续运行时间只有几小时（日志显示 09-24 04:42 启动、
@@ -108,6 +111,8 @@ class TaskScheduler:
         self._timers = {}         # {name: threading.Timer}
         self._lock = threading.Lock()
         self._started = False
+        # JS-20261203-24：跨重启补跑的错峰计数（开机时十几个过期任务会同时补跑）
+        self._catchup_stagger = 0
         logger.info("定时任务调度器已初始化")
 
     # ------------------------------------------------------------------
@@ -135,6 +140,15 @@ class TaskScheduler:
             if not run_now:
                 logger.info("任务 '%s' 距上次成功执行已超过 %d 分钟 → 本次开机补跑", name, interval_minutes)
             run_now = True
+            # JS-20261203-24：补跑必须错峰。开机时十几个"过期"任务会同时被设为立即
+            # 首跑，而 first_delay 默认都取同一个 60 秒 → 同一秒起跑、启动明显卡顿
+            # （实测"开机 32 个任务同跑"）。这里给每个补跑任务递增延迟：
+            # 第 1 个 60s、第 2 个 72s、第 3 个 84s……重任务自然摊开。
+            # data_refresh 是第一个注册的，仍拿 60s 先跑（它是其它任务的数据源）；
+            # 显式指定了 first_delay 的（如 auto_review=420s）不受影响。
+            if first_delay is None:
+                first_delay = _FIRST_RUN_DELAY + self._catchup_stagger * 12
+                self._catchup_stagger += 1
 
         with self._lock:
             if name in self._tasks:
@@ -402,7 +416,20 @@ class TaskScheduler:
 
         try:
             func = task["func"]
-            result = func()
+            # JS-20261203-25：数据抓取与自动复盘互斥。两个都是重任务、都读同一批
+            # 数据文件，同时跑会互相拖慢（用户看到的"复盘和抓取撞车"）。
+            # 抢不到锁的一律本轮跳过，下一轮再来——绝不排队等待，避免任务堆积。
+            _heavy = name in _HEAVY_MUTEX_TASKS
+            if _heavy and not _HEAVY_LOCK.acquire(blocking=False):
+                logger.info("[调度器] '%s' 与另一重任务冲突，本轮跳过（下一轮再来）", name)
+                with self._lock:
+                    task["last_error"] = "跳过：重任务互斥"
+                return None
+            try:
+                result = func()
+            finally:
+                if _heavy:
+                    _HEAVY_LOCK.release()
 
             elapsed = time.time() - t_start
             _exec_success = True

@@ -1,0 +1,64 @@
+"""JS-20261203-24：开机补跑必须错峰，否则十几个任务同一秒起跑导致启动卡顿。
+
+`register()` 里有跨重启补跑：距上次成功执行超过间隔就 `run_now=True`。
+开机时很多每日任务都"过期"，会被全部设为立即首跑，而 first_delay 默认都取
+同一个 60 秒 → 同一秒起跑。实测用户感知为"开机 32 个任务同跑、启动卡顿"。
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))))
+
+import core.infra.scheduler_tasks as st  # noqa: E402
+
+
+def test_catchup_first_delay_increases(monkeypatch):
+    monkeypatch.setattr(st, "_due_for_catchup", lambda *a, **k: True)
+    s = st.TaskScheduler()
+    for i in range(5):
+        s.register("t%d" % i, lambda: None, interval_minutes=60)
+    delays = [s._tasks["t%d" % i]["first_delay"] for i in range(5)]
+    assert delays[0] == st._FIRST_RUN_DELAY, "第一个补跑仍应在默认 60 秒起跑"
+    assert delays == sorted(delays), "补跑延迟必须递增（错峰）"
+    assert len(set(delays)) == len(delays), "每个补跑任务的延迟必须不同"
+
+
+def test_explicit_first_delay_not_overridden(monkeypatch):
+    """显式指定 first_delay 的（如 auto_review=420s）不许被错峰改写。"""
+    monkeypatch.setattr(st, "_due_for_catchup", lambda *a, **k: True)
+    s = st.TaskScheduler()
+    s.register("review", lambda: None, interval_minutes=120, first_delay=420)
+    assert s._tasks["review"]["first_delay"] == 420
+
+
+def test_non_catchup_task_keeps_none(monkeypatch):
+    """没到补跑条件、也没 run_now 的任务不应被赋予首跑延迟。"""
+    monkeypatch.setattr(st, "_due_for_catchup", lambda *a, **k: False)
+    s = st.TaskScheduler()
+    s.register("daily", lambda: None, interval_minutes=1440)
+    assert s._tasks["daily"]["first_delay"] is None
+
+
+def test_heavy_tasks_are_mutually_exclusive(monkeypatch):
+    """抓取与复盘不许同时跑：抢不到锁的这轮直接跳过（不排队堆积）。"""
+    import threading
+    s = st.TaskScheduler()
+    started, release = threading.Event(), threading.Event()
+
+    def slow_fetch():
+        started.set()
+        release.wait(3)
+        return "fetch-ok"
+
+    s.register("data_refresh", slow_fetch, interval_minutes=60)
+    s.register("auto_review", lambda: "review-ok", interval_minutes=120)
+
+    t = __import__("threading").Thread(target=s._execute_task, args=("data_refresh",))
+    t.start()
+    assert started.wait(3), "抓取任务应已开始"
+    assert s._execute_task("auto_review") is None, "抓取在跑时，复盘本轮应跳过"
+    release.set()
+    t.join(5)
+    # 抓取结束后，复盘应能正常执行
+    assert s._execute_task("auto_review") == "review-ok"
