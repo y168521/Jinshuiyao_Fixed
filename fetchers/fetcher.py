@@ -126,9 +126,17 @@ class Fetcher:
         # 源健康时间戳（供 S6 /api/lottery/sources-health 可观测，进程级单例持有→跨调用持久）
         self._health_lock = threading.Lock()
         self._source_health = {}  # src_name -> {"last_ok": float, "last_fail": float}
+        # JS-20261203-38：本轮已判定失败的源（src_name -> 时间戳）。实测一轮抓 7 个
+        # 彩种，彩宝贝/乐彩这类整体挂掉的源会被每个彩种各重试一次（连接被拒 +
+        # DNS 重试），把整轮从 ~2 分钟拖到 6 分钟（364 秒）。10 分钟内不再重试。
+        self._dead_sources = {}
 
     def _source_ok(self, src_name):
         """检查数据源是否健康（经全局三态熔断器，跨调用/跨实例持久）。"""
+        with self._health_lock:
+            failed_at = self._dead_sources.get(src_name, 0)
+        if failed_at and (time.time() - failed_at) < 600:
+            return False          # 本轮/近期已失败，别再浪费时间重试
         return get_breaker(f"lottery:{src_name}").can_execute()
 
     def _source_fail(self, src_name):
@@ -136,6 +144,7 @@ class Fetcher:
         get_breaker(f"lottery:{src_name}").record_failure()
         with self._health_lock:
             self._source_health.setdefault(src_name, {})["last_fail"] = time.time()
+            self._dead_sources[src_name] = time.time()
 
     def _source_success(self, src_name):
         """数据源成功，重置熔断失败计数。"""
