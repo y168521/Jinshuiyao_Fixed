@@ -82,12 +82,21 @@ def test_config_declares_official_mode():
     assert "任意3位" in conds, "规则表必须写明六等奖是『任意3位』"
 
 
-def test_qxc_random_expectation_is_position_based():
-    """七星彩按位随机期望 = 6×1/10 + 1/15 ≈ 0.67（JS-20261203-15）。
+def test_split_digits_keeps_two_digit_numbers():
+    """两位数不能被拆成个位（JS-20261203-18）。
 
-    曾写成 2.97/3.08/3.00，高 4~7 倍，导致大脑把七星彩判成"亏损"并
-    自动停用单注/复式/胆拖（用户表现为"七星彩不出号"）。
+    旧实现把 '02,03,11,...' 拆成 [0,2,0,3,1,1,...]，导致双色球号码池永远只有
+    1~9、10~33 一次都不出现，digit_bias 全错（偏差学习形同虚设）。
     """
+    from engines.smart_brain import _split_digits
+    assert _split_digits("02,03,11,19,26,33") == [2, 3, 11, 19, 26, 33]
+    assert _split_digits("05,14,16,19,21,22") == [5, 14, 16, 19, 21, 22]
+    assert _split_digits("612") == [6, 1, 2]                    # 逐位连写保留
+    assert _split_digits("696225+06") == [6, 9, 6, 2, 2, 5, 6]  # 七星彩连写+特别号
+
+
+def test_qxc_random_expectation_is_position_based():
+    """七星彩按位随机期望 = 6×1/10 + 1/15 ≈ 0.67（JS-20261203-15）。"""
     from engines.prediction_service import _PLAY_EXPECTED
     for t in ("单注", "复式", "胆拖"):
         exp = _PLAY_EXPECTED.get(("七星彩", t))

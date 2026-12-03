@@ -44,23 +44,33 @@ def _cfg(name, default):
 
 
 def _split_digits(nums_str):
-    """稳健拆号：兼容 '01,02,03' 与逐位玩法连写 '612'(=6,1,2)。
+    """稳健拆号：区分「逗号分隔的单号」与「逐位连写」。
 
-    【为什么】3D/排列三/七星彩是逐位玩法，历史里存在 612/186 这种直选连写号。
-    老逻辑 int('612')=612 会造出越界脏 key，污染 digit_bias（买 0-9 的池里
-    混进三位数）。这里对逐位彩种逐字符拆；对其他彩种只收明确分隔的单号。
+    JS-20261203-18：旧实现只要 token 长度>1 就逐位拆，导致 '02,03,11,19,26,33'
+    被拆成 [0,2,0,3,1,1,1,9,2,6,3,3] —— 双色球/大乐透/七乐彩/快乐8 的两位数
+    全变成个位数，号码池里永远只有 1~9，digit_bias 完全学错（实测双色球 383 条
+    记录里 10~33 号一次都没出现，而 1~9 被顶到上限）。
+
+    新规则（按数据真实写法判断，不猜彩种）：
+      · 有逗号   → 每个 token 就是一个号（'02,03,11' → 2,3,11）
+      · 无逗号有+ → 前半逐位、后半当一个号（'696225+06' → 6,9,6,2,2,5,6）
+      · 都没有   → 逐位连写（'612' → 6,1,2）
     """
-    out = []
-    for part in str(nums_str or "").replace('+', ',').replace(']', ',').replace('[', ',').split(','):
-        part = part.strip()
-        if not part:
-            continue
-        if part.isdigit() and len(part) == 1:
-            out.append(int(part))
-        elif part.isdigit() and len(part) > 1:
-            # 连写号：逐字符拆（如 612 → 6,1,2）
-            out.extend(int(ch) for ch in part if ch.isdigit())
-    return out
+    s = str(nums_str or "").strip().replace(']', ',').replace('[', ',')
+    if "," in s:
+        out = []
+        for part in s.split(','):
+            part = part.strip()
+            if part.isdigit():
+                out.append(int(part))
+        return out
+    if "+" in s:
+        front, _, back = s.partition("+")
+        out = [int(ch) for ch in front if ch.isdigit()]
+        if back.strip().isdigit():
+            out.append(int(back.strip()))
+        return out
+    return [int(ch) for ch in s if ch.isdigit()]
 
 class SmartBrain:
     """智能大脑 - 越跑越稳的自适应预测引擎"""
@@ -494,7 +504,11 @@ class SmartBrain:
             if expected_rate == 0:
                 expected_rate = 0.05
             bias = hit_rate / max(0.01, expected_rate)
-            adj = 0.7 + bias * 0.5
+            # JS-20261203-18：中性点必须落在 bias=1（命中率恰好等于随机期望）。
+            # 旧式 0.7 + bias*0.5 的中性点是 bias=0.6，等于把所有"正常"的号
+            # 一律抬到 1.2 再夹到顶 1.25——实测五个彩种均值全在 1.1~1.2，
+            # 即"每个号都被加权"，等于没加权、还白白引入偏向。
+            adj = 1.0 + (bias - 1.0) * 0.35
             adjustments[d] = max(0.8, min(1.25, adj))
 
         # 冷号突破修正：遗漏很久的号码额外加权

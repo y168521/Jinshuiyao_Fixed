@@ -497,8 +497,12 @@ class PredictionService:
                 play_plan = self._brain_play_health(lot, play_plan)
 
             # ===== 🧠 实测追热无益彩种：热号权重均匀化（防追热负贡献） =====
+            _uniform_hot = False
             if isinstance(hot, dict) and hot and lot in ("快乐8", "大乐透"):
                 hot = {k: 1.0 for k in hot}
+                # JS-20261203-18：均匀化后必须让 _apply_brain_adjustments 闭嘴，
+                # 否则它紧接着又把 digit_bias 乘回去（日志里"均匀化"下一秒又"修正1.25"）。
+                _uniform_hot = True
                 self.log(f"🧠 {lot} 实测命中率低于随机基准, 大脑热号权重均匀化(回归随机采样)")
 
             # ===== 🧠 AI简报注入（第2步·长脑子）：当天AI建议号码加权（每天每彩种≤1次） =====
@@ -524,7 +528,7 @@ class PredictionService:
                                hot_window=hw, miss_data=miss_data, position_aware=True,
                                consensus_order=consensus_order, extra_hot=ai_extra)
                 # 智能大脑修正
-                self._apply_brain_adjustments(lot, fg)
+                self._apply_brain_adjustments(lot, fg, uniform=_uniform_hot)
                 tickets = fg._gen_3d_hot_freq()
                 dan_tuo = None
                 for _p in play_plan:
@@ -565,7 +569,7 @@ class PredictionService:
                                smart_kill_scorer=smart_killer, play_plan=play_plan,
                                corr_matrix=corr, cold_tunnel_enabled=cold_tunnel, vote_mode=vote,
                                hot_window=hw, miss_data=miss_data, extra_hot=ai_extra)
-                self._apply_brain_adjustments(lot, fg)
+                self._apply_brain_adjustments(lot, fg, uniform=_uniform_hot)
                 tickets = fg.gen()
 
             # ===== 维度共识分析（吸收朋友三路系统/位置热码覆盖率/逐号码共识度） =====
@@ -903,13 +907,14 @@ class PredictionService:
             logger.debug("知识库咨询失败(降级跳过): %s", e)
         return adjustments
 
-    def _apply_brain_adjustments(self, lot, fg):
+    def _apply_brain_adjustments(self, lot, fg, uniform=False):
         """应用智能大脑号码修正（JS-20261203-10：让"学了在用"看得见）。
 
         用户反复问「大脑不能光学不练」。它其实一直在改号码权重（digit_bias），
         但改完一句日志都不打，用户当然以为没练。这里把实际被调整的号码打出来。
+        `uniform=True` 表示该彩种已判定"追热无益、热号已均匀化"，此时不再叠加偏差。
         """
-        if self.brain is None:
+        if self.brain is None or uniform:
             return
         try:
             adj = self.brain.get_digit_adjustments(lot)
