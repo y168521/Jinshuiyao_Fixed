@@ -4392,6 +4392,20 @@ class App:
         """检测3D/排列三号码的具体玩法类型（薄委托）"""
         return _detect_3d_type(nums, base_type)
 
+    def _pred_entry_exists(self, entry):
+        """同一彩种/期号/号码/方案/类型是否已存在（JS-20261203-39）。
+
+        实测 predictions.json 有 160 组完全重复（最多 3 次），判奖结果一致 →
+        同一次中奖被统计多次，中奖率虚高。生成时也按这 5 个字段去重。
+        注意不要把"不同方案"误判为重复——那是合法的对照数据。
+        """
+        def _key(p):
+            return (str(p.get("lot") or ""), str(p.get("period") or ""),
+                    str(p.get("nums") or ""), str(p.get("scheme") or ""),
+                    str(p.get("type") or ""))
+        want = _key(entry)
+        return any(_key(p) == want for p in self.preds)
+
     def _generate_for_lot(self, lot, play_plan, scheme="默认方案", per_value=None, vote_value=False):
         """为指定彩种生成预测（同步，供today调用）
 
@@ -4441,6 +4455,7 @@ class App:
                 sqi_label = _SQI_LABEL.get(sqi_level, "-")
                 sqi_display = f"{sqi_label}" if sqi_score is None else f"{sqi_label}{sqi_score}"
                 # 按玩法类型分别记录，界面可区分单注/复式/胆拖
+                dup_skipped = 0
                 for play_type in ("单注", "复式", "胆拖", "直选推荐"):
                     for nums in tickets.get(play_type, []):
                         if not nums:
@@ -4453,6 +4468,9 @@ class App:
                                  "nums": str(nums), "type": display_type,
                                  "confidence": sqi_display,
                                  "date": now_str, "time": now_str, "reviewed": False, "hits": 0}
+                        if self._pred_entry_exists(entry):
+                            dup_skipped += 1   # 同一期同号同方案已生成过，不重复入库
+                            continue
                         self.preds.append(stamp_crowd_on_entry(entry))
                         total_count += 1
                 # 兜底：如果tickets为空但all_nums有值
@@ -4463,11 +4481,15 @@ class App:
                                  "nums": str(nums), "type": display_type,
                                  "confidence": sqi_display,
                                  "date": now_str, "time": now_str, "reviewed": False, "hits": 0}
+                        if self._pred_entry_exists(entry):
+                            dup_skipped += 1
+                            continue
                         self.preds.append(stamp_crowd_on_entry(entry))
                         total_count += 1
                 self.save_preds()
                 self.root.after(0, self.refresh_pred_panel)
-                self.log(f"{lot} 预测完成，共 {total_count} 注 | SQI={sqi_display}")
+                self.log(f"{lot} 预测完成，共 {total_count} 注 | SQI={sqi_display}"
+                         + (f" | 跳过重复 {dup_skipped} 注" if dup_skipped else ""))
                 rf = result.get("ref_features")
                 if rf and rf.get("supported"):
                     sm = rf.get("summary", {})
