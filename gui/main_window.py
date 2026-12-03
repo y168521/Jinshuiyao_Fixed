@@ -4482,12 +4482,19 @@ class App:
                 sqi_display = f"{sqi_label}" if sqi_score is None else f"{sqi_label}{sqi_score}"
                 # 按玩法类型分别记录，界面可区分单注/复式/胆拖
                 dup_skipped = 0
-                # JS-20261203-43：同一期同一方案重新生成 → 替换未复盘的旧批次，
-                # 否则点几次就攒几批（两批同算法同数据=伪重复，污染统计）。
-                self.preds, _replaced = drop_unreviewed_batch(self.preds, lot, per, scheme)
-                if _replaced:
-                    self.log("%s 第%s期已有 %d 注未复盘旧记录，已用本批次替换"
-                             % (lot, fmt_period(lot, per), _replaced))
+                # JS-20261203-44：用户明确要「一期多注」——同一期点几次就保留几批，
+                # 这是真实投注行为（每批都要花钱），记录必须如实留下，否则算不清
+                # 成本和返奖。注意与「误点重复」区分：
+                #   · 完全相同（同号同方案同类型）→ 仍由 _pred_entry_exists 跳过；
+                #   · 不同号码的多批 → 全部保留（统计时按期聚合，不会重复计数）。
+                _batch_no = 1 + sum(
+                    1 for p in self.preds
+                    if str(p.get("lot") or "") == lot
+                    and str(p.get("period") or "") == str(per)
+                    and str(p.get("scheme") or "") == scheme)
+                if _batch_no > 1:
+                    self.log("%s 第%s期已有多批记录，本批为第 %d 批（按期统计时不重复计数）"
+                             % (lot, fmt_period(lot, per), _batch_no))
                 for play_type in ("单注", "复式", "胆拖", "直选推荐"):
                     for nums in tickets.get(play_type, []):
                         if not nums:
