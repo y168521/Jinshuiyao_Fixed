@@ -728,11 +728,17 @@ def build_lot_prize_stats(reviewed):
     build_playtype_hit_stats（直选/组选分列），这里按彩种汇总避免重复。
     """
     buckets = {}
+    na = {}
     for p in reviewed or []:
         if not isinstance(p, dict) or "prize_tier" not in p:
             continue
         lot = str(p.get("lot", "")).strip()
         if not lot:
+            continue
+        # JS-20261203-12：判不了（复式/胆拖套不上官方规则）≠ 没中，绝不进分母，
+        # 否则真实中奖率被稀释——实测 3D/排三各 188 条、快乐8 244 条判不了。
+        if p.get("judge_status") == "not_applicable":
+            na[lot] = na.get(lot, 0) + 1
             continue
         b = buckets.setdefault(lot, [0, 0])
         b[1] += 1
@@ -741,7 +747,10 @@ def build_lot_prize_stats(reviewed):
     out = []
     for lot, (hit, total) in sorted(buckets.items()):
         rate = round(hit / total * 100, 1) if total else None
-        out.append((f"{lot}·中奖", hit, total, rate))
+        label = f"{lot}·中奖"
+        if na.get(lot):
+            label += f"（{na[lot]}条判不了未计入）"
+        out.append((label, hit, total, rate))
     return out
 
 
