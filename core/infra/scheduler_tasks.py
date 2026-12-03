@@ -420,16 +420,25 @@ class TaskScheduler:
             # 数据文件，同时跑会互相拖慢（用户看到的"复盘和抓取撞车"）。
             # 抢不到锁的一律本轮跳过，下一轮再来——绝不排队等待，避免任务堆积。
             _heavy = name in _HEAVY_MUTEX_TASKS
-            if _heavy and not _HEAVY_LOCK.acquire(blocking=False):
-                logger.info("[调度器] '%s' 与另一重任务冲突，本轮跳过（下一轮再来）", name)
-                with self._lock:
-                    task["last_error"] = "跳过：重任务互斥"
-                return None
-            try:
-                result = func()
-            finally:
-                if _heavy:
+            if _heavy:
+                got = _HEAVY_LOCK.acquire(blocking=False)
+                if not got and name == "data_refresh":
+                    # JS-20261203-35：数据抓取是数据源，且别人通常只占几百毫秒
+                    # （复盘实测 0.2s）。抢不到就等一会儿重试——不能像复盘那样
+                    # 直接跳过：一跳过就要等整整一个周期（60 分钟），期间所有
+                    # 复盘都在旧数据上空转（日志"已复盘 0 / 未开奖跳过 86"）。
+                    got = _HEAVY_LOCK.acquire(timeout=120)
+                if not got:
+                    logger.info("[调度器] '%s' 与另一重任务冲突，本轮跳过（下一轮再来）", name)
+                    with self._lock:
+                        task["last_error"] = "跳过：重任务互斥"
+                    return None
+                try:
+                    result = func()
+                finally:
                     _HEAVY_LOCK.release()
+            else:
+                result = func()
 
             elapsed = time.time() - t_start
             _exec_success = True

@@ -62,3 +62,36 @@ def test_heavy_tasks_are_mutually_exclusive(monkeypatch):
     t.join(5)
     # 抓取结束后，复盘应能正常执行
     assert s._execute_task("auto_review") == "review-ok"
+
+
+def test_data_refresh_waits_instead_of_skipping(monkeypatch):
+    """JS-20261203-35：抓取是数据源，抢不到锁要等，不能像复盘那样跳过。
+
+    实测复盘只占 0.2 秒，抓取一跳过就要等 60 分钟，期间复盘全在旧数据上
+    空转（日志"已复盘 0 / 未开奖跳过 86"）。
+    """
+    import threading
+    s = st.TaskScheduler()
+    holding = threading.Event()
+    release = threading.Event()
+
+    # 用一个无锁的"假复盘"先占住重任务锁
+    def fake_review():
+        holding.set()
+        release.wait(3)
+        return "held"
+
+    s.register("auto_review", fake_review, interval_minutes=120)
+    s.register("data_refresh", lambda: "fetch-ok", interval_minutes=60)
+
+    t = threading.Thread(target=s._execute_task, args=("auto_review",))
+    t.start()
+    assert holding.wait(3)
+
+    def _release_soon():
+        release.set()
+    threading.Timer(0.3, _release_soon).start()
+
+    # 抓取应"等"到锁释放后成功执行，而不是返回 None
+    assert s._execute_task("data_refresh") == "fetch-ok"
+    t.join(5)
