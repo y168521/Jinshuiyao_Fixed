@@ -522,6 +522,15 @@ class PredictionService:
                         if budget:
                             b_str = ", ".join(f"{k} {v}元" for k, v in budget.items())
                             self.log(f"🧠 {lot} 预算建议: {b_str}")
+                            # JS-20261203-57：反方质检——不碰选号，只质疑大脑的
+                            # 预算建议有没有高档奖证据。命中均值只是"中几个号"，
+                            # 实测 19.46% 命中率里高档奖仅 0.52%，不能当加钱理由。
+                            try:
+                                from utils.skeptic_audit import format_challenges
+                                for line in format_challenges(lot, budget, self.brain.history):
+                                    self.log(line)
+                            except Exception:
+                                pass  # 质检失败不影响生成（反方只说话，不拦路）
                 except Exception as e:
                     # JS-20260921-03：策略权重失败 → 沿用默认权重（策略漂移不被察觉）
                     logger.debug("[%s] 大脑策略权重读取失败(降级默认权重): %s", lot, e)
