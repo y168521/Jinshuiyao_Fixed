@@ -1416,3 +1416,15 @@
   - 验证：相关 117 项绿 + 一致性 19 项 PASS + 编译 OK。
   - 影响/回滚：改 config/lottery_prize_rules.json、gui/main_window.py、engines/crowd_avoid.py、tools/check_ui_layout_rules.py、tests/unit/test_z_crowd_history.py、tools/ai_guard_rules.md + 新增 test_z_prize_rules_official.py；数据动 predictions.json、brain_state.json（均有备份）。`git revert` + 备份回滚。
   - 关联：JS-20261203-04/05（七乐彩"像漏了"）、JS-20261130-07~10（AI 可信地基）、JS-20261203-01（概率真源）
+
+- **JS-20261203-07（2026-12-03）· 三套方案从"三个名字"做实 + 界面标注差异 + 策略权重去噪 + AI 用量真相**：
+  - 用户问「三套方案好像没有详细标注」「这些工具有没有在用或学习」「大脑要会自我分析和学会使用，不然接入的大模型不是白浪费流量浪费钱」。
+  - **核查结论**：`scheme` 只出现在 generate 的参数默认值、docstring 和 `log_predict` 审计里，**选号逻辑一行都没读它**——三套方案是同一个逻辑的三个名字。所以 993 次复盘「学不出差异」不是数据问题，是代码里根本没有差异。
+  - **做实**：新增 `PredictionService.SCHEME_PROFILES` 与 `_scheme_params()`——默认方案 热号窗口 50 / 不投票；智能融合 窗口 30 + 多引擎投票；参考方案 窗口 100 / 不投票。`generate()` 里 `hot_window` 与 `vote` 改为按方案取（投票用 `or`，勾选框只能加开、不能替方案关掉）。热号窗口会真实进入 `evolve.train` 与 `FormatGen`，出号风格真的不同。
+  - **界面标注**（用户点名的"没详细标注"）：方案输入框旁新增实时说明——「热号看近 50 期、不投票：均衡」/「近 30 期 + 多引擎投票：更贴近期」/「近 100 期：更稳、偏保守」，并写明三套方案中奖概率完全相同，不是"更准"。
+  - **策略权重去噪**：过去三套方案出号逻辑相同，`strategy_weights` 的差异纯属噪声，7 个彩种全部重置为均匀 1/3（保留 digit_bias 等其它学习），并在 brain_state 记 `data_fix_notes`；方案差异今日起才生效，权重需重新积累。
+  - **AI 用量真相（回答"白花钱"）**：`token_usage.json` 累计 1,412,601 tokens / 441 次调用，但 `last_updated` 停在 **2026-11-17**；且 `LOTTERY_AI_BRIEF_ENABLED` 默认 **False**——彩票这条线的 AI 简报是关着的。结论：大脑的"学习"是本地统计（复盘更新权重/号码偏差，不花 AI 钱），AI 只在日报/摘要里偶尔用；真正该做的是让 AI 用在"解释与自我分析"，绝不用于报号（显著性闸门 0 条通过）。
+  - **25 个在线工具审计**：全部有真实页面路由（`_PAGE_ROUTES` → `frontend/lottery/*.html`，无死链），但性质分三类——①同类计算已在选号引擎里用（遗漏/冷热/012路/形态），页面只是看板、不回流学习；②真数学/手动工具（旋转矩阵、缩水过滤、奖金/号码计算器、AC值），不参与学习也不提高期望；③运维与复盘（操作留痕、源健康、自动化、AI 用量、定时任务、知识库、更新日志、预测准确率、大脑日报），只展示。
+  - 验证：新增 `test_z_scheme_profiles.py` 5 项（三套参数必须互异、`sp` 真进 generate、旧写法不许回退、未知方案回落默认、界面必须写差异）；相关 47 项绿；一致性 19 项 PASS；编译 OK。
+  - 影响/回滚：改 engines/prediction_service.py、gui/main_window.py + 新增 test_z_scheme_profiles.py；数据动 brain_state.json（有备份）。`git revert` + 备份回滚。三套方案不改变中奖概率，只是风格不同。
+  - 关联：JS-20261203-06（数据准确性）、JS-20261130-07~10（AI 可信地基）、JS-20261203-05（大脑可见性）

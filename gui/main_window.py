@@ -2250,6 +2250,14 @@ class App:
                                 insertbackground=T.TEXT_PRIMARY, bd=0, relief='flat')
         scheme_entry.pack(side=tk.LEFT, padx=2)
         self._action_btns.append(scheme_entry)
+        # JS-20261203-07：用户「好像没有详细标注」——三套方案过去只是三个名字，
+        # 界面上也没写差别。现在把每套的真实参数直接写在旁边，随输入实时更新。
+        self._scheme_hint = tk.Label(
+            row1, text="", font=(T.FONT_FAMILY, 8),
+            fg=T.TEXT_MUTED, bg=T.BG_DEEP, anchor='w')
+        self._scheme_hint.pack(side=tk.LEFT, padx=(2, 6))
+        self.scheme_var.trace_add('write', lambda *a: self._update_scheme_hint())
+        self._update_scheme_hint()
 
         tk.Label(row1, text="预算:", font=(T.FONT_FAMILY, 10),
                  fg=T.TEXT_SECONDARY, bg=T.BG_DEEP).pack(side=tk.LEFT, padx=(12, 2))
@@ -3878,6 +3886,23 @@ class App:
                 detail.columnconfigure(c, weight=1 if c < ncol else 0)
         except Exception as e:
             logger.warning("[避撞明细] 重排列数失败(保留原布局): %s", e)
+
+    def _update_scheme_hint(self):
+        """把当前方案的真实差别写在界面上（JS-20261203-07）。
+
+        三套方案中奖概率完全相同，只是热号窗口与投票不同；写清差别，
+        避免用户以为换个名字就能更准。
+        """
+        lbl = getattr(self, "_scheme_hint", None)
+        if lbl is None:
+            return
+        name = (self.scheme_var.get() or "").strip() or "默认方案"
+        hints = {
+            "默认方案": "热号看近 50 期、不投票：均衡",
+            "智能融合": "热号看近 30 期 + 多引擎投票：更贴近期",
+            "参考方案": "热号看近 100 期：更稳、偏保守",
+        }
+        lbl.config(text=hints.get(name, "自定义名 → 按默认方案执行"))
 
     def _open_brain_console(self):
         """点大脑状态 → 控制台看大脑日报/AI 用量（单一真源取路由）。"""

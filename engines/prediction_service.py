@@ -85,6 +85,20 @@ class PredictionService:
     杀号 → 热号 → 赫斯特 → 遗漏 → 形态 → 关联 → FormatGen → 输出
     """
 
+    # JS-20261203-07：三套方案过去只是三个名字——scheme 只出现在参数默认值、
+    # docstring 和审计日志里，选号逻辑一行都没读它。所以 993 次复盘"三套方案学不出
+    # 差异"不是数据问题，是代码里根本没差异。这里把它做实：
+    # 热号窗口不同 + 是否多引擎投票不同，出号风格真的不一样。
+    # 注意：三套方案中奖概率完全相同，只是风格/侧重不同，不许当成"更准"来宣传。
+    SCHEME_PROFILES = {
+        "默认方案": {"hot_window": 50, "vote": False,
+                 "desc": "综合评分、均衡，常规跟号"},
+        "智能融合": {"hot_window": 30, "vote": True,
+                 "desc": "短窗口 + 多引擎投票，对近期变化更敏感"},
+        "参考方案": {"hot_window": 100, "vote": False,
+                 "desc": "长窗口，贴近长期分布，偏保守"},
+    }
+
     def __init__(self, killer=None, evolve=None, brain=None, corr_matrix=None,
                  engine_states=None, hot_window=50, on_log=None):
         """
@@ -107,6 +121,14 @@ class PredictionService:
 
         # 延迟导入的引擎引用
         self._preds_cache = []
+
+    def _scheme_params(self, scheme, hot_window=None):
+        """JS-20261203-07：把方案名翻成真实选号参数（用户显式传 hot_window 时优先）。"""
+        p = dict(self.SCHEME_PROFILES.get(scheme)
+                 or self.SCHEME_PROFILES["默认方案"])
+        if hot_window is not None:
+            p["hot_window"] = hot_window
+        return p
 
     def log(self, msg, level="INFO"):
         """统一日志输出"""
@@ -220,6 +242,15 @@ class PredictionService:
 
         messages = []
 
+        # JS-20261203-07：按方案取真实参数，三套方案不再只是名字
+        sp = self._scheme_params(scheme, hot_window)
+        messages.append("方案：%s（热号窗口 %d%s）"
+                        % (scheme, sp["hot_window"],
+                           "、多引擎投票" if sp["vote"] else ""))
+        self.log("🧩 %s 方案=%s 热号窗口=%d%s"
+                 % (lot, scheme, sp["hot_window"],
+                    " 投票=开" if sp["vote"] else ""))
+
         # 期号
         if per_value:
             try:
@@ -284,7 +315,7 @@ class PredictionService:
             hot = {}
             if self.evolve:
                 preds = preds_snapshot or []
-                hot = self.evolve.train(lot, predictions=preds, hurst=hurst, hot_window=self.hot_window)
+                hot = self.evolve.train(lot, predictions=preds, hurst=hurst, hot_window=sp["hot_window"])
                 # train() 返回 dict{号码: 权重}
                 if hot:
                     # 打印日志：按权重排序取前6个
@@ -373,9 +404,10 @@ class PredictionService:
             # ===== 知识库咨询：让经验卡片影响选号决策 =====
             kb_adjustments = self._consult_knowledge(lot)
 
-            # 投票模式
-            vote = vote_value if vote_value is not None else False
-            hw = hot_window if hot_window is not None else self.hot_window
+            # 投票模式 + 热号窗口：按方案取。勾选框只能"加开"，不能替方案关掉
+            # （vote_value 是布尔、永远不是 None，用 or 保证智能融合一定开投票）
+            vote = bool(vote_value) or bool(sp["vote"])
+            hw = sp["hot_window"]
 
             # FormatGen 生成
             from engines.format_gen import FormatGen
