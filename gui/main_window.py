@@ -392,6 +392,32 @@ def crowd_detail_cols(avail_width, min_cell=700, max_cols=4):
     return max(1, min(max_cols, avail // max(1, min_cell)))
 
 
+def drop_unreviewed_batch(preds, lot, period, scheme):
+    """同一期同一方案重新生成时，丢掉未复盘的旧批次（JS-20261203-43）。
+
+    为什么需要：生成含随机成分，实测同一期连跑两次号码不同（3D 两次都是 9 注
+    但号码有差异），所以"按号码去重"拦不住——用户点两次"今日预测"就变两批、
+    记录翻倍，而两批是同算法同数据的伪重复，会污染统计。
+
+    规则：只删「同一彩种 + 同一期号 + 同一方案 + 未复盘」的记录。
+      · 已复盘的绝不删（那是历史事实，删了统计就错）；
+      · 其它方案的不删（那是合法对照数据）。
+    返回 (保留列表, 删掉的条数)。
+    """
+    lot_s, per_s, sch_s = str(lot or ""), str(period or ""), str(scheme or "")
+    kept, dropped = [], 0
+    for p in preds:
+        same = (str(p.get("lot") or "") == lot_s
+                and str(p.get("period") or "") == per_s
+                and str(p.get("scheme") or "") == sch_s
+                and not p.get("reviewed"))
+        if same:
+            dropped += 1
+        else:
+            kept.append(p)
+    return kept, dropped
+
+
 def draw_rows_for_height(host_h, row_h=20, header_h=52, lot_count=6, max_per_lot=6):
     """JS-20261201-03：开奖速览按容器高度算"每彩种显示几期"。
     底部右侧之前写死 6 行（每彩种最新 1 期），下方空一大片（用户截图反馈）。
@@ -4456,6 +4482,12 @@ class App:
                 sqi_display = f"{sqi_label}" if sqi_score is None else f"{sqi_label}{sqi_score}"
                 # 按玩法类型分别记录，界面可区分单注/复式/胆拖
                 dup_skipped = 0
+                # JS-20261203-43：同一期同一方案重新生成 → 替换未复盘的旧批次，
+                # 否则点几次就攒几批（两批同算法同数据=伪重复，污染统计）。
+                self.preds, _replaced = drop_unreviewed_batch(self.preds, lot, per, scheme)
+                if _replaced:
+                    self.log("%s 第%s期已有 %d 注未复盘旧记录，已用本批次替换"
+                             % (lot, fmt_period(lot, per), _replaced))
                 for play_type in ("单注", "复式", "胆拖", "直选推荐"):
                     for nums in tickets.get(play_type, []):
                         if not nums:
