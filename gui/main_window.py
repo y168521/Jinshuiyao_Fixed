@@ -2041,6 +2041,9 @@ class App:
             ("最新期号", "overview_period"),
             ("数据新鲜度", "overview_fresh"),
             ("复盘进度", "overview_review"),
+            # JS-20261203-53：规则红利（奖池上浮/派奖门槛）——官方文档里的
+            # "信息差"，点卡片看今日各彩种的详细红利。
+            ("规则红利", "overview_bonus"),
         ]
         for title, key in cards:
             card = tk.Frame(strip, bg=T.BG_CARD, padx=8, pady=2)
@@ -2057,6 +2060,8 @@ class App:
                 lbl.bind('<Button-1>', lambda e: self.review())
             elif key == "overview_lots":
                 lbl.bind('<Button-1>', lambda e: self.today())
+            elif key == "overview_bonus":
+                lbl.bind('<Button-1>', lambda e: self._show_bonus_popup())
             self._overview_labels[key] = lbl
         tk.Button(strip, text="刷新", font=(T.FONT_FAMILY, 8),
                   fg=T.TEXT_MUTED, bg=T.BG_HOVER, bd=0, padx=6, cursor='hand2',
@@ -2111,6 +2116,19 @@ class App:
             # 复盘进度
             reviewed = sum(1 for p in self.preds if isinstance(p, dict) and p.get("reviewed"))
             labels["overview_review"].config(text="%d 条已复盘" % reviewed)
+            # 规则红利：扫今日开奖彩种，有几个触发上浮/派奖就显示几个。
+            # JS-20261203-53：这是官方文档里的信息差，查到就显式告诉用户，
+            # 不再让用户自己去翻公告（用户批评过"信息片面"）。
+            from gui.rule_bonus import scan_bonuses
+            bonuses = scan_bonuses(Data.load, lots)
+            hits = [b for b in bonuses if b["has_high"]]
+            blabel = labels.get("overview_bonus")
+            if blabel is not None:
+                if hits:
+                    blabel.config(text="%d 项待领" % len(hits), fg=T.JADE)
+                else:
+                    blabel.config(text="暂无红利", fg=T.TEXT_MUTED)
+                self._bonus_cache = bonuses
         except Exception as e:
             # 逐卡降级：只把拿不到数据的卡显示"—"，已成功刷新的卡保留真值。
             # 绝不静默——留 WARNING，否则用户又会看到"全是省略号却没人知道为什么"。
@@ -4253,6 +4271,35 @@ class App:
                 continue  # 通用免责声明不算理由
             return s[:24]
         return "形态不扎堆" if risk == "低" else ("见风险提示" if tips else "-")
+
+    def _show_bonus_popup(self):
+        """规则红利详情（JS-20261203-53）：把官方公告里的上浮/派奖说清楚。
+
+        只报规则和当前奖池事实，不承诺中奖——用户要的是"信息差"，
+        不是又一个"稳赚"的说法。
+        """
+        bonuses = getattr(self, "_bonus_cache", None)
+        if bonuses is None:
+            try:
+                from gui.rule_bonus import scan_bonuses
+                from models.lottery_data import Data
+                bonuses = scan_bonuses(Data.load, get_today_lots())
+            except Exception as e:
+                messagebox.showinfo("规则红利", "暂时读不到奖池数据：%s" % e)
+                return
+        if not bonuses:
+            messagebox.showinfo("规则红利", "今日开奖彩种暂无奖池数据。")
+            return
+        lines = ["规则红利（来自官方公告，非预测）", ""]
+        for b in bonuses:
+            lines.append("【%s】期%s  奖池 %.2f 亿" % (
+                b["lot"], b["period"] or "-", b["pool"] / 1e8))
+            for txt, level in b["tags"]:
+                lines.append("  %s %s" % ("●" if level == "high" else "○", txt))
+            lines.append("")
+        lines.append("说明：上浮/派奖改变的是奖金分配，不改变中奖概率。")
+        lines.append("双色球派奖需单票≥20元（10注×2元），一注2元不参与。")
+        messagebox.showinfo("规则红利", "\n".join(lines))
 
     def _show_crowd_popup(self, lot, nums, rep, title=None):
         """共用的避撞单注弹窗（JS-20261128-02）：按钮和今日预测都用它。
