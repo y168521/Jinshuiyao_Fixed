@@ -35,6 +35,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 from datetime import datetime
 
 # 规则文件：官方奖级的唯一真源（前端奖金计算器与后端复盘共用同一份）
@@ -173,6 +174,41 @@ def judge_prize(lot, pred_str, actual_str, rules=None, pred_type=None):
     mode = spec.get("judge")
     try:
         if mode == "red_blue":
+            # JS-20261203-21：七乐彩有特别号（7 个基本号 + 1 个特别号），与双色球式
+            # "前区+后区"不同——投注只选 7 个号，特别号看"这 7 个号里有没有它"：
+            #   一等 7+0 ｜ 二等 6+特别 ｜ 三等 6 ｜ 四等 5+特别 ｜ 五等 5 ｜ 六等 4+特别 ｜ 七等 4
+            # 原实现忽略特别号，导致二等/四等/六等永远判不到、全部按低档记（低估奖级）。
+            if lot == "七乐彩" and "+" in str(actual_str or ""):
+                af = str(actual_str).split("+")
+                base = {int(x) for x in _split(af[0]) if x.isdigit()}
+                sp = [int(x) for x in _split(af[1]) if x.isdigit()] if len(af) > 1 else []
+                if is_dantuo(pred_str):
+                    # 胆拖必须展开算命中数，不能按逗号切（'[胆:06,30]拖:08,…' 会被切碎）
+                    st = parse_dantuo(pred_str)
+                    if st is None:
+                        return _ret(None, STATUS_NOT_APPLICABLE)
+                    f, _ = best_hits(st, base, set(), 7, 0)
+                    pool = {int(x) for x in re.findall(r'\d+', str(pred_str))}
+                    sh = 1 if (sp and sp[0] in pool) else 0
+                else:
+                    pf = {int(x) for x in _split(str(pred_str or "").split("+")[0]) if x.isdigit()}
+                    f = len(pf & base)
+                    sh = 1 if (sp and sp[0] in pf) else 0
+                if f >= 7:
+                    return _ret("一等奖", STATUS_WIN, _prize_of(spec, "一等奖"))
+                if f == 6 and sh:
+                    return _ret("二等奖", STATUS_WIN, _prize_of(spec, "二等奖"))
+                if f == 6:
+                    return _ret("三等奖", STATUS_WIN, _prize_of(spec, "三等奖"))
+                if f == 5 and sh:
+                    return _ret("四等奖", STATUS_WIN, _prize_of(spec, "四等奖"))
+                if f == 5:
+                    return _ret("五等奖", STATUS_WIN, _prize_of(spec, "五等奖"))
+                if f == 4 and sh:
+                    return _ret("六等奖", STATUS_WIN, _prize_of(spec, "六等奖"))
+                if f == 4:
+                    return _ret("七等奖", STATUS_WIN, _prize_of(spec, "七等奖"))
+                return _ret(None, STATUS_LOSE)
             # 胆拖：[前区胆:23,27 拖:..] [后区胆:12 拖:..] —— 不能用逗号切分，
             # 否则切出 "[前区胆:23" 这类片段（JS-20261006-03）。
             # 判据放宽到「含『胆』字」：解析不出就判不适用，绝不回退成普通单注

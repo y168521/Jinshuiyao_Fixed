@@ -355,7 +355,12 @@ class Fetcher:
             return []
 
     def _parse_500_qlc(self, html, name):
-        """七乐彩500.com专用解析器：取7个基本号，忽略特别号。"""
+        """七乐彩500.com专用解析器：7 个基本号 + 特别号（JS-20261203-21 补回）。
+
+        原实现「取7个基本号，忽略特别号」→ 七乐彩二等(6+1)/四等(5+1)/六等(4+1)
+        永远判不到，全部按低档记，奖级被系统性低估。官方开奖是 7 基本号 + 1 特别号，
+        特别号紧跟在基本号右侧（可能同 td、也可能下一 td），这里两种都兼容。
+        """
         out = []
         rows = re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.DOTALL)
         for row in rows:
@@ -375,13 +380,31 @@ class Fetcher:
             reds = nums[:7]
             if not all(1 <= x <= 30 for x in reds):
                 continue
+            # 特别号：同 td 里第 8 个数，或紧邻的下一个数字 td
+            special = None
+            if len(nums) >= 8:
+                special = nums[7]
+            else:
+                tail = row[nums_match.end():]
+                sp_m = re.search(r'<td[^>]*>\s*(\d{1,2})\s*</td>', tail)
+                if sp_m:
+                    try:
+                        special = int(sp_m.group(1))
+                    except Exception:
+                        special = None
+            # 特别号不能与基本号重复（官方从剩余 23 个号里摇），否则多半是误取到销量/和值
+            if special is not None and (not (1 <= special <= 30) or special in reds):
+                special = None
+            nums_str = ",".join(f"{x:02d}" for x in reds)
+            if special is not None:
+                nums_str += "+%02d" % special
             result = PeriodNormalizer.normalize(period_int, name)
             if result is not None:
                 period_int = result
             out.append({
                 "period": period_int,
                 "lottery": name,
-                "nums": ",".join(f"{x:02d}" for x in reds),
+                "nums": nums_str,
                 "time": _norm_draw_date(row),
             })
         print(f"🔍 [诊断500-{name}] 七乐彩专用解析: 找到{len(out)}条有效记录")
