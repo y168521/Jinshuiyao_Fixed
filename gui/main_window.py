@@ -4662,5 +4662,22 @@ if __name__ == '__main__':
         except Exception as e:
             print("[单实例] 提示窗显示失败(不影响退出): %s" % e)
         sys.exit(0)
+    # JS-20261203-32：记录本次启动时的源码修改时间。启动器（server/utils.py）
+    # 靠它判断"正在跑的窗口是不是旧代码"——否则用户改完代码点启动，永远只能
+    # 看到旧窗口（日志里反复"已有实例，已把窗口放到前台"，用户以为程序打不开）。
+    try:
+        import json as _json
+        import time as _time
+        _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        _src = os.path.join(_root, "gui", "main_window.py")
+        _boot = os.path.join(_root, "金水谣数据", "log", "gui_boot.json")
+        os.makedirs(os.path.dirname(_boot), exist_ok=True)
+        with open(_boot, "w", encoding="utf-8") as _f:
+            _json.dump({"pid": os.getpid(),
+                        "src_mtime": os.path.getmtime(_src),
+                        "started": _time.strftime("%Y-%m-%d %H:%M:%S")},
+                       _f, ensure_ascii=False)
+    except Exception:
+        pass
     app = App()
     app.mainloop()

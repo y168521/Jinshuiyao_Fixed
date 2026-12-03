@@ -8,8 +8,49 @@ import sys
 import socket
 import logging
 import subprocess
+import time
 import webbrowser
 import concurrent.futures
+
+_ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _gui_source_newer_than_instance():
+    """正在跑的窗口是否在跑旧代码（JS-20261203-32）。
+
+    GUI 启动时会把"当时的 main_window.py 修改时间"写进
+    `金水谣数据/log/gui_boot.json`。这里拿当前源码 mtime 和它比：
+      · 源码更新 → 窗口是旧的，应该结束重启；
+      · 没有启动记录（旧版本启动的窗口）→ 无法判断，也重启一次（一次性解决）。
+    锁文件的 mtime 不能用——被"前置已有窗口"等操作重写过，不可靠。
+    """
+    try:
+        import json
+        boot = os.path.join(_ROOT_DIR, "金水谣数据", "log", "gui_boot.json")
+        src = os.path.join(_ROOT_DIR, "gui", "main_window.py")
+        if not os.path.isfile(src):
+            return False
+        if os.path.isfile(boot):
+            with open(boot, encoding="utf-8") as f:
+                rec = json.load(f) or {}
+            return os.path.getmtime(src) > float(rec.get("src_mtime") or 0) + 2
+        return True     # 没有启动记录 → 无法确认是新代码，重启一次
+    except Exception:
+        return False
+
+
+def _kill_pid_soft(pid):
+    """结束指定进程（仅用于"源码已更新、重启窗口"这一种场景）。"""
+    try:
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x0001, False, int(pid))
+        if h:
+            ctypes.windll.kernel32.TerminateProcess(h, 1)
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+    except Exception:
+        pass
+    return False
 
 from .config import (
     BASE_DIR, LOG_FILE, SYSTEM_PYTHON,
@@ -286,9 +327,21 @@ def open_local_file(rel_path, mode='auto'):
                         from utils.single_instance import (
                             read_lock_pid, activate_window, _pid_alive)
                         _p = read_lock_pid()
-                        if _p and _pid_alive(_p) and activate_window(_p):
-                            log(f'→ [GUI] 已有实例({_p})，已把窗口放到前台')
-                            return True
+                        if _p and _pid_alive(_p):
+                            # JS-20261203-32：源码比运行中的窗口新 → 结束旧窗口再起新的。
+                            # 否则"改完代码点启动"永远只能看到旧窗口（日志里反复
+                            # "已有实例，已把窗口放到前台"），用户以为程序打不开。
+                            if _gui_source_newer_than_instance():
+                                log('→ [GUI] 源码比运行中的窗口新，结束旧窗口并重启以加载最新代码')
+                                if _kill_pid_soft(_p):
+                                    time.sleep(0.8)
+                                else:
+                                    log('× [GUI] 结束旧窗口失败，改为前置')
+                                    if activate_window(_p):
+                                        return True
+                            elif activate_window(_p):
+                                log(f'→ [GUI] 已有实例({_p})，已把窗口放到前台')
+                                return True
                     except Exception as e:
                         log(f'× [GUI] 前置已有实例失败: {e}')
                     if _spawn_gui(full_path):
