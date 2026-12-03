@@ -144,6 +144,25 @@ def check_strategy_ledger(rows):
         "写入策略台账，设定退役/降权条件；不要继续加权重押"
 
 
+def audit():
+    """执行全部检查并返回结构化结果（供调度器调用，不打印）。
+
+    Returns:
+        list[dict]：每项 {"name","level","now","action"}
+    """
+    rows = _load_preds()
+    checks = [
+        ("预测重复", check_duplicate_preds(rows)),
+        ("数据覆盖对齐", check_coverage_alignment(rows)),
+        ("高档奖样本量", check_high_tier_sample(rows)),
+        ("预测文件增长", check_pred_growth(rows)),
+        ("回测新鲜度", check_backtest_freshness()),
+        ("策略台账", check_strategy_ledger(rows)),
+    ]
+    return [{"name": n, "level": lvl, "now": now, "action": act}
+            for n, (lvl, now, act) in checks]
+
+
 def main():
     rows = _load_preds()
     checks = [

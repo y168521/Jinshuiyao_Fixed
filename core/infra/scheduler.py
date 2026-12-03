@@ -140,6 +140,8 @@ class JinshuiyaoScheduler(TaskScheduler):
         ("kg_rebuild", "_task_kg_rebuild", "kg_rebuild", False, None),
         ("kb_lint", "_task_kb_lint", "kb_lint", False, None),
         ("vector_index_rebuild", "_task_vector_index_rebuild", "vector_index_rebuild", False, None),
+        # JS-20261203-45：前瞻巡检每天自动跑一次，别等用户撞上问题。
+        ("proactive_audit", "_task_proactive_audit", "proactive_audit", False, None),
     ]
     # 条件任务（config/scheduler.json 对应 key >0 才注册）
     _TASKS_CONDITIONAL = ["ai_code_review", "free_model_sync", "free_model_health"]
@@ -166,6 +168,8 @@ class JinshuiyaoScheduler(TaskScheduler):
             "kb_lint": 24 * 60,        # 知识体检(Lint)：每日触发，但仅每月1号真正执行
             "vector_index_rebuild": 24 * 60,  # 向量索引重建(P3-4)：每24小时主动重建离线VSM索引，与 mtime 失效机制互补
             "ai_code_review": 24 * 60,  # AI代码语义审查(免费模型优先)：每日1次，0=禁用
+            # JS-20261203-45：前瞻巡检每日一次（六项检查，HIGH 级写告警日志）
+            "proactive_audit": 24 * 60,
             # 免费模型自动化（W63补38）：配置自动更新+健康自动探活，零手动
             "free_model_sync": 24 * 60,   # 免费模型清单自动同步：每日拉取→探活→质量排序写回配置，0=禁用
             "free_model_health": 120,     # 免费模型健康探活：每2小时，0=禁用
@@ -1073,6 +1077,35 @@ class JinshuiyaoScheduler(TaskScheduler):
                 logger.error("[免费模型] ⚠ 免费模型全池宕机！检查硅基流动额度/密钥")
         except Exception as e:
             logger.warning("[免费模型] 健康探活失败（不影响其余定时任务）: %s", e)
+
+    @staticmethod
+    def _task_proactive_audit():
+        """前瞻巡检（JS-20261203-45）：每天跑六项检查，HIGH/WARN 写告警日志。
+
+        为什么需要：重复预测（174 条）、各彩种数据覆盖不一致（3D 只有 321 条）、
+        死源拖慢抓取（364 秒）——此前全是用户先撞上才修。让机器每天主动查一遍，
+        问题在变成事故前先被看到。
+        """
+        try:
+            import importlib.util
+            root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            path = os.path.join(root, "tools", "proactive_audit.py")
+            spec = importlib.util.spec_from_file_location("proactive_audit", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            results = mod.audit()
+            high = [r for r in results if r["level"] == "HIGH"]
+            warn = [r for r in results if r["level"] == "WARN"]
+            for r in results:
+                if r["level"] in ("HIGH", "WARN"):
+                    logger.warning("[前瞻巡检] %s(%s)：%s ｜ 建议：%s",
+                                   r["name"], r["level"], r["now"], r["action"])
+            logger.info("[前瞻巡检] 完成：HIGH=%d WARN=%d 共 %d 项",
+                        len(high), len(warn), len(results))
+            return {"high": len(high), "warn": len(warn), "total": len(results)}
+        except Exception as e:
+            logger.warning("[前瞻巡检] 执行失败（不影响其余任务）: %s", e)
+            return {"error": str(e)}
 
     @staticmethod
     def _task_proactive_reminder():

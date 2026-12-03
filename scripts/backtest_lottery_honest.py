@@ -99,6 +99,18 @@ def override_lot(lot, records):
         Data.has_period = orig_has
 
 
+def _is_high_tier(tier):
+    """高档奖（一~四等 / 快乐8 选十中八以上）。JS-20261203-47。
+
+    为什么要单独统计：此前回测只按 min_hit（如 3 个号）判"中"，被低档小奖淹没。
+    实测实盘 771 个期×方案里命中率 19.46%，但高档奖率只有 0.52%——两者差 37 倍。
+    只看"有没有中"会得出"策略不错"的错误结论。
+    """
+    t = str(tier or "")
+    return any(t.startswith(k) for k in ("一等奖", "二等奖", "三等奖", "四等奖",
+                                          "选十中十", "选十中九", "选十中八"))
+
+
 def honest_backtest(lot, window=WINDOW):
     full = Data.load(lot)
     if len(full) < 20:
@@ -113,6 +125,12 @@ def honest_backtest(lot, window=WINDOW):
     hits = 0
     total = 0
     tier_counter = {}
+    # JS-20261203-47：高档奖单独统计（用官方奖级判定，不用 min_hit）
+    from utils.lottery_prize import judge_prize, load_rules
+    _rules = load_rules()
+    high_hits = 0
+    rand_high_expect = 0.0
+    RAND_REPS_HIGH = 20      # 高档奖随机对照采样次数（比 min_hit 的 100 次少，控制耗时）
     rand_hit_expect = 0.0  # 各预测槽随机基准命中概率之和（期望命中注数）
     for i in range(start, len(full)):
         target = full[i]
@@ -132,6 +150,20 @@ def honest_backtest(lot, window=WINDOW):
             if is_hit:
                 hits += 1
                 tier_counter[tier] = tier_counter.get(tier, 0) + 1
+            # JS-20261203-47：官方奖级判定 + 高档奖统计（含随机对照）
+            try:
+                jr = judge_prize(lot, str(p), actual, rules=_rules)
+                if _is_high_tier(jr.get("tier")):
+                    high_hits += 1
+                _rh = 0
+                for _ in range(RAND_REPS_HIGH):
+                    rt = _rand_ticket(lot, p, eng)
+                    rj = judge_prize(lot, str(rt), actual, rules=_rules)
+                    if _is_high_tier(rj.get("tier")):
+                        _rh += 1
+                rand_high_expect += _rh / RAND_REPS_HIGH
+            except Exception:
+                pass
             # 随机基准：同规格随机注单对同一开奖跑 RAND_REPS 次求命中期望
             rh = 0
             for _ in range(RAND_REPS):
@@ -143,6 +175,8 @@ def honest_backtest(lot, window=WINDOW):
     hit_rate = round(hits / total, 4) if total else 0.0
     rand_rate = round(rand_hit_expect / total, 4) if total else 0.0
     gain = round(hit_rate - rand_rate, 4)
+    high_rate = round(high_hits / total, 4) if total else 0.0
+    rand_high_rate = round(rand_high_expect / total, 4) if total else 0.0
     return {
         "lot": lot,
         "total_tests": total,
@@ -151,6 +185,11 @@ def honest_backtest(lot, window=WINDOW):
         "random_baseline_rate": rand_rate,
         "gain": gain,
         "gain_verdict": _gain_verdict(gain, total),
+        # JS-20261203-47：高档奖（值钱的那些）单独报，避免被小奖淹没
+        "high_hits": high_hits,
+        "high_rate": high_rate,
+        "random_high_rate": rand_high_rate,
+        "high_gain": round(high_rate - rand_high_rate, 4),
         "tiers": tier_counter,
         "min_hit": min_hit,
         "window": window,
@@ -185,6 +224,8 @@ def main():
         print(f"  {lot}: 命中率={r['hit_rate']:.2%} vs 随机={r['random_baseline_rate']:.2%} "
               f"gain={r['gain']:+.2%} [{r['gain_verdict']}] "
               f"({r['hits']}/{r['total_tests']}) 奖级={r.get('tiers')} "
+              f"| 高档奖 {r.get('high_hits',0)} 次（率 {r.get('high_rate',0):.2%} vs 随机 "
+              f"{r.get('random_high_rate',0):.2%}） "
               f"({time.time()-t0:.1f}s)")
     ts = time.strftime("%Y%m%d_%H%M%S")
     fname = f"backtest_honest_{ts}.json"
