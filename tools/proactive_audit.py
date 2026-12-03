@@ -124,24 +124,32 @@ def check_backtest_freshness():
         "超过 3 天未回测说明调度可能没跑，检查 mirror_lottery_backtest"
 
 
+LEDGER = os.path.join(DATA, "strategy_ledger.json")
+
+
 def check_strategy_ledger(rows):
-    """按方案统计：样本够了但仍无高档奖优势 → 该考虑下线或降权。"""
-    agg = collections.defaultdict(lambda: [0, 0])
-    seeded = set()
-    for r in rows:
-        sch = str(r.get("scheme") or "")
-        key = (str(r.get("lot") or ""), str(r.get("period") or ""), sch)
-        seeded.add(key)
-        high = any(str(r.get("prize_tier") or "").startswith(k) for k in HIGH_TIER_MARKS)
-        if high:
-            agg[sch][1] += 1
-    for key in seeded:
-        agg[key[2]][0] += 1
-    weak = [s for s, (n, h) in agg.items() if n >= 50 and h == 0]
-    if not weak:
-        return "OK", "没有'样本够但零高档奖'的方案", "保持"
-    return "INFO", "方案 %s 样本已够但高档奖为 0" % "、".join(weak), \
-        "写入策略台账，设定退役/降权条件；不要继续加权重押"
+    """读策略台账（单一真源），而不是自己再算一遍。
+
+    JS-20261203-48：此前这里自带一套判定，与 tools/strategy_ledger.py 口径可能分叉。
+    台账才是真源——它记了上线日、状态变化、预注册的退役条件。巡检只负责"读并提醒"。
+    """
+    if not os.path.isfile(LEDGER):
+        return "WARN", "还没有策略台账", "跑 tools/strategy_ledger.py 生成"
+    try:
+        with open(LEDGER, encoding="utf-8") as f:
+            d = json.load(f) or {}
+    except Exception as e:
+        return "WARN", "台账读取失败: %s" % str(e)[:60], "检查文件是否损坏"
+    sts = d.get("strategies") or {}
+    if not sts:
+        return "WARN", "台账为空", "跑 tools/strategy_ledger.py 生成"
+    no_high = [k for k, v in sts.items() if v.get("status") == "no_high_tier"]
+    active = [k for k, v in sts.items() if v.get("status") == "active"]
+    if no_high:
+        return "INFO", "%d 个组合零高档奖（active %d 个）：%s" % (
+            len(no_high), len(active), "、".join(no_high[:4])), \
+            "须与同彩种随机基准对照后才判退役；彩票本身极难中，零次常属正常"
+    return "OK", "%d 个组合出现过高档奖" % len(active), "保持"
 
 
 def audit():
