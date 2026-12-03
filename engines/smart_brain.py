@@ -437,7 +437,10 @@ class SmartBrain:
         # 优先复用复盘学到的精确偏差（基于真实开奖号，跨实例可见且最准）
         persisted = self.state.get("digit_bias", {}).get(lot)
         if persisted and len(lot_reviews) >= 20:
-            adjustments = {d: float(persisted.get(str(d), 1.0)) for d in all_digits}
+            # JS-20261203-17：旧数据可能已被小样本噪声推到 0.5/1.5 两端，
+            # 读取时先向 1.0 收缩一半，再叠加冷号奖励——避免噪声继续放大。
+            adjustments = {d: 1.0 + (float(persisted.get(str(d), 1.0)) - 1.0) * 0.5
+                           for d in all_digits}
             cold_bonus = self._get_cold_breakthrough(lot, all_digits)
             for d, bonus in cold_bonus.items():
                 adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
@@ -476,19 +479,23 @@ class SmartBrain:
             pred_count = digit_pred_count.get(d, 0)
             hit_count = digit_hit_count.get(d, 0)
 
-            if pred_count == 0:
-                # 从未被预测过 → 轻微升权（可能有盲区）
-                adjustments[d] = 1.1
-            else:
-                hit_rate = hit_count / pred_count
-                # hit_rate基准约0.2-0.3（对3D）或更低（对大号码池）
-                expected_rate = 0.25 if rmax <= 9 else (3 / max(1, (rmax - rmin + 1)))
-                if expected_rate == 0:
-                    expected_rate = 0.05
-
-                bias = hit_rate / max(0.01, expected_rate)
-                adj = 0.7 + bias * 0.5
-                adjustments[d] = max(0.5, min(1.5, adj))
+            # JS-20261203-17：样本不足一律不调。某号只被预测几次时的命中率
+            # （如 2/5=40%）全是噪声，却会把权重顶到 1.5，造成系统性偏向。
+            if pred_count < 10:
+                adjustments[d] = 1.0
+                continue
+            hit_rate = hit_count / pred_count
+            # JS-20261203-17：单号被开出的真实概率 = 每期选出的号数 / 号码池大小。
+            # 原来写死 3（或 3/池），对 3D 是 0.25（实际 3/10=0.3）、对双色球是 3/33
+            # （实际 6/33），基准偏低 → bias 系统性偏高（实测 3D 全部 10 个号都 >1.0）。
+            pick_sizes = {"福彩3D": 3, "排列三": 3, "双色球": 6, "大乐透": 5,
+                          "七乐彩": 7, "快乐8": 20, "七星彩": 7}
+            expected_rate = pick_sizes.get(lot, 3) / max(1, (rmax - rmin + 1))
+            if expected_rate == 0:
+                expected_rate = 0.05
+            bias = hit_rate / max(0.01, expected_rate)
+            adj = 0.7 + bias * 0.5
+            adjustments[d] = max(0.8, min(1.25, adj))
 
         # 冷号突破修正：遗漏很久的号码额外加权
         cold_bonus = self._get_cold_breakthrough(lot, all_digits)
@@ -674,8 +681,16 @@ class SmartBrain:
             pick_size = len(actual_nums) if actual_nums else 3
             expected = min(1.0, pick_size / max(1, pool_size))
 
-            new_bias = old_bias * 0.8 + (actual_rate / max(0.01, expected)) * 0.2
-            new_bias = max(0.5, min(1.5, new_bias))
+            # JS-20261203-17：样本不足时不许把噪声当规律。某号只被预测过几次，
+            # 命中率 40% 看着"高于期望 18%"，其实全是小样本噪声，却会把 bias 顶到
+            # 1.5 / 压到 0.5 两端——实测双色球 13 个号顶格 1.5、5 个压到 0.5，
+            # 等于用随机噪声系统性偏向某几个号（1~6 号全 1.5、7~11 号全 0.5）。
+            # 样本 < 10 只缓慢回归 1.0；夹取范围也收窄，不让它极化。
+            if pred >= 10:
+                new_bias = old_bias * 0.8 + (actual_rate / max(0.01, expected)) * 0.2
+            else:
+                new_bias = old_bias * 0.9 + 1.0 * 0.1
+            new_bias = max(0.75, min(1.35, new_bias))
 
             lot_bias[str(d)] = round(new_bias, 3)
 

@@ -3922,6 +3922,10 @@ class App:
             if w:
                 best, score = max(w.items(), key=lambda kv: kv[1])
                 uniform = 1.0 / len(w)
+                # JS-20261203-17：并列最高时优先默认方案，别让 dict 顺序决定选哪套
+                top = [k for k, v in w.items() if abs(v - score) < 1e-9]
+                if len(top) > 1 and "默认方案" in top:
+                    best = "默认方案"
                 if score > uniform + 0.02:
                     self.log("🧠 %s 自动选方案：%s（权重 %.2f > 均匀 %.2f）"
                              % (lot, best, score, uniform))
@@ -4216,6 +4220,12 @@ class App:
                 self.log("方案：自动匹配（逐彩种按大脑权重选，数据不足回退默认）")
             else:
                 self.log("方案：%s（三套方案中奖概率相同，只是风格不同）" % picked)
+            # JS-20261203-17：期号框若是我自动填的（等于 _auto_period），绝不能全彩种共用——
+            # 各彩种期号规则不同（3D/排列三/快乐8 按日累计、双色球按周），共用会把
+            # 双色球的 2026139 套到 3D 上 → "已开奖，跳过"，三个彩种白跑。
+            _pv = (per_value or "").strip()
+            if _pv and _pv == getattr(self, "_auto_period", ""):
+                per_value = None      # 自动填的值 → 逐彩种各算各的下期
             success_count = 0
             skip_count = 0
             fail_count = 0
