@@ -64,6 +64,35 @@ def test_heavy_tasks_are_mutually_exclusive(monkeypatch):
     assert s._execute_task("auto_review") == "review-ok"
 
 
+def test_same_heavy_task_does_not_run_twice(monkeypatch):
+    """JS-20261203-37：同名重任务不许并发跑两份。
+
+    日志实证：开机自迭代自己 run_once 了一次 data_refresh，调度器 60 秒定时器
+    又起一次 → 同一秒两份、源站请求翻倍，第二份白等 120 秒才超时。
+    """
+    import threading
+    s = st.TaskScheduler()
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow():
+        calls.append(1)
+        started.set()
+        release.wait(3)
+        return "ok"
+
+    s.register("data_refresh", slow, interval_minutes=60)
+    t = threading.Thread(target=s._execute_task, args=("data_refresh",))
+    t.start()
+    assert started.wait(3)
+
+    assert s._execute_task("data_refresh") is None, "同名任务在跑时应直接跳过"
+    assert len(calls) == 1, "同名任务不能并发执行两次"
+
+    release.set()
+    t.join(5)
+
+
 def test_data_refresh_waits_instead_of_skipping(monkeypatch):
     """JS-20261203-35：抓取是数据源，抢不到锁要等，不能像复盘那样跳过。
 

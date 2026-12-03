@@ -33,6 +33,11 @@ _FIRST_RUN_DELAY = 60
 # JS-20261203-25：重任务互斥组——同一时刻只允许一个在跑（都吃磁盘/网络/CPU）
 _HEAVY_MUTEX_TASKS = {"data_refresh", "auto_review"}
 _HEAVY_LOCK = threading.Lock()
+# JS-20261203-37：谁正在跑（同名任务并发没有意义，直接跳过）。
+# 日志实证：开机自迭代自己 run_once 了一次 data_refresh，调度器 60 秒定时器
+# 又起一次 → 同一秒两份、源站请求翻倍，第二份白等 120 秒才超时。
+_HEAVY_STATE = {"running": None}
+_HEAVY_STATE_LOCK = threading.Lock()
 
 # JS-20260925-04：跨重启补跑 —— 长周期任务的 last_run 持久化。
 # 背景（实测取证）：服务实际连续运行时间只有几小时（日志显示 09-24 04:42 启动、
@@ -421,6 +426,12 @@ class TaskScheduler:
             # 抢不到锁的一律本轮跳过，下一轮再来——绝不排队等待，避免任务堆积。
             _heavy = name in _HEAVY_MUTEX_TASKS
             if _heavy:
+                # JS-20261203-37：同名任务已在跑就直接跳过——重复抓取不会带来新数据，
+                # 却会让源站请求翻倍、还要白等锁超时。
+                with _HEAVY_STATE_LOCK:
+                    if _HEAVY_STATE["running"] == name:
+                        logger.info("[调度器] '%s' 已在执行中，本次跳过（不做重复劳动）", name)
+                        return None
                 got = _HEAVY_LOCK.acquire(blocking=False)
                 if not got and name == "data_refresh":
                     # JS-20261203-35：数据抓取是数据源，且别人通常只占几百毫秒
@@ -433,9 +444,13 @@ class TaskScheduler:
                     with self._lock:
                         task["last_error"] = "跳过：重任务互斥"
                     return None
+                with _HEAVY_STATE_LOCK:
+                    _HEAVY_STATE["running"] = name
                 try:
                     result = func()
                 finally:
+                    with _HEAVY_STATE_LOCK:
+                        _HEAVY_STATE["running"] = None
                     _HEAVY_LOCK.release()
             else:
                 result = func()
