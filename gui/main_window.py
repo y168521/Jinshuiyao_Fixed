@@ -4540,8 +4540,23 @@ class App:
                     and str(p.get("period") or "") == str(per)
                     and str(p.get("scheme") or "") == scheme)
                 if _batch_no > 1:
+                    # JS-20261203-54：选号档案——不用手动保存，档案本来就在
+                    # predictions.json 里（每批都带开奖号和命中数）。这里把"已存
+                    # 几批 + 上批命中几注"直接说出来，让一期多注的价值看得见。
                     self.log("%s 第%s期已有多批记录，本批为第 %d 批（按期统计时不重复计数）"
                              % (lot, fmt_period(lot, per), _batch_no))
+                    try:
+                        from utils.selection_archive import batch_review
+                        prior = batch_review(self.preds, lot, per, top_n=1)
+                        if prior and prior[0]["hits"] > 0:
+                            self.log("📒 选号档案：本期已存 %d 批，命中最好的一批中 %d 注%s"
+                                     % (_batch_no - 1, prior[0]["hits"],
+                                        ("（%s）" % prior[0]["tier"]) if prior[0]["tier"] else ""))
+                        else:
+                            self.log("📒 选号档案：本期已存 %d 批（开奖后自动对照，无需手动保存）"
+                                     % (_batch_no - 1))
+                    except Exception:
+                        pass
                 for play_type in ("单注", "复式", "胆拖", "直选推荐"):
                     for nums in tickets.get(play_type, []):
                         if not nums:
