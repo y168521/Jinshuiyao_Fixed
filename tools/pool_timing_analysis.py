@@ -1,16 +1,15 @@
-"""奖池时机分析：奖池滚存到底会不会让期望值上升（JS-20261203-49）。
+"""奖池时机分析：奖池滚存到底会不会让期望值上升（JS-20261203-49/50）。
 
 假设（逆向思维"选时机"）：奖池滚存越大，头奖金额越高，单注期望可能转正。
 
-实证结论（203 期双色球真实数据）：
-  · 平均返奖率 47.0%，单注期望 0.94 元（成本 2 元，平均亏 1.06 元）
-  · **奖池 ≥5 亿的 182 期：平均返奖率 47.1%；奖池 <5 亿的 21 期：45.9%** → 几乎无差异
-  · 原因：中国彩票奖金按当期销售额固定比例分配，奖池只是"未派出的头奖"累积，
-    不会提高当期的派奖比例。
-  · 唯一超过 100% 的一期（2025090，104.2%）是**头奖井喷 51 注**——动用了奖池，
-    但这是事后才知道，事前不可预测。
-
-所以"选时机"这条路走不通；真正能动的只有"分奖人数"（去拥挤）。
+**结论分彩种，不能一概而论**：
+  · **双色球（无奖池上浮规则）**：203 期，平均返奖率 47.0%，单注期望 0.94 元；
+    奖池 ≥5 亿 47.1% vs <5 亿 45.9% → 无差异。奖池不影响期望。
+  · **大乐透（有奖池上浮规则，财综〔2025〕51号：奖池≥8亿时三~七等奖上浮）**：
+    1095 期，分档后返奖率**单调上升**——
+      4~8 亿 46.6% → 8~10 亿 51.4% → 12~15 亿 55.2% → ≥15 亿 **61.0%**
+    **21 期（1.9%）返奖率超过 100%**（最高 221.8%，单注期望 4.44 元），
+    奖池中位 10.8 亿 —— 确实是正期望，但无法事前识别（要靠头奖井喷）。
 
 用法：python tools/pool_timing_analysis.py [彩种]
 """
@@ -25,6 +24,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOT_DIR = os.path.join(ROOT, "金水谣数据", "lot_data")
 
 
+def _num(v):
+    """安全转数字（大乐透奖级里有空字符串，直接 float 会抛异常吞掉整期）。"""
+    try:
+        s = str(v if v is not None else "").replace(",", "").strip()
+        return float(s) if s else 0.0
+    except Exception:
+        return 0.0
+
+
 def analyze(lot="双色球", big_pool=5e8):
     path = os.path.join(LOT_DIR, "%s.json" % lot)
     if not os.path.isfile(path):
@@ -34,11 +42,11 @@ def analyze(lot="双色球", big_pool=5e8):
     rows = []
     for x in arr:
         try:
-            pool = float(x.get("奖池") or 0)
-            sale = float(x.get("销售额") or 0)
+            pool = _num(x.get("奖池"))
+            sale = _num(x.get("销售额"))
             tiers = x.get("奖级明细") or []
-            paid = sum(float(t.get("typenum") or 0) * float(t.get("typemoney") or 0)
-                       for t in tiers)
+            paid = sum(_num(t.get("typenum")) * _num(t.get("typemoney"))
+                       for t in tiers if isinstance(t, dict))
             if pool <= 0 or sale <= 0 or paid <= 0:
                 continue
             first = tiers[0] if tiers else {}
@@ -46,8 +54,8 @@ def analyze(lot="双色球", big_pool=5e8):
                 "period": x.get("period"),
                 "pool": pool, "sale": sale, "paid": paid,
                 "rate": paid / sale,
-                "first_n": int(float(first.get("typenum") or 0)),
-                "first_money": float(first.get("typemoney") or 0),
+                "first_n": int(_num(first.get("typenum"))),
+                "first_money": _num(first.get("typemoney")),
             })
         except Exception:
             continue
@@ -92,6 +100,35 @@ def analyze(lot="双色球", big_pool=5e8):
         print("  期%s 奖池%.1f亿 销售%.1f亿 返奖率%.1f%% 头奖%d注×%.0f万" % (
             r["period"], r["pool"] / 1e8, r["sale"] / 1e8, r["rate"] * 100,
             r["first_n"], r["first_money"] / 1e4))
+
+    # JS-20261203-50：按奖池分档——大乐透这类"有上浮规则"的彩种会单调上升，
+    # 双色球没有上浮规则则应平稳。分档比"二分法"更能看出拐点。
+    print("\n按奖池分档（期数 / 平均返奖率 / 单注期望 / 其中>100%的期数）：")
+    bands = [(0, 4, "<4亿"), (4, 8, "4~8亿"), (8, 10, "8~10亿"),
+             (10, 12, "10~12亿"), (12, 15, "12~15亿"), (15, 10 ** 6, "≥15亿")]
+    band_out = []
+    for lo, hi, label in bands:
+        g = [r for r in rows if lo * 1e8 <= r["pool"] < hi * 1e8]
+        if not g:
+            continue
+        rr = [r["rate"] for r in g]
+        pos = sum(1 for v in rr if v > 1.0)
+        band_out.append({"band": label, "periods": len(g),
+                         "rate": round(st.mean(rr), 4), "pos_periods": pos})
+        print("  %-9s %4d 期  %5.1f%%  %.2f 元   %d 期" % (
+            label, len(g), st.mean(rr) * 100, st.mean(rr) * 2, pos))
+
+    pos_all = [r for r in rows if r["rate"] > 1.0]
+    print("\n返奖率超过 100%%（正期望）的期：%d / %d = %.1f%%" % (
+        len(pos_all), len(rows), 100.0 * len(pos_all) / len(rows)))
+    if pos_all:
+        print("  这些期的奖池：最低 %.1f 亿 / 中位 %.1f 亿 / 最高 %.1f 亿" % (
+            min(r["pool"] for r in pos_all) / 1e8,
+            st.median([r["pool"] for r in pos_all]) / 1e8,
+            max(r["pool"] for r in pos_all) / 1e8))
+        print("  注意：正期望来自「头奖井喷」，事前无法识别——不能当策略用。")
+    out["bands"] = band_out
+    out["positive_periods"] = len(pos_all)
 
     outp = os.path.join(ROOT, "金水谣数据", "attribution", "pool_timing_%s.json" % lot)
     os.makedirs(os.path.dirname(outp), exist_ok=True)
