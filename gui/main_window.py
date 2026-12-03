@@ -57,22 +57,23 @@ except ImportError:
 PRED_TABLE_COLUMNS = (
     ("period", "期号", 100),
     ("lot", "彩种", 70),
-    ("nums", "号码", 300),
-    # JS-20261203-04：60px 把「组六复式」4 个字切掉半边（用户截图反复指出
-    # 「有的空间压缩到没有了」）。窄列按最长内容给足，不再写死一个偏小的值。
-    ("type", "类型", 80),
+    # JS-20261203-33：按最长内容定宽，别让"号码"占一大片而"类型"被切。
+    # 号码最长 '04,05,18,25,30,32+10'（19 字符）→ 230 够；类型最长
+    # '组六复式(6码)'（7 个中文字 ≈ 120px）→ 原来 80 必然截断。
+    ("nums", "号码", 230),
+    ("type", "类型", 120),
     ("scheme", "方案", 90),
     ("confidence", "SQI", 56),
     ("hits", "命中", 56),
     # JS-20261130-12：命中的具体号码（预测号∩开奖号）。「命中」列只有个数，
     # 具体中哪几个要肉眼比对；挑成一列一眼可见。全中时较长，看不全就双击看详情。
-    ("matched", "中号", 130),
+    ("matched", "中号", 150),
     ("coverage", "覆盖度", 68),
     ("status", "状态", 70),
     # JS-20261006-01：此列原名「日期」却显示 date（=生成时间），国庆休市期间
     # 10-01 生成的号要到 10-05 才开奖，两者差 4 天，用户看到「日期不对」。
     # 改为显示真正的开奖日期 draw_date；未开奖显示「待开奖」。
-    ("date", "开奖日期", 130),
+    ("date", "开奖日期", 120),
     # JS-20261127-02：撞号风险(避撞号检查) + 奖金参考(官方奖级判定)。
     # 只展示、不进选号权重——避免把"少分奖"误解成"更可能中"。
     ("crowd", "撞号风险", 80),
@@ -90,7 +91,7 @@ STRETCH_COLS = {"nums", "matched", "date", "scheme", "prize"}
 # 号码列要装下快乐8 的 20 个号，权重最高；窄列完全不参与分配（贴内容）。
 PRED_COL_MIN = {"nums": 220, "matched": 90, "date": 90,
                 "scheme": 70, "prize": 80}
-PRED_COL_WEIGHT = {"nums": 5, "matched": 2, "date": 2,
+PRED_COL_WEIGHT = {"nums": 5, "matched": 2, "date": 1,
                    "scheme": 1, "prize": 1}
 
 # JS-20261203-04：每列「内容真正需要多宽」（含表头与单元格内边距，像素估算）。
@@ -134,7 +135,10 @@ def allocate_pred_column_widths(avail):
     wsum = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in stretch_ids)) or 1.0
     for cid in stretch_ids:
         widths[cid] = mins[cid] + int(leftover * PRED_COL_WEIGHT.get(cid, 1) / wsum)
-    NUMS_CAP = 780
+    # JS-20261203-33：号码列封顶 460（必须 ≥ PRED_COL_CONTENT["nums"]=420，
+    # 否则快乐8 的 20 个号会被截）。原 780 实测 2000 宽时会涨到 670px，
+    # 左边号码、右边一大片空；超出部分按权重分给其它长列，整行均匀变宽。
+    NUMS_CAP = 460
     if widths["nums"] > NUMS_CAP:
         over = widths["nums"] - NUMS_CAP
         widths["nums"] = NUMS_CAP
@@ -142,8 +146,8 @@ def allocate_pred_column_widths(avail):
         w2 = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in others)) or 1.0
         for cid in others:
             widths[cid] += int(over * PRED_COL_WEIGHT.get(cid, 1) / w2)
-    # 取整误差补齐，保证列宽总和刚好贴合可用宽度（否则右侧留白 / 被 Tk 乱撑）
-    widths["nums"] += target - sum(widths.values())
+    # 取整误差给最后一列，保证总和贴合可用宽度（否则右侧留白）
+    widths["prize"] += target - sum(widths.values())
     return widths
 
 
