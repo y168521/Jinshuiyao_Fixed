@@ -80,3 +80,16 @@ def test_config_declares_official_mode():
     assert rules["七星彩"]["judge"] == "qxc_official"
     conds = " ".join(str(t.get("cond", "")) for t in rules["七星彩"]["tiers"])
     assert "任意3位" in conds, "规则表必须写明六等奖是『任意3位』"
+
+
+def test_qxc_random_expectation_is_position_based():
+    """七星彩按位随机期望 = 6×1/10 + 1/15 ≈ 0.67（JS-20261203-15）。
+
+    曾写成 2.97/3.08/3.00，高 4~7 倍，导致大脑把七星彩判成"亏损"并
+    自动停用单注/复式/胆拖（用户表现为"七星彩不出号"）。
+    """
+    from engines.prediction_service import _PLAY_EXPECTED
+    for t in ("单注", "复式", "胆拖"):
+        exp = _PLAY_EXPECTED.get(("七星彩", t))
+        assert exp is not None, "缺 七星彩/%s 的随机期望" % t
+        assert 0.5 <= exp <= 1.5, "七星彩%s 期望 %.2f 明显偏离按位随机(0.67)" % (t, exp)
