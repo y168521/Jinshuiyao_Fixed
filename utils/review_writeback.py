@@ -91,7 +91,8 @@ def _stamp_official_prize(pred, actual):
     """
     try:
         from utils.lottery_prize import judge_prize
-        res = judge_prize(pred.get("lot", ""), pred.get("nums", ""), actual)
+        res = judge_prize(pred.get("lot", ""), pred.get("nums", ""), actual,
+                          pred_type=pred.get("type"))
     except Exception:
         res = None
     if not isinstance(res, dict):

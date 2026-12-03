@@ -147,7 +147,7 @@ def _longest_run(seq):
     return best
 
 
-def judge_prize(lot, pred_str, actual_str, rules=None):
+def judge_prize(lot, pred_str, actual_str, rules=None, pred_type=None):
     """按官方规则判定中奖
 
     Args:
@@ -202,8 +202,21 @@ def judge_prize(lot, pred_str, actual_str, rules=None):
             return _ret(None, STATUS_LOSE)
 
         if mode == "three_digit":
-            p, a = _digits3(pred_str), _digits3(actual_str)
-            if not p or not a:
+            a = _digits3(actual_str)
+            if not a:
+                return _ret(None, STATUS_NOT_APPLICABLE)
+            p = _digits3(pred_str)
+            if p is None:
+                # JS-20261203-14：组六复式（N 码，N≥4）——从 N 个号里选 3 个不重复组合，
+                # 开奖为组六（3 位全不同）且 3 个数字都在集合内 → 中 1 注组六（173 元）；
+                # 开奖为组三/豹子或含集合外的号 → 不中（这是可判的，不该标"判不了"）。
+                # 其它复式（直选复式）与胆拖仍判不了，保持 not_applicable，绝不猜。
+                if pred_type and "组六复式" in str(pred_type):
+                    nums = [x for x in _split(pred_str) if x]
+                    if len(nums) >= 4 and len(set(nums)) == len(nums):
+                        if len(set(a)) == 3 and set(a) <= set(nums):
+                            return _ret("组六", STATUS_WIN, _prize_of(spec, "组六"))
+                        return _ret(None, STATUS_LOSE)
                 return _ret(None, STATUS_NOT_APPLICABLE)
             if p == a:
                 return _ret("直选", STATUS_WIN, _prize_of(spec, "直选"))
