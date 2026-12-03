@@ -54,3 +54,33 @@ def test_gui_writes_scheme_difference_on_screen():
     assert "self._scheme_hint" in src and "_update_scheme_hint()" in src
     assert "热号看近 30 期" in src and "热号看近 100 期" in src
     assert "中奖概率完全相同" in src, "必须写明三套方案不改变中奖概率"
+
+
+def test_today_button_really_passes_scheme():
+    """今日预测是用户唯一入口：必须把界面所选方案传下去。
+
+    JS-20261203-08：此前 _today_job 调 _generate_for_lot 时不传 scheme，
+    默认参数"默认方案"生效，用户选智能融合/参考完全不生效。
+    """
+    src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
+    assert 'scheme = (self.scheme_var.get() or "默认方案").strip()' in src, \
+        "今日预测必须读取界面所选方案"
+    assert "self._generate_for_lot(lot, plan, scheme=scheme," in src, \
+        "必须把 scheme 传给每个今日彩种"
+
+
+def test_generate_never_overrides_scheme_window():
+    """generate 不许再传死 hot_window，否则方案的热号窗口被界面默认值覆盖。"""
+    src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
+    assert "scheme=scheme, hot_window=None" in src, \
+        "单彩种生成必须传 hot_window=None，让方案决定窗口"
+    assert src.count("hot_window=None,") >= 2, "两处 generate 都要放行方案窗口"
+
+
+def test_scheme_buttons_exist_and_highlight():
+    """用户「现在没有智能融合的按钮了」——三套方案必须是可见按钮且高亮当前项。"""
+    src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
+    assert '("默认", "默认方案"), ("融合", "智能融合"), ("参考", "参考方案")' in src, \
+        "三套方案必须做成按钮，不能只留输入框"
+    assert "self._scheme_btns[_name] = _b" in src, "按钮要留引用用于高亮"
+    assert "b.config(bg=T.BG_ACTIVE if on else T.BG_HOVER" in src, "当前方案必须高亮"

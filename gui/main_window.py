@@ -2245,11 +2245,16 @@ class App:
 
         tk.Label(row1, text="方案:", font=(T.FONT_FAMILY, 10),
                  fg=T.TEXT_SECONDARY, bg=T.BG_DEEP).pack(side=tk.LEFT, padx=(12, 2))
-        scheme_entry = tk.Entry(row1, textvariable=self.scheme_var, width=12,
-                                font=(T.FONT_FAMILY, 10), bg=T.BG_INPUT, fg=T.TEXT_PRIMARY,
-                                insertbackground=T.TEXT_PRIMARY, bd=0, relief='flat')
-        scheme_entry.pack(side=tk.LEFT, padx=2)
-        self._action_btns.append(scheme_entry)
+        # JS-20261203-08：用户「现在没有智能融合的按钮了」——方案从输入框改回三个按钮，
+        # 点一下即切换、当前方案高亮；scheme_var 仍是唯一真源（今日预测读它）。
+        self._scheme_btns = {}
+        for _text, _name in (("默认", "默认方案"), ("融合", "智能融合"), ("参考", "参考方案")):
+            _b = tk.Button(row1, text=_text, font=(T.FONT_FAMILY, 9), bd=0,
+                           padx=8, pady=2, cursor='hand2',
+                           command=lambda n=_name: self.scheme_var.set(n))
+            _b.pack(side=tk.LEFT, padx=1)
+            self._scheme_btns[_name] = _b
+            self._action_btns.append(_b)
         # JS-20261203-07：用户「好像没有详细标注」——三套方案过去只是三个名字，
         # 界面上也没写差别。现在把每套的真实参数直接写在旁边，随输入实时更新。
         self._scheme_hint = tk.Label(
@@ -3648,7 +3653,7 @@ class App:
                     lot,
                     play_plan=self.play_plan,
                     scheme=scheme,
-                    hot_window=self.hot_window,
+                    hot_window=None,
                     per_value=per_value,
                     vote_value=self.vote_var.get()
                 )
@@ -3903,6 +3908,12 @@ class App:
             "参考方案": "热号看近 100 期：更稳、偏保守",
         }
         lbl.config(text=hints.get(name, "自定义名 → 按默认方案执行"))
+        # 当前方案高亮（JS-20261203-08：按钮组，一眼看出选了哪套）
+        for n, b in getattr(self, "_scheme_btns", {}).items():
+            on = (n == name)
+            b.config(bg=T.BG_ACTIVE if on else T.BG_HOVER,
+                     fg=T.TEXT_PRIMARY if on else T.TEXT_SECONDARY,
+                     activebackground=T.BG_ACTIVE)
 
     def _open_brain_console(self):
         """点大脑状态 → 控制台看大脑日报/AI 用量（单一真源取路由）。"""
@@ -4135,13 +4146,18 @@ class App:
                 self.log("今日无开奖彩种", "INFO")
                 return
             self.log(f"今日开奖彩种({len(today_lots)}个)：{'、'.join(today_lots)}")
+            # JS-20261203-08：今日预测此前压根没把方案传下去（_generate_for_lot 默认
+            # "默认方案"），用户在界面上选智能融合/参考完全不生效——而用户实际只用这个按钮。
+            scheme = (self.scheme_var.get() or "默认方案").strip()
+            self.log("本次方案：%s（三套方案中奖概率相同，只是风格不同）" % scheme)
             success_count = 0
             skip_count = 0
             fail_count = 0
             for lot in today_lots:
                 plan = self._PLAY_PLANS.get(lot, _DEFAULT_PLAY_PLAN)
                 try:
-                    result = self._generate_for_lot(lot, plan, per_value=per_value, vote_value=vote_value)
+                    result = self._generate_for_lot(lot, plan, scheme=scheme,
+                                                    per_value=per_value, vote_value=vote_value)
                     if result == "success":
                         success_count += 1
                     elif result == "skip":
@@ -4207,7 +4223,8 @@ class App:
                 hot_window=self.hot_window,
                 on_log=self.log
             )
-            result = svc.generate(lot, play_plan=play_plan, scheme=scheme, hot_window=self.hot_window,
+            # hot_window=None：让方案自己决定窗口（JS-20261203-08，此前传死 50 会覆盖方案）
+            result = svc.generate(lot, play_plan=play_plan, scheme=scheme, hot_window=None,
                                   per_value=per_value, vote_value=vote_value)
             if result["success"]:
                 now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
