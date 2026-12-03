@@ -1128,6 +1128,7 @@ class JinshuiyaoScheduler(TaskScheduler):
             ("strategy_ledger", "tools/strategy_ledger.py"),
             ("pool_timing_analysis(双色球)", "tools/pool_timing_analysis.py 双色球"),
             ("pool_timing_analysis(大乐透)", "tools/pool_timing_analysis.py 大乐透"),
+            ("crowd_cost_analysis(大乐透)", "tools/crowd_cost_analysis.py 大乐透"),
         ]
         done, failed = [], []
         for name, cmd in tools:
