@@ -63,10 +63,9 @@ def test_today_button_really_passes_scheme():
     默认参数"默认方案"生效，用户选智能融合/参考完全不生效。
     """
     src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
-    assert 'scheme = (self.scheme_var.get() or "默认方案").strip()' in src, \
-        "今日预测必须读取界面所选方案"
-    assert "self._generate_for_lot(lot, plan, scheme=scheme," in src, \
-        "必须把 scheme 传给每个今日彩种"
+    assert "self._resolve_scheme(lot)" in src, "今日预测必须按彩种解析方案"
+    assert "self._generate_for_lot(lot, plan, scheme=self._resolve_scheme(lot)," in src, \
+        "必须把解析后的方案传给每个今日彩种"
 
 
 def test_generate_never_overrides_scheme_window():
@@ -80,7 +79,16 @@ def test_generate_never_overrides_scheme_window():
 def test_scheme_buttons_exist_and_highlight():
     """用户「现在没有智能融合的按钮了」——三套方案必须是可见按钮且高亮当前项。"""
     src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
-    assert '("默认", "默认方案"), ("融合", "智能融合"), ("参考", "参考方案")' in src, \
-        "三套方案必须做成按钮，不能只留输入框"
+    assert '("自动", "自动"), ("默认", "默认方案")' in src, \
+        "方案必须是按钮（含自动），不能只留输入框"
     assert "self._scheme_btns[_name] = _b" in src, "按钮要留引用用于高亮"
     assert "b.config(bg=T.BG_ACTIVE if on else T.BG_HOVER" in src, "当前方案必须高亮"
+
+
+def test_auto_scheme_has_threshold_and_fallback():
+    """「自动」必须按大脑权重选，且差异不明显时回退默认（不能拿噪声当依据）。"""
+    src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
+    assert "def _resolve_scheme" in src, "必须有方案自动匹配"
+    assert "uniform + 0.02" in src, "自动选要设差异阈值"
+    assert "get_strategy_weights" in src, "必须读大脑权重"
+    assert 'return "默认方案"' in src, "数据不足要回退默认"

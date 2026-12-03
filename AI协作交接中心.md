@@ -1483,3 +1483,12 @@
   - 验证：`test_hit_stats.py` 19 项绿、相关 47 项绿、编译 OK。
   - 影响/回滚：改 gui/main_window.py；数据加 `judge_status` 字段（predictions.json 有 .bak_status_* 备份）。`git revert` + 备份回滚。
   - 关联：JS-20261203-11（七星彩规则）、JS-20261203-06（七乐彩门槛）
+
+- **JS-20261203-13（2026-12-03）· 方案「自动匹配」+ 确认今日预测确实带大脑**：
+  - 用户问两件事：①点「今日预测」会不会通过智能大脑辅助出号；②会不会自己匹配用默认还是智能融合。
+  - **问题①答案：会**。`_generate_for_lot` 传 `brain=self.brain`（App 初始化 `SmartBrain()`），三条通路都在跑：`_brain_play_health`（近 30 期玩法命中率 < 随机基准 60% 停用、>140% 加注）、`_brain_consensus_order`（维度共识 × 号码偏差）、`_apply_brain_adjustments`（偏差系数乘热号权重，已补可见日志）。
+  - **问题②答案：此前不会**——方案只读界面 `scheme_var`（默认"默认方案"），系统不会自己判断。已补：方案按钮组新增**「自动」并设为默认**，`_resolve_scheme(lot)` 按 `brain.get_strategy_weights(lot)` 取最高，但**必须高于均匀 2 个百分点才采用**，否则回退默认方案并打日志说明（三套差异不明显），避免拿噪声当依据瞎切。
+  - 今日预测逐彩种解析（每个彩种可能选到不同方案），`gen_one` 单彩种同样走解析；日志会打「自动选方案：X（权重 0.xx > 均匀 0.xx）」或「默认方案（差异不明显 …）」。
+  - 验证：`test_z_scheme_profiles.py` 9 项绿（含新增"自动必须有阈值+回退"断言）；编译 OK；**真启动存活 14 秒**（改了 GUI 必须真启动，静态测试抓不到 NameError）。
+  - 影响/回滚：改 gui/main_window.py + tests/unit/test_z_scheme_profiles.py。`git revert` 回滚。
+  - 关联：JS-20261203-07（方案做实）、JS-20261203-08（今日预测传方案）、JS-20261203-12（统计口径）

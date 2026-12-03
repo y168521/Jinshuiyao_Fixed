@@ -1000,7 +1000,7 @@ class App:
         # ----- 界面变量 -----
         self.lot_var = tk.StringVar(value=LOT_ALL[0] if LOT_ALL else "双色球")
         self.per_var = tk.StringVar()
-        self.scheme_var = tk.StringVar(value="默认方案")
+        self.scheme_var = tk.StringVar(value="自动")
         self.budget_entry_var = tk.StringVar(value=str(self.max_budget))
 
         # ----- 加载数据 -----
@@ -2261,7 +2261,8 @@ class App:
         # JS-20261203-08：用户「现在没有智能融合的按钮了」——方案从输入框改回三个按钮，
         # 点一下即切换、当前方案高亮；scheme_var 仍是唯一真源（今日预测读它）。
         self._scheme_btns = {}
-        for _text, _name in (("默认", "默认方案"), ("融合", "智能融合"), ("参考", "参考方案")):
+        for _text, _name in (("自动", "自动"), ("默认", "默认方案"),
+                             ("融合", "智能融合"), ("参考", "参考方案")):
             _b = tk.Button(row1, text=_text, font=(T.FONT_FAMILY, 9), bd=0,
                            padx=8, pady=2, cursor='hand2',
                            command=lambda n=_name: self.scheme_var.set(n))
@@ -3640,8 +3641,8 @@ class App:
         except (ValueError, TypeError):
             self.max_budget = DEFAULT_MAX_BUDGET
 
-        # 方案名
-        scheme = self.scheme_var.get().strip() or "默认方案"
+        # 方案名（选「自动」时按大脑权重逐彩种匹配）
+        scheme = self._resolve_scheme(lot)
 
         # 期号
         per_value = self.per_var.get().strip() or None
@@ -3905,6 +3906,33 @@ class App:
         except Exception as e:
             logger.warning("[避撞明细] 重排列数失败(保留原布局): %s", e)
 
+    def _resolve_scheme(self, lot):
+        """把界面选择解析成真正要用的方案（JS-20261203-13）。
+
+        用户问「会不会自己匹配默认还是智能融合」——此前不会，必须手选。
+        现在「自动」：按大脑给该彩种的方案权重取最高；但只有明显高于均匀
+        （>2 个百分点）才采用，否则回退默认方案——避免拿噪声当依据瞎切。
+        """
+        name = (self.scheme_var.get() or "").strip()
+        if name and name != "自动":
+            return name
+        try:
+            brain = getattr(self, "brain", None)
+            w = brain.get_strategy_weights(lot) if brain is not None else {}
+            if w:
+                best, score = max(w.items(), key=lambda kv: kv[1])
+                uniform = 1.0 / len(w)
+                if score > uniform + 0.02:
+                    self.log("🧠 %s 自动选方案：%s（权重 %.2f > 均匀 %.2f）"
+                             % (lot, best, score, uniform))
+                    return best
+                self.log("🧠 %s 自动选方案：默认方案（三套差异不明显 %.2f/%.2f/%.2f）"
+                         % (lot, w.get("默认方案", 0), w.get("智能融合", 0),
+                            w.get("参考方案", 0)))
+        except Exception as e:
+            print("[自动方案] 解析失败，回退默认方案: %s" % e)
+        return "默认方案"
+
     def _refresh_period_hint(self):
         """期号框自动填「下期期号」（JS-20261203-11）。
 
@@ -3937,6 +3965,7 @@ class App:
         T = ModernTheme
         name = (self.scheme_var.get() or "").strip() or "默认方案"
         hints = {
+            "自动": "按大脑权重自动选（数据不足回退默认）",
             "默认方案": "热号看近 50 期、不投票：均衡",
             "智能融合": "热号看近 30 期 + 多引擎投票：更贴近期",
             "参考方案": "热号看近 100 期：更稳、偏保守",
@@ -4180,17 +4209,20 @@ class App:
                 self.log("今日无开奖彩种", "INFO")
                 return
             self.log(f"今日开奖彩种({len(today_lots)}个)：{'、'.join(today_lots)}")
-            # JS-20261203-08：今日预测此前压根没把方案传下去（_generate_for_lot 默认
-            # "默认方案"），用户在界面上选智能融合/参考完全不生效——而用户实际只用这个按钮。
-            scheme = (self.scheme_var.get() or "默认方案").strip()
-            self.log("本次方案：%s（三套方案中奖概率相同，只是风格不同）" % scheme)
+            # JS-20261203-13：方案逐彩种解析——选「自动」时按大脑权重匹配，
+            # 选具体方案时全部用它。此前不传 scheme 会一律走默认方案。
+            picked = (self.scheme_var.get() or "自动").strip()
+            if picked == "自动":
+                self.log("方案：自动匹配（逐彩种按大脑权重选，数据不足回退默认）")
+            else:
+                self.log("方案：%s（三套方案中奖概率相同，只是风格不同）" % picked)
             success_count = 0
             skip_count = 0
             fail_count = 0
             for lot in today_lots:
                 plan = self._PLAY_PLANS.get(lot, _DEFAULT_PLAY_PLAN)
                 try:
-                    result = self._generate_for_lot(lot, plan, scheme=scheme,
+                    result = self._generate_for_lot(lot, plan, scheme=self._resolve_scheme(lot),
                                                     per_value=per_value, vote_value=vote_value)
                     if result == "success":
                         success_count += 1
