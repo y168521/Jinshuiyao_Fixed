@@ -224,6 +224,33 @@ def judge_prize(lot, pred_str, actual_str, rules=None):
                     return _ret(t.get("tier"), STATUS_WIN, t.get("prize"))
             return _ret(None, STATUS_LOSE)
 
+        if mode == "qxc_official":
+            # JS-20261203-11：官方现行规则（前 6 位各 0-9 + 后区 0-14，按"任意位"不按连续）：
+            #   一等 6+后 ｜ 二等 6 ｜ 三等 5+后 ｜ 四等 5 或 4+后
+            #   五等 4 或 3+后 ｜ 六等 3 或 2+后 或 1+后 或 仅后
+            # 旧实现按"最长连续段"判，与官方不符：中 3 位但不连续会漏判、
+            # 中 2 位反而误判成中奖（双向错误）。奖金仍取规则表，判定顺序与官方一致。
+            from utils.crowd_ticket_store import normalize_nums
+            p = _split(normalize_nums("七星彩", pred_str))
+            a = _split(normalize_nums("七星彩", actual_str))
+            if len(p) != 7 or len(a) != 7:
+                return _ret(None, STATUS_NOT_APPLICABLE)
+            f = sum(1 for i in range(6) if p[i] == a[i])
+            b = 1 if p[6] == a[6] else 0
+            if f == 6 and b:
+                return _ret("一等奖", STATUS_WIN, _prize_of(spec, "一等奖"))
+            if f == 6:
+                return _ret("二等奖", STATUS_WIN, _prize_of(spec, "二等奖"))
+            if f == 5 and b:
+                return _ret("三等奖", STATUS_WIN, _prize_of(spec, "三等奖"))
+            if f == 5 or (f == 4 and b):
+                return _ret("四等奖", STATUS_WIN, _prize_of(spec, "四等奖"))
+            if f == 4 or (f == 3 and b):
+                return _ret("五等奖", STATUS_WIN, _prize_of(spec, "五等奖"))
+            if f >= 3 or b:
+                return _ret("六等奖", STATUS_WIN, _prize_of(spec, "六等奖"))
+            return _ret(None, STATUS_LOSE)
+
         if mode == "keno10":
             p, a = _split(pred_str), _split(actual_str)
             # 官方奖级表是「选十」玩法；非 10 码（复式）套不上，返回暂缺不猜

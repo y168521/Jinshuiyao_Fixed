@@ -103,7 +103,13 @@ def normalize_nums(lot, nums):
     s = str(nums or "").strip()
     if lot == "七星彩" and "+" in s:
         front, _, tail = s.partition("+")
-        digits = [ch for ch in front if ch.isdigit()]
+        # JS-20261203-11：兼容历史数据里的 '07,07,05,04,08,05+00'（按位补零写法）。
+        # 不认这种写法 → judge_prize 判"不适用" → 七星彩中奖率被当成 0。
+        parts = [p.strip() for p in front.replace(" ", "").split(",") if p.strip()]
+        if len(parts) == 6 and all(p.isdigit() for p in parts):
+            digits = [str(int(p)) for p in parts]
+        else:
+            digits = [ch for ch in front if ch.isdigit()]
         if len(digits) == 6 and tail.strip().isdigit():
             # 前6位每位0-9；特别号在开奖数据里是2位（07），统一补零对齐
             return ",".join(digits + ["%02d" % int(tail.strip())])

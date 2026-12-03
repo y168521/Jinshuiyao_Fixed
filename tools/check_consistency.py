@@ -805,7 +805,8 @@ def check_prize_rules_content(rules=None):
     # 各 judge 模式要求的 per-tier 条件字段（three_digit 按形态判定，无 per-tier 条件）
     COND_FIELD_BY_MODE = {
         "red_blue": "match",
-        "positional_consecutive": "n",
+        "qxc_official": None,     # 按"前6位命中数+后区"判定，档位顺序写死在 judge_prize
+        "positional_consecutive": "n",   # 历史模式（旧连续口径），保留兼容
         "keno10": "n",
     }
     try:
