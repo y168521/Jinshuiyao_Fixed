@@ -1483,6 +1483,7 @@ class App:
     # ------------------------------------------------------------------
     def toggle_theme(self):
         """切换 dark/light 主题"""
+        T = ModernTheme   # JS-20261203-10：此前只在分支里用 T 却没定义，切浅色必崩
         if self.theme_mode == "dark":
             self.theme_mode = "light"
             if CTk_AVAILABLE:
@@ -3901,6 +3902,9 @@ class App:
         lbl = getattr(self, "_scheme_hint", None)
         if lbl is None:
             return
+        # JS-20261203-10：这个坑踩过第二次（_refresh_overview 同款）——方法里用 T.xxx
+        # 必须先 T = ModernTheme，否则 NameError、启动即崩。已加闸门自动拦。
+        T = ModernTheme
         name = (self.scheme_var.get() or "").strip() or "默认方案"
         hints = {
             "默认方案": "热号看近 50 期、不投票：均衡",
@@ -4453,6 +4457,16 @@ if __name__ == '__main__':
     except Exception:
         _ok, _why = True, "单实例模块不可用，放行"
     if not _ok:
+        # JS-20261203-10：用户点门户「启动窗口（桌面程序）」没反应——真因是新进程被
+        # 单实例挡下，而提示窗在 pythonw 下常弹不出来（无控制台、或被后台会话吞掉）。
+        # 正确做法不是弹提示，而是把已经在跑的那个窗口直接拉到前台。
+        try:
+            from utils.single_instance import read_lock_pid, activate_window
+            _pid = read_lock_pid()
+            if _pid and activate_window(_pid):
+                sys.exit(0)          # 窗口已前置，静默退出，用户感知就是"点开了"
+        except Exception as e:
+            print("[单实例] 前置已有窗口失败: %s" % e)
         try:
             tk.Tk().withdraw()  # 隐藏根窗口，只弹提示
             messagebox.showinfo("金水谣助手", "助手已经在运行了，不要重复打开。\n%s\n\n如果确实需要开第二个，请先关闭已有的窗口。" % _why)

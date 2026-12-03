@@ -1448,3 +1448,17 @@
   - 验证：编译 OK；相关 20 项测试绿；补学实测滞后 0。
   - 影响/回滚：改 core/infra/scheduler.py、knowledge/mirofish_db.py、launch_jinshuiyao.py；数据动 brain_state.json（补学对齐，有 .bak）。`git revert` 回滚。
   - 关联：JS-20261130-07~10（AI 可信地基）、JS-20261203-07（大脑使用）、JS-20261012（学习滞后假警历史）
+
+- **JS-20261203-10（2026-12-03）· 「点启动窗口没反应」根因链 + 主题变量闸门 + 大脑辅助出号可见**：
+  - 用户报两件事：门户「启动窗口（桌面程序）」点了没反应；「大脑不能光学不练，要分析后辅助出号」。
+  - **真因链（四层，逐层都真实存在）**：
+    1. **我自己 08:14 改崩的**：给方案按钮加高亮时在 `_update_scheme_hint` 里用了 `T.BG_ACTIVE`，但方法里没 `T = ModernTheme` → `NameError` → **GUI 启动即退出（rc=1）**。所以 08:14 之后点按钮必然没反应。
+    2. `server/utils.py` 的 GUI 启动分支「explorer 执行 vbs → 无条件 return True」——explorer 默认不执行脚本，静默失败却报成功，前端弹「已启动」。
+    3. 单实例只弹提示、不激活已有窗口；而 pythonw 下提示窗常弹不出来 → 用户只看到「没反应」。
+    4. 锁文件里可能是**死 PID**（实测锁里 5480 早已不存在）。
+  - **修复**：①`_update_scheme_hint` 补 `T = ModernTheme`，顺手用新闸门抓到 `toggle_theme` 同款真 BUG（切浅色必崩）一并修；②新增**闸门规则 9**：类方法用 `T.xxx` 必须在本层定义 T（只判类直接方法、跳过嵌套函数避免误报）；③`open_local_file` 改三步并逐层验证——已有实例→激活窗口、否则直连 Popen 并**等 1.2 秒验证存活**、最后才 explorer 兜底；④`single_instance` 新增 `read_lock_pid()` / `activate_window()`（先按 PID、再按标题含「金水谣」兜底）；⑤入口先尝试前置已有窗口、成功就静默退出，弹提示只作兜底。
+  - **大脑「学了在用」的证据（不是光学不练）**：三条通路一直在改号码——①`_brain_play_health` 按近 30 期玩法命中率 vs 随机基准，<60% 自动停用该玩法、>140% 自动加注；②`_brain_consensus_order` 维度共识 × 大脑号码偏差，影响漏斗补位顺序；③`_apply_brain_adjustments` 把偏差系数直接乘到热号权重上。此前第③条**一句日志都不打**，用户当然以为没练；现已补「🧠 双色球 大脑修正热号权重: 03×1.20 …」，一生成就能看见。
+  - **实测**：修复前真启动 `rc=1` 立即退出（抓到 NameError 栈）；修复后**持续存活 16 秒、零报错**（窗口真的出现）。
+  - 验证：一致性 19 项 PASS（含新规则 9）；相关 35 项测试绿；编译 OK。
+  - 影响/回滚：改 gui/main_window.py、server/utils.py、utils/single_instance.py、engines/prediction_service.py、tools/check_ui_layout_rules.py。`git revert` 回滚。
+  - 关联：JS-20261203-07（方案做实）、JS-20261201-05（单实例）、JS-20261203-05（UI 闸门）

@@ -98,6 +98,44 @@ def _check_narrow_columns(src, errs):
         errs.append("UI 布局规则 AST 解析失败（不许静默放行）：%s" % e)
 
 
+def _check_theme_alias(src, errs):
+    """规则 9：类方法里用 T.xxx 就必须在本层 T = ModernTheme（启动即崩的坑）。
+
+    这个坑踩过三次（_refresh_overview、_update_scheme_hint、toggle_theme）：
+    静态测试全绿、程序一启动/一切主题就 NameError，用户看到的是"点了没反应"。
+    只判类的直接方法、跳过嵌套函数（嵌套函数用的是外层变量，单独判会误报）。
+    """
+    try:
+        tree = ast.parse(src)
+    except Exception:
+        return
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for fn in cls.body:
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            uses = defines = False
+            stack = list(fn.body)
+            while stack:
+                n = stack.pop()
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.Lambda, ast.ClassDef)):
+                    continue                      # 嵌套函数内部跳过（共享外层 T）
+                if (isinstance(n, ast.Attribute)
+                        and isinstance(n.value, ast.Name)
+                        and n.value.id == "T"):
+                    uses = True
+                if isinstance(n, ast.Assign):
+                    for tg in n.targets:
+                        if isinstance(tg, ast.Name) and tg.id == "T":
+                            defines = True
+                stack.extend(ast.iter_child_nodes(n))
+            if uses and not defines:
+                errs.append("方法 %s 用了 T.xxx 却没定义 T = ModernTheme（启动即 NameError）"
+                            % fn.name)
+
+
 def check_src(src):
     """对一份 main_window.py 源码做静态检查，返回问题列表（空=放行）。"""
     errs = []
@@ -144,6 +182,9 @@ def check_src(src):
     # 注意：只展示真实学习状态，绝不让大脑给选号建议（显著性闸门 0 条通过）
     if "build_brain_status_text" not in src:
         errs.append("智能大脑学习状态必须在窗口可见（否则用户以为没用过）")
+
+    # 规则 9：主题变量 T 必须先定义（踩过两次，静态测试抓不到，启动即崩）
+    _check_theme_alias(src, errs)
 
     return errs
 

@@ -65,6 +65,36 @@ def _launch_gui_via_explorer(full_path: str) -> bool:
         return False
 
 
+def _spawn_gui(full_path):
+    """直接启动 GUI 并**验证它真的活着**（JS-20261203-10）。
+
+    原来只靠 explorer 执行 vbs 启动 GUI，但 explorer 默认不执行脚本 →
+    静默失败却 `return True`，前端弹"已启动"，用户看到的是"点了没反应"。
+    这里改成直连 Popen + 等 1.2 秒看进程是否还活着：
+      · 还活着 → 真启动成功
+      · 已退出 → 说明导入/Tk 出错，如实返回 False（前端会提示失败，不再骗人）
+    """
+    import time
+    python = SYSTEM_PYTHON.replace('.exe', 'w.exe')
+    if not os.path.isfile(python):
+        python = SYSTEM_PYTHON
+    env = os.environ.copy()
+    env['PYTHONPATH'] = BASE_DIR
+    flags = getattr(subprocess, 'DETACHED_PROCESS', 0)
+    try:
+        p = subprocess.Popen([python, full_path], cwd=BASE_DIR, env=env,
+                             creationflags=flags)
+    except Exception as e:
+        log(f'× [GUI] 启动异常: {e}')
+        return False
+    time.sleep(1.2)
+    if p.poll() is None:
+        log(f'→ [GUI] 已启动并存活 PID={p.pid}')
+        return True
+    log(f'× [GUI] 启动后立即退出 rc={p.returncode}（多为导入或 Tk 报错）')
+    return False
+
+
 # ---------------------------------------------------------------------------
 # 日志系统
 # ---------------------------------------------------------------------------
@@ -248,18 +278,28 @@ def open_local_file(rel_path, mode='auto'):
                 env = os.environ.copy()
                 env['PYTHONPATH'] = BASE_DIR
                 if is_gui_file:
-                    # GUI 窗口必须显示在用户桌面会话。
-                    # 服务器可能由 watchdog 以 DETACHED_PROCESS 拉起（无桌面会话），
-                    # 直接 Popen 的 tkinter 窗口会跑到后台会话 → 用户看不到"打不开"。
-                    # 方案：写临时 vbs(UTF-16LE BOM，中文路径安全) → explorer.exe 中转
-                    #（explorer 运行在用户桌面会话，由它调 wscript 隐藏启动器窗口）。
+                    # JS-20261203-10：原逻辑是「explorer 执行 vbs → 无条件 return True」，
+                    # explorer 默认不执行脚本，结果静默失败却报成功（前端显示"已启动"，
+                    # 用户看到"点了没反应"）。现在三步走，每步都验证：
+                    # ①已有实例 → 直接把窗口拉到前台；②真启动并验证存活；③才用 explorer 兜底。
                     try:
-                        ok = _launch_gui_via_explorer(full_path)
-                        if ok:
+                        from utils.single_instance import (
+                            read_lock_pid, activate_window, _pid_alive)
+                        _p = read_lock_pid()
+                        if _p and _pid_alive(_p) and activate_window(_p):
+                            log(f'→ [GUI] 已有实例({_p})，已把窗口放到前台')
                             return True
-                        log(f'× explorer 中转失败，回退直接启动: {full_path}')
                     except Exception as e:
-                        log(f'× explorer 中转异常: {e}，回退直接启动')
+                        log(f'× [GUI] 前置已有实例失败: {e}')
+                    if _spawn_gui(full_path):
+                        return True
+                    log(f'× [GUI] 直接启动失败，改用 explorer 中转: {full_path}')
+                    try:
+                        if _launch_gui_via_explorer(full_path):
+                            log('→ [GUI] 已交给 explorer（无法验证是否真的弹窗）')
+                            return True
+                    except Exception as e:
+                        log(f'× [GUI] explorer 中转异常: {e}')
                     log(f'→ [运行-GUI-回退] {SYSTEM_PYTHON} "{full_path}" (窗口显示)')
                     result = subprocess.Popen(
                         [SYSTEM_PYTHON, full_path],

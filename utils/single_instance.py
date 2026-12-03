@@ -37,6 +37,63 @@ def _pid_alive(pid):
         return False
 
 
+def read_lock_pid():
+    """读锁文件里的 PID（没有/坏了都返回 0，绝不抛错）。"""
+    try:
+        path = _lock_path()
+        if not os.path.isfile(path):
+            return 0
+        with open(path, encoding="utf-8") as f:
+            return int((f.read() or "0").strip() or 0)
+    except Exception:
+        return 0
+
+
+def activate_window(pid):
+    """把指定进程的主窗口拉到前台（JS-20261203-10）。
+
+    背景：用户点门户「启动窗口（桌面程序）」没反应——其实新进程被单实例
+    挡住了，而提示窗在 pythonw 下经常弹不出来，用户只能看到"点了没用"。
+    这里改成：找到已经在跑的那个窗口，恢复并置前，静默退出。
+    成功返回 True；找不到窗口返回 False（调用方再决定是否弹提示）。
+    """
+    if not pid:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        found = []
+        proto = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _cb(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0:                                    # 过滤隐藏的工具窗口
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            title = buf.value
+            b = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(b))
+            # 实测：锁里的 PID 未必是真正带窗口的那个进程（可能被中间启动器占了），
+            # 所以 PID 匹配不上时再按标题兜底，保证"点一下就能把窗口叫出来"。
+            if b.value == int(pid) or "金水谣" in title:
+                found.append(hwnd)
+                return False                              # 找到就停
+            return True
+
+        user32.EnumWindows(proto(_cb), 0)
+        if not found:
+            return False
+        hwnd = found[0]
+        user32.ShowWindow(hwnd, 9)          # SW_RESTORE：最小化也能还原
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)    # 前台锁可能拒绝，但前面两步已能让它可见
+        return True
+    except Exception:
+        return False
+
+
 def acquire():
     """尝试获取单实例锁。
 

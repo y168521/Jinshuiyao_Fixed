@@ -901,14 +901,24 @@ class PredictionService:
         return adjustments
 
     def _apply_brain_adjustments(self, lot, fg):
-        """应用智能大脑号码修正"""
-        if self.brain is not None:
-            try:
-                adj = self.brain.get_digit_adjustments(lot)
-                if fg.final_hot:
-                    for d, factor in adj.items():
-                        if d in fg.final_hot:
-                            fg.final_hot[d] *= factor
-            except Exception as e:
-                # JS-20260921-03：大脑号码修正失效 → 出号退回未修正状态
-                logger.debug("[%s] 大脑号码修正应用失败(降级不修正): %s", lot, e)
+        """应用智能大脑号码修正（JS-20261203-10：让"学了在用"看得见）。
+
+        用户反复问「大脑不能光学不练」。它其实一直在改号码权重（digit_bias），
+        但改完一句日志都不打，用户当然以为没练。这里把实际被调整的号码打出来。
+        """
+        if self.brain is None:
+            return
+        try:
+            adj = self.brain.get_digit_adjustments(lot)
+            if not fg.final_hot or not adj:
+                return
+            hit = []
+            for d, factor in adj.items():
+                if d in fg.final_hot and abs(float(factor) - 1.0) >= 0.05:
+                    fg.final_hot[d] *= factor
+                    hit.append("%s×%.2f" % (d, factor))
+            if hit:
+                self.log("🧠 %s 大脑修正热号权重: %s" % (lot, ", ".join(hit[:6])))
+        except Exception as e:
+            # JS-20260921-03：大脑号码修正失效 → 出号退回未修正状态
+            logger.debug("[%s] 大脑号码修正应用失败(降级不修正): %s", lot, e)
