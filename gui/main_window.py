@@ -1657,6 +1657,10 @@ class App:
 
         _btn("查询", self._on_pred_query)
         _btn("清空", self._on_pred_reset)
+        # JS-20261203-27：一键「只看中奖」。用户反馈在 5100 条里翻中奖记录太耗时；
+        # 而状态下拉里的"中奖"默认是空值、框里空白，不点开根本看不出有这一项
+        # （用户重启后仍问"哪里有"）。做成显式按钮，一眼可见、一键切换。
+        self._pred_only_win_btn = _btn("只看中奖", self._pred_toggle_only_win)
 
         # JS-20261201-06：筛选控件只占左边一小段，右边一整片空着（2048 宽下
         # 约 1700px）。这里放真实筛选结果统计——共几条/第几页/已复盘多少，
@@ -1696,6 +1700,25 @@ class App:
     def _on_pred_query(self):
         self._pred_page = 1
         self.refresh_pred_panel()
+
+    def _pred_toggle_only_win(self):
+        """一键只看中奖（再点一次取消）。JS-20261203-27。"""
+        self._ensure_pred_query_vars()
+        on = (self._pred_status_var.get() or "").strip() == "中奖"
+        self._pred_status_var.set("" if on else "中奖")
+        self._pred_page = 1
+        self.refresh_pred_panel()
+
+    def _update_only_win_btn(self):
+        """按钮文字随筛选状态变化，用户能看出"现在是不是只看中奖"。"""
+        b = getattr(self, "_pred_only_win_btn", None)
+        if b is None:
+            return
+        try:
+            on = (self._pred_status_var.get() or "").strip() == "中奖"
+            b.configure(text="★ 只看中奖（点击取消）" if on else "只看中奖")
+        except Exception:
+            pass
 
     def _on_pred_reset(self):
         self._ensure_pred_query_vars()
@@ -1823,6 +1846,7 @@ class App:
             self.tree.yview_moveto(0)
         except Exception:
             pass
+        self._update_only_win_btn()
 
     def _update_hit_stats(self):
         """计算并显示命中率统计（统计逻辑见 build_hit_stats_text，纯函数可测）。"""
