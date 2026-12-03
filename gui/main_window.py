@@ -1695,6 +1695,10 @@ class App:
 
         _btn("下一页", self._pred_next_page)
         _btn("末页", self._pred_last_page)
+        # JS-20261203-28：表格放大。窗口客户区（1082）已被 12 行表格 + 底部三栏占满，
+        # 再强行加行会把日志压坏；只能"收起底部换高度"。用户看 204 条中奖记录时
+        # 12 行一页要滚三次，点一下就能一次看 26 行。
+        self._table_expand_btn = _btn("⤢ 放大表格", self._toggle_table_expand)
 
     # ---- 筛选 / 翻页动作：条件变化才回第 1 页，翻页不改条件 ----
     def _on_pred_query(self):
@@ -1708,6 +1712,28 @@ class App:
         self._pred_status_var.set("" if on else "中奖")
         self._pred_page = 1
         self.refresh_pred_panel()
+
+    def _toggle_table_expand(self):
+        """一键放大表格（收起底部三栏），再点恢复。JS-20261203-28。
+
+        为什么不是直接把表格改成 26 行：窗口客户区约 1082px，12 行表格 + 底部
+        三栏刚好占满；直接加行会挤压日志区（历史上被压成 10px 过）。收起底部
+        再放大，两个状态各自都不超窗。
+        """
+        big = not getattr(self, "_table_big", False)
+        try:
+            if big:
+                self.tree.configure(height=26)
+                self._log_frame.pack_forget()
+            else:
+                self.tree.configure(height=12)
+                self._log_frame.pack(fill=tk.BOTH, expand=True)
+            self._table_big = big
+            b = getattr(self, "_table_expand_btn", None)
+            if b is not None:
+                b.configure(text="⤡ 恢复表格" if big else "⤢ 放大表格")
+        except Exception as e:
+            print("[放大表格] 切换失败(不影响使用): %s" % e)
 
     def _update_only_win_btn(self):
         """按钮文字随筛选状态变化，用户能看出"现在是不是只看中奖"。"""
