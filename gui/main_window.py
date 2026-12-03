@@ -1649,7 +1649,8 @@ class App:
         _combo(self._pred_lot_var, [""] + sorted(_LOTTERY_PROBS.keys()), 10)
 
         _lbl("状态")
-        _combo(self._pred_status_var, ["", "待复盘", "已复盘", "命中", "未中"], 8)
+        _combo(self._pred_status_var,
+               ["", "中奖", "待复盘", "已复盘", "命中", "未中"], 8)
 
         _lbl("每页")
         _combo(self._pred_size_var, ["20", "50", "100", "200"], 5)
@@ -1813,6 +1814,15 @@ class App:
         # 更新命中率统计
         self._update_hit_stats()
         self._update_pred_pager_label(total, pages, empty_reason, error)
+        # JS-20261203-26：翻页/查询后把表格滚回第一行。用户反馈"点下一页不会自己
+        # 跳到首行，还要手动往上滚"——清空重填后 Treeview 的滚动位置会残留。
+        try:
+            kids = self.tree.get_children()
+            if kids:
+                self.tree.see(kids[0])
+            self.tree.yview_moveto(0)
+        except Exception:
+            pass
 
     def _update_hit_stats(self):
         """计算并显示命中率统计（统计逻辑见 build_hit_stats_text，纯函数可测）。"""

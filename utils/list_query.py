@@ -279,6 +279,7 @@ def _to_num(v: Any) -> Optional[float]:
 # 中文规范值 → 内部三态（"reviewed" 是流程维度，不是结果维度）
 _STATUS_TO_STATE = {
     "命中": "hit",
+    "中奖": "prize",      # JS-20261203-26：真中官方奖级，区别于"中几个号"的沾边
     "未中": "miss",
     "待复盘": "pending",
     "已复盘": "reviewed",
@@ -290,6 +291,19 @@ def _is_hit(record: Dict[str, Any]) -> bool:
     if "outcome" in record:                        # Q&A 数据源
         return record.get("outcome") == "hit"
     return (_to_num(record.get("hits")) or 0) > 0  # 彩票数据源
+
+
+def _is_prize_win(record: Dict[str, Any]) -> bool:
+    """真中奖：拿到官方奖级（prize_tier 非空）或判定为 win。
+
+    JS-20261203-26：`_is_hit` 的口径是"中了几个号"（hits>0，沾边），
+    用户要"只看中奖的"时不能用它——中 1 个号也会被算进来。
+    这里只认官方奖级（六等奖/选十中五/组六…），来源是 review_writeback 写回的
+    prize_tier / judge_status。
+    """
+    if record.get("prize_tier"):
+        return True
+    return str(record.get("judge_status") or "").strip().lower() == "win"
 
 
 def _is_miss(record: Dict[str, Any]) -> bool:
@@ -324,6 +338,9 @@ def filter_records(records: Sequence[Dict[str, Any]], spec: QuerySpec,
             want = _STATUS_TO_STATE.get(spec.status, spec.status)
             if want == "hit":
                 if not _is_hit(r):
+                    continue
+            elif want == "prize":
+                if not _is_prize_win(r):
                     continue
             elif want == "miss":
                 if not _is_miss(r):
