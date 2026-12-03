@@ -321,13 +321,18 @@ class PredictionService:
                 hot = self.evolve.train(lot, predictions=preds, hurst=hurst, hot_window=sp["hot_window"])
                 # train() 返回 dict{号码: 权重}
                 if hot:
-                    # 打印日志：按权重排序取前6个
+                    # JS-20261203-20：热号 Top6 必须排除已杀号——出号时 FormatGen 已经
+                    # 排除了杀号（`x not in self.kill`），但这里展示没排，导致日志出现
+                    # 「杀号: 01,02,03...07,09」和「热号Top6: 02,10,21,09」自相矛盾，
+                    # 用户以为系统把该杀的号又当热门。
+                    kill_set = set(kill or ())
                     if isinstance(hot, dict):
-                        top6 = sorted(hot.keys(), key=lambda x: hot[x], reverse=True)[:6]
+                        cand = [k for k in hot if k not in kill_set] or list(hot)
+                        top6 = sorted(cand, key=lambda x: hot[x], reverse=True)[:6]
                     else:
-                        top6 = list(hot)[:6]
+                        top6 = [h for h in hot if h not in kill_set][:6] or list(hot)[:6]
                     hot_str = ",".join(f"{h:02d}" for h in top6)
-                    self.log(f"🔥 {lot} 热号Top6: {hot_str}")
+                    self.log(f"🔥 {lot} 热号Top6(已排除杀号): {hot_str}")
 
             # 玩法
             play = play_value if play_value is not None else ("选10" if lot == "快乐8" else "选10")
@@ -463,7 +468,9 @@ class PredictionService:
                 try:
                     brain_confidence = self.brain.assess_confidence(lot, hot_weights=hot, final_hot=hot)
                     conf_pct = brain_confidence * 100
-                    self.log(f"🧠 {lot} 大脑置信度: {conf_pct:.1f}%")
+                    # JS-20261203-20：别叫"置信度"——它是趋势/稳定/一致三者的内部打分，
+                    # 不是中奖概率。显示成 80.0% 会让人以为"八成能中"，直接违背诚实铁律。
+                    self.log(f"🧠 {lot} 策略一致性: {conf_pct:.0f}/100（非中奖概率，只是内部信号自洽程度）")
                     # 低置信度 → 热号权重收敛（保守，防过度追热）
                     if brain_confidence < 0.5 and isinstance(hot, dict) and hot:
                         for k in hot:
