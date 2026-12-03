@@ -1908,6 +1908,7 @@ class App:
         self.root.after(300, self._refresh_notice_from_data)
         # JS-20261128-01：今日附赠避撞号"打开就有"，不再等用户先点一次今日预测。
         # 纯本地组号、不联网、不写 predictions.json；慢一拍做，不拖慢窗口出现。
+        self.root.after(300, self._refresh_period_hint)   # JS-20261203-11：期号自动填
         self.root.after(500, self._auto_fill_today_crowd)
         # JS-20261202-01：历史摘要打开就有（历史库里真实核对结果）
         self.root.after(700, self._refresh_crowd_history_summary)
@@ -2233,7 +2234,9 @@ class App:
                                  width=10, state='readonly', font=(T.FONT_FAMILY, 10))
         lot_combo.pack(side=tk.LEFT, padx=2)
         # JS-20261203-01：换彩种→预算旁的概率提示跟着换（真源，不写死）
-        self.lot_var.trace_add('write', lambda *_: self._refresh_budget_reality())
+        # JS-20261203-11：换彩种→期号框自动填"下期期号"，用户一眼看到在预测哪期
+        self.lot_var.trace_add('write', lambda *_: (self._refresh_budget_reality(),
+                                                    self._refresh_period_hint()))
         self._action_btns.append(lot_combo)
 
         tk.Label(row1, text="期号:", font=(T.FONT_FAMILY, 10),
@@ -3892,6 +3895,24 @@ class App:
                 detail.columnconfigure(c, weight=1 if c < ncol else 0)
         except Exception as e:
             logger.warning("[避撞明细] 重排列数失败(保留原布局): %s", e)
+
+    def _refresh_period_hint(self):
+        """期号框自动填「下期期号」（JS-20261203-11）。
+
+        用户截图反馈：期号框空着，看不出在预测哪一期。这里按当前彩种
+        最新开奖期 +1 填入；用户手动改过的值不覆盖。
+        """
+        try:
+            lot = str(self.lot_var.get() or "").strip()
+            if not lot or not hasattr(self, "per_var"):
+                return
+            auto = str(Data.latest(lot) + 1)
+            cur = str(self.per_var.get() or "").strip()
+            if not cur or cur == getattr(self, "_auto_period", ""):
+                self.per_var.set(auto)
+                self._auto_period = auto
+        except Exception as e:
+            print("[期号提示] 自动填期号失败(不影响使用): %s" % e)
 
     def _update_scheme_hint(self):
         """把当前方案的真实差别写在界面上（JS-20261203-07）。
