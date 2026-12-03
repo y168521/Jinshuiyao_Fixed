@@ -301,14 +301,22 @@ def judge_prize(lot, pred_str, actual_str, rules=None, pred_type=None):
             return _ret(None, STATUS_LOSE)
 
         if mode == "keno10":
-            p, a = _split(pred_str), _split(actual_str)
-            # 官方奖级表是「选十」玩法；非 10 码（复式）套不上，返回暂缺不猜
-            if len(p) != int(spec.get("pick", 10)):
+            # JS-20261203-22：复式也要能判。选十复式 = 从 N 个号里选 10 个的所有组合，
+            # 中奖档位由"最佳那一注"决定（best = min(命中数, 10)）；金额应按各注累加，
+            # 这里只判档位、不累加金额（会低估奖金，但"中没中、中几档"是准的）。
+            # 胆拖（胆码必选 + 拖码里挑）不是简单组合，展开复杂 → 仍标判不了，不猜。
+            if is_dantuo(pred_str):
+                return _ret(None, STATUS_NOT_APPLICABLE)
+            pick = int(spec.get("pick", 10))
+            p = [int(x) for x in _split(pred_str) if x.isdigit()]
+            a = [int(x) for x in _split(actual_str) if x.isdigit()]
+            if len(p) < pick:
                 return _ret(None, STATUS_NOT_APPLICABLE)
             hit = len(set(p) & set(a))
+            best = hit if len(p) == pick else min(hit, pick)
             for t in spec.get("tiers", []):
                 n = int(t.get("n", 0))
-                ok = (hit == n) if t.get("exact") else (hit >= n)
+                ok = (best == n) if t.get("exact") else (best >= n)
                 if ok:
                     return _ret(t.get("tier"), STATUS_WIN, t.get("prize"))
             return _ret(None, STATUS_LOSE)
