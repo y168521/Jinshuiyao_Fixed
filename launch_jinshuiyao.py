@@ -422,6 +422,10 @@ def main():
                 device_sync.record_task(
                     did, f"金水谣助手已启动并就绪（{today}）",
                     "done", "每日首次启动自动记录，表示本机助手可用", device_sync.identify_device())
+        except ModuleNotFoundError:
+            # JS-20261203-09：device_sync 是可选功能（本机没装 sync/device_sync.py），
+            # 原来打「失败」会让用户以为程序坏了。如实说明：已跳过、不影响使用。
+            print("[每日就绪记录] 已跳过（可选功能未启用，不影响使用）")
         except Exception as _sync_e:
             # JS-20261201：存量 swallow 回到基线 14 —— 这是 11-28 恢复时多带进来的
             # 一处。device_sync 是可选增强，失败照常降级启动，但必须留痕：

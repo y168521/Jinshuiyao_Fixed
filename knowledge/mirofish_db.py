@@ -176,7 +176,7 @@ class MiroFishDB:
             existing = self._data.get("cards", [])
             for existing_card in existing:
                 if existing_card.get("title") == title:
-                    logger.info("知识卡片已存在，跳过重复添加: [%s] %s", category, title)
+                    logger.debug("知识卡片已存在，跳过重复添加: [%s] %s", category, title)
                     return existing_card.get("id")
 
             card_id = self._gen_id()

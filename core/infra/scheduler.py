@@ -449,6 +449,13 @@ class JinshuiyaoScheduler(TaskScheduler):
                 # 拿着旧状态继续出预测，日志却一切正常。此处把失配显式暴露。
                 try:
                     brain.refresh_history()
+                    # JS-20261203-09：catch_up_learning 写了却从没被任何定时任务调用，
+                    # 于是「学习滞后」一路涨（实测 42）、每次开机都报「空转风险=True」，
+                    # 用户看着像大脑停摆。这里补上接线：滞后>0 就消化掉（幂等，0 直接返回）。
+                    _catch = brain.catch_up_learning()
+                    if _catch.get("learned"):
+                        logger.info("[自动复盘] 欠账补学：消化 %s 条（学习滞后 → 0）",
+                                    _catch["learned"])
                     from engines.self_iteration import probe_linkage
                     st = probe_linkage(brain)
                     logger.info("[自动复盘] 链路探测: 失配=%s 学习滞后=%s 空转风险=%s 备注=%s",
