@@ -374,17 +374,17 @@ def build_other_lot_archive_rows(today_rows=None, tickets=None):
     return out
 
 
-def crowd_detail_cols(avail_width, min_cell=420, max_cols=6):
+def crowd_detail_cols(avail_width, min_cell=700, max_cols=4):
     """避撞明细按可用宽度算「排几列」（JS-20261203-04，纯函数可无头测）。
 
-    实测 2048 宽窗口里明细容器 2008px，旧写死 3 列 → 每格 669px，
-    每注内容只要 ~250px，右侧凭空空出 700 多 px（用户反复说「空一大片」）。
-    按每注至少需要 420px 算列数，窗口越宽排得越满、越窄自动收成 1~2 列；
-    留档行和今日注一起参与排列，不另起一行浪费高度。
+    JS-20261203-31：min_cell 从 420 提到 700。原来 2008px 宽会排出 4 列、
+    每格只有 500px，而每注实际内容（彩种 + 完整号码 + 风险 + 避撞理由）要 500px 以上，
+    结果 4 个彩种横向挤成一行（用户截图指出）。700px 一格 → 2008 宽排 2 列（2×2），
+    号码和理由都放得下，也不至于空一大片。
     """
     avail = int(avail_width or 0)
     if avail <= 0:
-        return 3                       # 控件还没映射时的兜底
+        return 2                       # 控件还没映射时的兜底
     return max(1, min(max_cols, avail // max(1, min_cell)))
 
 
@@ -3064,10 +3064,21 @@ class App:
                  fg=T.INK_FAINT, bg=T.BG_CARD).pack(side=tk.LEFT, padx=4)
 
         self._pq_lot_var = tk.StringVar(value=LOT_ALL[0] if LOT_ALL else "双色球")
+        # JS-20261203-30：奖级表改成真正的表格（列宽 stretch 撑满）。
+        # 上一版只是把"｜"连接改成逐行 Label 文本，文字仍靠左，右侧照样大片空白——
+        # Label 天生撑不满宽度，必须用表格。对奖结果仍用下面那行 Label。
+        self._pq_tree = ttk.Treeview(
+            host, columns=("tier", "cond", "prize"), show="headings", height=6)
+        for _cid, _title, _w in (("tier", "奖级", 110),
+                                 ("cond", "中奖条件", 240),
+                                 ("prize", "奖金", 190)):
+            self._pq_tree.heading(_cid, text=_title)
+            self._pq_tree.column(_cid, width=_w, anchor=tk.CENTER, stretch=True)
+        self._pq_tree.pack(fill=tk.BOTH, expand=True, padx=6, pady=(6, 2))
         self._pq_result = tk.Label(
             host, text="", font=(T.FONT_FAMILY, 9), fg=T.TEXT_SECONDARY,
-            bg=T.BG_CARD, anchor='nw', justify=tk.LEFT)
-        self._pq_result.pack(fill=tk.BOTH, expand=True, padx=6, pady=(6, 2))
+            bg=T.BG_CARD, anchor='w', justify=tk.LEFT)
+        self._pq_result.pack(fill=tk.X, padx=6, pady=(2, 2))
         host.bind('<Configure>', self._pq_wrap)
         # 打开就有：默认显示双色球最新一期的奖级对照（不是重复号码表）
         self.root.after(500, self._pq_query)
@@ -3137,6 +3148,22 @@ class App:
             out.append(f"{tier} ｜ {cond} ｜ {ptxt}")
         return out
 
+    def _pq_fill_tiers(self, rules, lot):
+        """把奖级表填进表格（JS-20261203-30）。空规则时清空表格，不留旧数据。"""
+        t = getattr(self, "_pq_tree", None)
+        if t is None or not t.winfo_exists():
+            return
+        try:
+            for i in t.get_children():
+                t.delete(i)
+            for line in self._prize_tier_lines(rules, lot):
+                parts = [p.strip() for p in line.split("｜")]
+                while len(parts) < 3:
+                    parts.append("")
+                t.insert("", tk.END, values=tuple(parts[:3]))
+        except Exception as e:
+            logger.warning("[对奖台] 奖级表填充失败: %s", e)
+
     def _pq_query(self):
         """显示当前期奖级对照（开奖号码在左侧表里，这里不重复显示）。"""
         try:
@@ -3147,11 +3174,11 @@ class App:
                 self._pq_result.config(
                     text="查无此期（期号写法见左侧开奖表，如 2026137）",
                     fg=ModernTheme.COPPER)
+                self._pq_fill_tiers({}, lot)
                 return
-            # JS-20261203-29：奖级表逐档一行，替代原来挤成一行的写法
-            tiers = "\n".join(self._prize_tier_lines(rules, lot))
-            self._pq_result.config(text=tiers or "奖级对照暂缺",
-                                   fg=ModernTheme.TEXT_SECONDARY)
+            # JS-20261203-30：奖级进表格（撑满宽度），下面只留对奖结果
+            self._pq_fill_tiers(rules, lot)
+            self._pq_result.config(text="", fg=ModernTheme.TEXT_SECONDARY)
         except Exception as e:
             self._pq_result.config(text="查询失败：%s" % str(e)[:120],
                                    fg=ModernTheme.COPPER)
@@ -3170,17 +3197,15 @@ class App:
                                 rec.get("nums", ""), rules=rules)
             self._pq_set_context(lot, rec)
             brief = format_prize_brief(lot, rec, rules) or ""
-            # JS-20261203-29：同样用逐档一行（与 _pq_query 口径一致）
-            tiers = "\n".join(self._prize_tier_lines(rules, lot))
+            # JS-20261203-30：奖级进表格，下面的 Label 只显示对奖结果
+            self._pq_fill_tiers(rules, lot)
             if r is None:
-                self._pq_result.config(text=tiers or "奖级对照暂缺",
+                self._pq_result.config(text="对奖：请先输入你的号码",
                                        fg=ModernTheme.TEXT_SECONDARY)
                 return
             color = ModernTheme.JADE if r.get("status") == "win" else \
                     ModernTheme.TEXT_SECONDARY
-            self._pq_result.config(
-                text="%s\n\n对奖结果：%s" % (tiers or "奖级对照暂缺", r.get("msg")),
-                fg=color)
+            self._pq_result.config(text="对奖结果：%s" % r.get("msg"), fg=color)
         except Exception as e:
             self._pq_result.config(text="对奖失败：%s" % str(e)[:120],
                                    fg=ModernTheme.COPPER)
