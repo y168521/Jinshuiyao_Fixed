@@ -1216,6 +1216,15 @@ def check_ui_layout_rules():
         return ['  UI布局规则闸门自身异常（不许静默放行）：%s' % e]
 
 
+def check_expectation_drift():
+    """JS-20261203-16：随机期望常量与真实命中对账（第20项）。"""
+    try:
+        from tools.check_expectation_drift import check as _chk
+        return _chk()
+    except Exception as e:
+        return ['  期望值对账闸门自身异常（不许静默放行）：%s' % e]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1239,6 +1248,7 @@ def run_all(changed_files=None):
         '测试棘轮底账完整性': check_ratchet_baseline,
         '工具箱清单一致性': check_web_tools_sync,
         'UI布局规则一致性': check_ui_layout_rules,
+        '随机期望值对账': check_expectation_drift,
     }
     all_ok = True
     report = []
