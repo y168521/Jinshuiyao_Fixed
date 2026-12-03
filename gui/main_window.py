@@ -3922,10 +3922,16 @@ class App:
             if w:
                 best, score = max(w.items(), key=lambda kv: kv[1])
                 uniform = 1.0 / len(w)
-                # JS-20261203-17：并列最高时优先默认方案，别让 dict 顺序决定选哪套
-                top = [k for k, v in w.items() if abs(v - score) < 1e-9]
-                if len(top) > 1 and "默认方案" in top:
-                    best = "默认方案"
+                # JS-20261203-19：并列判断要用"显示精度"（日志里保留两位小数）。
+                # 原来用 1e-9，实际 0.3499 vs 0.3501 只差 0.0002 就判"不并列"，
+                # 用户看到"参考=0.35 默认=0.35 却选了参考"，像在乱跳。
+                # 并列最高时直接取默认方案，不再看阈值。
+                top = [k for k, v in w.items() if abs(v - score) < 0.01]
+                if len(top) > 1:
+                    best = "默认方案" if "默认方案" in top else sorted(top)[0]
+                    self.log("🧠 %s 自动选方案：%s（%s 并列最高，按约定取默认）"
+                             % (lot, best, "/".join(sorted(top))))
+                    return best
                 if score > uniform + 0.02:
                     self.log("🧠 %s 自动选方案：%s（权重 %.2f > 均匀 %.2f）"
                              % (lot, best, score, uniform))

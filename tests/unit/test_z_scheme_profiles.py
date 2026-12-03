@@ -92,3 +92,6 @@ def test_auto_scheme_has_threshold_and_fallback():
     assert "uniform + 0.02" in src, "自动选要设差异阈值"
     assert "get_strategy_weights" in src, "必须读大脑权重"
     assert 'return "默认方案"' in src, "数据不足要回退默认"
+    # 并列判断必须按显示精度（日志两位小数），否则 0.3499/0.3501 会判"不并列"
+    assert "abs(v - score) < 0.01" in src, "并列判断要用显示精度，不能用 1e-9"
+    assert "并列最高，按约定取默认" in src, "并列时必须明确取默认"
