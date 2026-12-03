@@ -3111,6 +3111,32 @@ class App:
                    % (lot, fmt_period(lot, rec.get("period", "")),
                       str(rec.get("time", "") or "—").strip()))
 
+    @staticmethod
+    def _prize_tier_lines(rules, lot):
+        """官方奖级表逐档一行渲染。JS-20261203-29。
+
+        原来整张表用 "｜" 挤成一行文字，对奖台右侧留下大片空白、7 个档位也很难读。
+        这里按规则真源逐档输出（load_rules() 是 {"schema":…, "rules":{彩种:…}} 的包装
+        结构，必须先解包取该彩种），一档一行，既填满空间又不用编数据。
+        """
+        spec = rules if isinstance(rules, dict) else {}
+        if isinstance(spec.get("rules"), dict):
+            spec = spec["rules"].get(lot) or {}
+        out = []
+        for t in (spec.get("tiers") or []):
+            tier = str(t.get("tier") or "").strip()
+            cond = str(t.get("cond") or "").strip()
+            pv = t.get("prize")
+            if isinstance(pv, (int, float)):
+                ptxt = f"¥{int(pv):,}"
+            elif pv == "浮动":
+                mn = t.get("min")
+                ptxt = f"浮动（保底 ¥{int(mn):,}）" if isinstance(mn, (int, float)) else "浮动"
+            else:
+                ptxt = str(pv or "浮动")
+            out.append(f"{tier} ｜ {cond} ｜ {ptxt}")
+        return out
+
     def _pq_query(self):
         """显示当前期奖级对照（开奖号码在左侧表里，这里不重复显示）。"""
         try:
@@ -3122,9 +3148,8 @@ class App:
                     text="查无此期（期号写法见左侧开奖表，如 2026137）",
                     fg=ModernTheme.COPPER)
                 return
-            # 只取奖级对照行——号码那行由左侧开奖表承担，避免两处重复
-            brief = format_prize_brief(lot, rec, rules) or ""
-            tiers = "\n".join(l for l in brief.splitlines() if l.startswith("奖级对照"))
+            # JS-20261203-29：奖级表逐档一行，替代原来挤成一行的写法
+            tiers = "\n".join(self._prize_tier_lines(rules, lot))
             self._pq_result.config(text=tiers or "奖级对照暂缺",
                                    fg=ModernTheme.TEXT_SECONDARY)
         except Exception as e:
@@ -3145,7 +3170,8 @@ class App:
                                 rec.get("nums", ""), rules=rules)
             self._pq_set_context(lot, rec)
             brief = format_prize_brief(lot, rec, rules) or ""
-            tiers = "\n".join(l for l in brief.splitlines() if l.startswith("奖级对照"))
+            # JS-20261203-29：同样用逐档一行（与 _pq_query 口径一致）
+            tiers = "\n".join(self._prize_tier_lines(rules, lot))
             if r is None:
                 self._pq_result.config(text=tiers or "奖级对照暂缺",
                                        fg=ModernTheme.TEXT_SECONDARY)
