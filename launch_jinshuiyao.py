@@ -310,7 +310,7 @@ def _purge_pycache_if_stale(root):
             return 0
 
 
-def _boot_self_iteration():
+def _boot_self_iteration(boot_wait=60):
     """开机自迭代：自动复盘 + 「感知→推理→决策」链路失配探测。
 
     背景：调度器虽已把 auto_review 注册为 run_now（开机补跑），但用户诉求是
@@ -326,9 +326,24 @@ def _boot_self_iteration():
     def _run():
         try:
             import time as _time
-            _time.sleep(60)  # 等调度器完成任务注册再触发
+            _time.sleep(boot_wait)  # 等调度器完成任务注册再触发（测试可传 0）
             from engines.self_iteration import run_self_iteration
             data_dir = os.path.join(BASE, "金水谣数据")
+
+            # JS-20261203-36：先抓数据、再复盘。原来 sleep(60) 后直接复盘，
+            # 正好和调度器的 data_refresh 首跑（同样 60 秒）撞在同一秒——
+            # 复盘拿着旧数据空转，日志表现为"已复盘 0 / 未开奖跳过 86"，
+            # 而且新开奖号码压根没抓下来。这里同步把抓取跑完（最多 10 分钟），
+            # 让复盘基于最新数据。抓取幂等（合并去重），多跑一次也无害。
+            try:
+                from core.infra.scheduler import get_scheduler as _get_sched
+                _s0 = _get_sched()
+                print("[开机自迭代] 先抓取最新数据…")
+                _s0.run_once("data_refresh", wait=True, timeout=600)
+                print("[开机自迭代] 数据抓取完成，开始复盘")
+                _time.sleep(2)
+            except Exception as e:
+                print("[开机自迭代] 预抓数据失败(继续复盘): %s" % e)
 
             def _review_fn():
                 """同步触发自动复盘，并回传**真实**复盘条数。
