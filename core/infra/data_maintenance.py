@@ -300,7 +300,6 @@ def _dm_rebuild_indices(m) -> dict:
     index_files = {
         "brain_state.json": "大脑状态",
         "evolution_rules.json": "进化规则",
-        "reference_pool.json": "参考池",
     }
     for filename, desc in index_files.items():
         filepath = os.path.join(m.data_dir, filename)

@@ -647,8 +647,6 @@ from importers.lottery_data_importer import LotteryDataImporter
 from gui.ticket_utils import detect_3d_type as _detect_3d_type, is_valid_period as _is_valid_period_ext, validate_ticket as _validate_ticket_ext
 from gui.play_plans import PLAY_PLANS as _PLAY_PLANS, DEFAULT_PLAY_PLAN as _DEFAULT_PLAY_PLAN, make_play_plan as _make_play_plan_ext, LOTTERY_PROBS as _LOTTERY_PROBS
 from gui.data_store import (load_preds_data as _load_preds_data, save_preds_data as _save_preds_data,
-                             load_reference_pool_data as _load_ref_pool_data, save_reference_pool_data as _save_ref_pool_data,
-                             add_to_pool_data as _add_to_pool_data,
                              load_settings_data as _load_settings_data, save_settings_data as _save_settings_data)
 
 
@@ -996,7 +994,7 @@ class App:
 
         # ----- 预测数据 -----
         self.preds = []
-        self.reference_pool = []
+        # JS-20261203-55：reference_pool 已退役，选号档案以 predictions.json 为准
         # JS-20261015-04：预测列表的筛选/分页状态（与 web 端共用同一查询口径）
         self._init_pred_query_state()
 
@@ -1036,7 +1034,6 @@ class App:
         # ----- 加载数据 -----
         self.load_settings()
         self.load_preds()
-        self.load_reference_pool()
 
         # ----- 构建 UI -----
         self.build_ui()
@@ -1913,23 +1910,8 @@ class App:
         self._stats_label.config(text=build_hit_stats_text(reviewed))
 
     # ------------------------------------------------------------------
-    # 参考池管理
-    # ------------------------------------------------------------------
-    def load_reference_pool(self):
-        """加载参考池（薄委托）"""
-        self.reference_pool = _load_ref_pool_data()
-
-    def save_reference_pool(self):
-        """保存参考池（薄委托）"""
-        _save_ref_pool_data(self.reference_pool)
-
-    def add_to_pool(self, lot, period, nums):
-        """添加到参考池（薄委托）
-        """
-        self.reference_pool = _add_to_pool_data(self.reference_pool, lot, period, nums)
-        self.save_reference_pool()
-        self.log(f"已添加到参考池: {lot} {nums}")
-
+    # JS-20261203-55：参考池管理已退役（只写不读的 67 条旧数据）。
+    # 选号档案改用 predictions.json——自动生成、带开奖号与命中数。
     # ------------------------------------------------------------------
     # 引擎设置管理
     # ------------------------------------------------------------------
@@ -3899,10 +3881,9 @@ class App:
                     # 诚实声明：SQI 仅反映信号清晰度，非中奖概率
                     self.log("SQI说明：信号质量指数仅反映模型信号清晰度与数据质量，非中奖概率。彩票本质近随机。")
 
-                    # 自动添加到参考池
-                    all_nums = result.get("all_nums", [])
-                    if all_nums:
-                        self.add_to_pool(lot, per, all_nums[0])
+                    # JS-20261203-55：旧"参考池"已退役——只写不读、67条6月垃圾数据，
+                    # 真正的选号档案在 predictions.json（带开奖号+命中数、自动对照）。
+                    # 不再往参考池写任何数据；这里保留注释说明，避免以后有人接回死链。
                 else:
                     err = result.get("error", "未知错误")
                     self.log(f"⚠️ {lot} 预测生成失败: {err}", "WARNING")

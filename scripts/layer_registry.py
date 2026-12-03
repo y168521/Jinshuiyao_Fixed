@@ -53,7 +53,6 @@ LIVE_WRITABLE_WHITELIST = [
     "金水谣数据/brain_state.json",
     "金水谣数据/predictions.json",
     "金水谣数据/correlation_matrix.json",
-    "金水谣数据/reference_pool.json",
     "金水谣数据/risk_state.json",
     "金水谣数据/free_model_status.json",
     "金水谣数据/lottery_health_report.json",

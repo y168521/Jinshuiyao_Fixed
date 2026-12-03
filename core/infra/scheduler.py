@@ -142,6 +142,8 @@ class JinshuiyaoScheduler(TaskScheduler):
         ("vector_index_rebuild", "_task_vector_index_rebuild", "vector_index_rebuild", False, None),
         # JS-20261203-45：前瞻巡检每天自动跑一次，别等用户撞上问题。
         ("proactive_audit", "_task_proactive_audit", "proactive_audit", False, None),
+        # JS-20261203-55：每日分析（归因/台账/奖池），让研究工具不再当孤儿。
+        ("daily_analysis", "_task_daily_analysis", "daily_analysis", False, None),
     ]
     # 条件任务（config/scheduler.json 对应 key >0 才注册）
     _TASKS_CONDITIONAL = ["ai_code_review", "free_model_sync", "free_model_health"]
@@ -170,6 +172,8 @@ class JinshuiyaoScheduler(TaskScheduler):
             "ai_code_review": 24 * 60,  # AI代码语义审查(免费模型优先)：每日1次，0=禁用
             # JS-20261203-45：前瞻巡检每日一次（六项检查，HIGH 级写告警日志）
             "proactive_audit": 24 * 60,
+            # JS-20261203-55：每日分析（归因/策略台账/奖池时机），每日一次
+            "daily_analysis": 24 * 60,
             # 免费模型自动化（W63补38）：配置自动更新+健康自动探活，零手动
             "free_model_sync": 24 * 60,   # 免费模型清单自动同步：每日拉取→探活→质量排序写回配置，0=禁用
             "free_model_health": 120,     # 免费模型健康探活：每2小时，0=禁用
@@ -1106,6 +1110,46 @@ class JinshuiyaoScheduler(TaskScheduler):
         except Exception as e:
             logger.warning("[前瞻巡检] 执行失败（不影响其余任务）: %s", e)
             return {"error": str(e)}
+
+    @staticmethod
+    def _task_daily_analysis():
+        """每日分析（JS-20261203-55）：把三个"建好却只能手动跑"的工具接进日常。
+
+        · strategy_attribution —— 策略归因（哪个方案/局面真有优势）
+        · strategy_ledger     —— 策略台账（记录表现与退役条件）
+        · pool_timing_analysis—— 奖池时机（大乐透上浮/双色球派奖的真实收益）
+
+        三个都只写自己的报告文件（金水谣数据/attribution/ 与 strategy_ledger.json），
+        不改预测、不改大脑。失败逐个降级，不连累其它任务。
+        """
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        tools = [
+            ("strategy_attribution", "tools/strategy_attribution.py"),
+            ("strategy_ledger", "tools/strategy_ledger.py"),
+            ("pool_timing_analysis(双色球)", "tools/pool_timing_analysis.py 双色球"),
+            ("pool_timing_analysis(大乐透)", "tools/pool_timing_analysis.py 大乐透"),
+        ]
+        done, failed = [], []
+        for name, cmd in tools:
+            try:
+                import subprocess
+                parts = cmd.split()
+                path = os.path.join(root, parts[0])
+                argv = [sys.executable, path] + parts[1:]
+                proc = subprocess.run(argv, cwd=root, capture_output=True,
+                                      text=True, timeout=300)
+                if proc.returncode == 0:
+                    done.append(name)
+                else:
+                    failed.append("%s(rc=%s)" % (name, proc.returncode))
+                    logger.warning("[每日分析] %s 失败: %s", name,
+                                   (proc.stderr or "")[:200])
+            except Exception as e:
+                failed.append(name)
+                logger.warning("[每日分析] %s 异常: %s", name, e)
+        logger.info("[每日分析] 完成 %d 项%s",
+                    len(done), ("；失败 " + "、".join(failed)) if failed else "")
+        return {"done": done, "failed": failed}
 
     @staticmethod
     def _task_proactive_reminder():

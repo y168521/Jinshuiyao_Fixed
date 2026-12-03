@@ -50,7 +50,7 @@ NOISE_PATTERNS = [
     "ai_conversations.jsonl", "knowledge_refresh.jsonl",
     "model_route_stats.jsonl", "risk_state.json",
     "free_model_status.json", "user_themes.json",
-    "football_matches.json", "reference_pool.json",
+    "football_matches.json",
     "schemes.json", "engines.json", "evolution_",
     "server/config.py", "__pycache__", ".ruff_cache", ".pytest_cache",
     ".git", "金水谣数据/backups", "金水谣数据/insurance",

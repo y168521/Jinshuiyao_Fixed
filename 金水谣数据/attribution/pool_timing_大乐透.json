@@ -1,0 +1,147 @@
+{
+  "lot": "大乐透",
+  "periods": 1095,
+  "rate_mean": 0.5145,
+  "rate_median": 0.4915,
+  "rate_min": 0.2261,
+  "rate_max": 2.2184,
+  "ev_per_ticket": 1.029,
+  "ev_loss": 0.971,
+  "big_pool_periods": 1090,
+  "big_pool_rate": 0.515,
+  "small_pool_periods": 5,
+  "small_pool_rate": 0.4172,
+  "top_rate": [
+    {
+      "period": 2020042,
+      "pool": 1240028369.51,
+      "sale": 329246559.0,
+      "paid": 730394490.0,
+      "rate": 2.218381544269989,
+      "first_n": 73,
+      "first_money": 5024350.0
+    },
+    {
+      "period": 2022071,
+      "pool": 1240666270.84,
+      "sale": 306432833.0,
+      "paid": 668775139.0,
+      "rate": 2.182452619233527,
+      "first_n": 65,
+      "first_money": 5305543.0
+    },
+    {
+      "period": 2020045,
+      "pool": 793042322.23,
+      "sale": 331645185.0,
+      "paid": 558448803.0,
+      "rate": 1.6838742977679595,
+      "first_n": 56,
+      "first_money": 5129137.0
+    },
+    {
+      "period": 2025089,
+      "pool": 1540665716.3,
+      "sale": 301829705.0,
+      "paid": 469849491.0,
+      "rate": 1.5566708087926602,
+      "first_n": 68,
+      "first_money": 5572232.0
+    },
+    {
+      "period": 2020104,
+      "pool": 929277059.37,
+      "sale": 276928873.0,
+      "paid": 420239396.0,
+      "rate": 1.5174993905384506,
+      "first_n": 35,
+      "first_money": 5543834.0
+    }
+  ],
+  "top_pool": [
+    {
+      "period": 2019080,
+      "pool": 4282392620.57,
+      "sale": 296452290.0,
+      "paid": 214916052.0,
+      "rate": 0.7249599994656813,
+      "first_n": 6,
+      "first_money": 10000000.0
+    },
+    {
+      "period": 2019081,
+      "pool": 4212738027.93,
+      "sale": 272912117.0,
+      "paid": 160304123.0,
+      "rate": 0.5873836778013048,
+      "first_n": 3,
+      "first_money": 10000000.0
+    },
+    {
+      "period": 2019082,
+      "pool": 4186160785.64,
+      "sale": 271428141.0,
+      "paid": 201828102.0,
+      "rate": 0.7435783970535318,
+      "first_n": 7,
+      "first_money": 10000000.0
+    },
+    {
+      "period": 2019083,
+      "pool": 4117332392.64,
+      "sale": 292813014.0,
+      "paid": 164599311.0,
+      "rate": 0.5621311319175178,
+      "first_n": 2,
+      "first_money": 10000000.0
+    },
+    {
+      "period": 2019084,
+      "pool": 4096211433.05,
+      "sale": 267484415.0,
+      "paid": 141618487.0,
+      "rate": 0.5294457510730111,
+      "first_n": 2,
+      "first_money": 10000000.0
+    }
+  ],
+  "bands": [
+    {
+      "band": "<4亿",
+      "periods": 1,
+      "rate": 0.3416,
+      "pos_periods": 0
+    },
+    {
+      "band": "4~8亿",
+      "periods": 242,
+      "rate": 0.466,
+      "pos_periods": 3
+    },
+    {
+      "band": "8~10亿",
+      "periods": 390,
+      "rate": 0.5138,
+      "pos_periods": 4
+    },
+    {
+      "band": "10~12亿",
+      "periods": 246,
+      "rate": 0.5092,
+      "pos_periods": 6
+    },
+    {
+      "band": "12~15亿",
+      "periods": 123,
+      "rate": 0.5521,
+      "pos_periods": 3
+    },
+    {
+      "band": "≥15亿",
+      "periods": 93,
+      "rate": 0.6101,
+      "pos_periods": 5
+    }
+  ],
+  "positive_periods": 21
+}

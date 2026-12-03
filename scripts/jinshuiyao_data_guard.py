@@ -58,7 +58,6 @@ STRONG_FILES = [
     "lot_data/福彩3D.json",
     # 预测与参考池核心
     "predictions.json",
-    "reference_pool.json",
     # 模型 / 引擎 / 风险状态，重建成本高
     "correlation_matrix.json",
     "brain_state.json",
