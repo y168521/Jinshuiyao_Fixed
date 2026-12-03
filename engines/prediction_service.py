@@ -140,7 +140,11 @@ class PredictionService:
             self._on_log(msg, level)
 
     def _play_recent_health(self, lot, play_type, window=30):
-        """读取复盘数据，统计该彩种+玩法近 N 期平均命中"""
+        """读取复盘数据，统计该彩种+玩法近 N 期平均命中。
+
+        JS-20261203-56：除了命中数，还要看**高档奖**证据——命中数只反映
+        "中几个号"，几乎全是五块钱的小奖，不能拿来判断该不该加倍投注。
+        """
         try:
             if self.brain is None:
                 return None
@@ -149,14 +153,29 @@ class PredictionService:
             rows = [r for r in rows if r.get("lot") == lot and r.get("type") == play_type][-window:]
             if len(rows) < 5:
                 return None
-            return {"n": len(rows), "avg": sum(r.get("hits", 0) for r in rows) / len(rows)}
+            from utils.bet_evidence import is_high_tier
+            high = sum(1 for r in rows if is_high_tier(r.get("prize_tier")))
+            return {"n": len(rows),
+                    "avg": sum(r.get("hits", 0) for r in rows) / len(rows),
+                    "high": high}
         except Exception as e:
             # JS-20260921-03：原为静默 return None，玩法健康度失效时无任何痕迹 → 改留 debug
             logger.debug("[%s] 玩法近期健康度读取失败(降级不调权): %s", lot, e)
             return None
 
     def _brain_play_health(self, lot, play_plan):
-        """🧠 大脑玩法健康度调整：低于随机基准60% → 自动停用；高于140% → 自动加注"""
+        """🧠 大脑玩法健康度调整（JS-20261203-56 修正加注口径）。
+
+        原逻辑：命中数 > 随机期望 140% → 自动加注。
+        **错在哪**（用户日志实证 + 归因数据）：命中数只反映"中几个号"，
+        19.46% 的命中率里高档奖只有 0.52%——几乎全是五块钱小奖。
+        拿小奖命中当加注理由，会让用户多花钱买"看起来很准"的错觉。
+
+        新规则：
+          · 低于随机 60% → 停用（保护性，保留）
+          · 想加注 → 必须有**高档奖证据**（近30期 ≥1 次）且命中率 >140%；
+            没有高档奖证据就绝不加注，并如实说明原因。
+        """
         if not play_plan:
             return play_plan
         changes = []
@@ -175,10 +194,18 @@ class PredictionService:
                         changes.append(f"{t}自动停用(近{st['n']}期命中{st['avg']:.2f}/随机期望{exp:.2f}, 仅{ratio*100:.0f}%)")
                         continue
                     if ratio > 1.4:
-                        p2 = dict(p)
-                        p2["count"] = p.get("count", 1) * 2
-                        new_plan.append(p2)
-                        changes.append(f"{t}自动加注(近{st['n']}期命中{st['avg']:.2f}/随机期望{exp:.2f}, {ratio*100:.0f}%)")
+                        from utils.bet_evidence import can_double
+                        high = st.get("high", 0)
+                        ok, reason = can_double(ratio, high)
+                        if ok:
+                            p2 = dict(p)
+                            p2["count"] = p.get("count", 1) * 2
+                            new_plan.append(p2)
+                            changes.append(
+                                f"{t}加注：命中率{ratio*100:.0f}%且近{st['n']}期有{high}次高档奖证据")
+                        else:
+                            changes.append(
+                                f"{t}命中率{ratio*100:.0f}%但{reason}→不加注")
                         continue
             new_plan.append(p)
         for ch in changes:
