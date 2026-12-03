@@ -2066,11 +2066,15 @@ class App:
                     fresh.append(m)
             if fresh:
                 worst = max(fresh)
-                # 仪表盘规则：异常一眼可见 + 对比基准。
-                # 超过1天=数据陈旧，用警示色并在同一张卡显示"建议抓取"动作。
-                if worst >= 1440:
+                # JS-20261203-34：原来的阈值把"1 天前"直接标红——可彩票本来就是
+                # 隔天开奖，早上看昨天的数据完全正常（用户看到"1天前·建议抓取"
+                # 以为出问题）。改为：≥2 天才算陈旧要抓；1~2 天只做中性提示。
+                if worst >= 2880:
                     txt = "%d天前·建议抓取" % int(worst // 1440)
                     labels["overview_fresh"].config(text=txt, fg=T.COPPER)
+                elif worst >= 1440:
+                    txt = "1天前·正常（隔天开奖）"
+                    labels["overview_fresh"].config(text=txt, fg=T.TEXT_SECONDARY)
                 elif worst >= 120:
                     txt = "%d分钟前·偏旧" % int(worst)
                     labels["overview_fresh"].config(text=txt, fg=T.GOLD)
