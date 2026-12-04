@@ -104,6 +104,9 @@ def _aa_get_domain(self, name: str):
             elif name == "creator":
                 from domains.creator.domain import CreatorDomain
                 self._domains[name] = CreatorDomain()
+            elif name == "pdd_video":
+                from domains.pdd_video.domain import PddVideoDomain
+                self._domains[name] = PddVideoDomain()
             else:
                 return None
             if name not in self._initialized:

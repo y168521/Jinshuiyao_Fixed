@@ -25,13 +25,22 @@ def test_business_map_lists_all_7_domains():
         assert d in t, "业务地图漏了「%s」" % d
 
 
-def test_pdd_video_marked_not_integrated():
-    """拼多多视频缺 domain.py，必须如实标'已建未接入'，不许假装已接入。"""
+def test_pdd_video_status_matches_reality():
+    """拼多多视频状态必须与代码实况一致：有 domain.py 才许标'已接入'。
+
+    JS-20261205-14 已补 domain.py 并注册进统一入口，所以此处应标已接入；
+    若哪天 domain.py 被删而地图仍标已接入，此测试会报红（防假装接入）。
+    """
+    import os as _os
+    has_domain = _os.path.isfile(
+        _os.path.join(ROOT, "domains", "pdd_video", "domain.py"))
     t = _text()
-    # 找到拼多多视频那一行
     for line in t.splitlines():
         if "拼多多视频" in line:
-            assert "未接入" in line, "拼多多视频未如实标注未接入：%s" % line
+            if has_domain:
+                assert "已接入" in line, "有 domain.py 但地图未标已接入：%s" % line
+            else:
+                assert "未接入" in line, "无 domain.py 却标已接入：%s" % line
             return
     assert False, "业务地图里找不到拼多多视频"
 
