@@ -2586,7 +2586,8 @@ class App:
                   ("避撞单注", self.gen_crowd_ticket), ("复盘", self.review)
         secondary = [("抓取数据", self.fetch_all), ("导入数据", self.import_lottery_data),
                      ("热度统计", self.show_hot_stats), ("走势图", self.show_trend_chart),
-                     ("足彩", self._launch_football), ("保存", lambda: (self.save_settings(), self.save_preds())),
+                     ("足彩", self._launch_football), ("模型看板", self._show_model_board),
+                     ("保存", lambda: (self.save_settings(), self.save_preds())),
                      ("清空日志", self.clr_log)]
         for text, cmd in primary:
             self._mk_button(btn_frame, text, cmd, primary=True)
@@ -4287,6 +4288,175 @@ class App:
         lines.append("说明：上浮/派奖改变的是奖金分配，不改变中奖概率。")
         lines.append("双色球派奖需单票≥20元（10注×2元），一注2元不参与。")
         messagebox.showinfo("规则红利", "\n".join(lines))
+
+    def _show_model_board(self):
+        """金水谣模型看板（JS-20261205-19）。
+
+        用户反馈"整个金水谣模型怎么发现不了"——因为此前模型能力全是命令行工具，
+        界面里看不到。这个看板把模型的状态、七域、体检结论、闸门开关集中呈现，
+        让用户"看得见、点得到"。
+
+        只读展示 + 一个可操作的"叫停/恢复"开关（改变 model_guard 状态）。
+        所有数据实时读，不编造；某块读不到就显示原因，不连累其它块。
+        """
+        T = ModernTheme
+        dlg = tk.Toplevel(self.root)
+        dlg.title("金水谣模型 · 看板")
+        dlg.configure(bg=T.BG_DEEP)
+        dlg.geometry("720x620")
+        dlg.transient(self.root)
+
+        # ---- 标题 ----
+        head = tk.Frame(dlg, bg=T.BG_DEEP)
+        head.pack(fill=tk.X, padx=16, pady=(14, 6))
+        tk.Label(head, text="金水谣模型 · 看板", font=(T.FONT_FAMILY, 14, 'bold'),
+                 fg=T.GOLD, bg=T.BG_DEEP).pack(side=tk.LEFT)
+        tk.Label(head, text="整个项目的数字分身", font=(T.FONT_FAMILY, 9),
+                 fg=T.TEXT_MUTED, bg=T.BG_DEEP).pack(side=tk.LEFT, padx=10)
+
+        body = tk.Frame(dlg, bg=T.BG_DEEP)
+        body.pack(fill=tk.BOTH, expand=True, padx=16, pady=6)
+
+        def _section(title):
+            tk.Label(body, text=title, font=(T.FONT_FAMILY, 10, 'bold'),
+                     fg=T.TEXT_PRIMARY, bg=T.BG_DEEP, anchor='w').pack(
+                fill=tk.X, pady=(10, 2))
+
+        # ---- 1. 运行闸门（可操作）----
+        _section("① 运行闸门（掌控权）")
+        gate_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        gate_box.pack(fill=tk.X)
+        gate_lbl = tk.Label(gate_box, text="读取中…", font=(T.FONT_FAMILY, 10),
+                            fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='w',
+                            justify='left')
+        gate_lbl.pack(fill=tk.X)
+
+        def _refresh_gate():
+            try:
+                from utils.model_guard import summary
+                s = summary()
+                color = {"normal": T.GOLD, "readonly": "#C98A4B",
+                         "stopped": "#B5544E"}.get(s["state"], T.TEXT_PRIMARY)
+                gate_lbl.config(
+                    text="当前：%s —— %s\n备注：%s" % (
+                        s["state"], s["meaning"], s["note"] or "(无)"),
+                    fg=color)
+            except Exception as e:
+                gate_lbl.config(text="闸门状态读取失败：%s" % e, fg=T.TEXT_MUTED)
+
+        btn_row = tk.Frame(gate_box, bg=T.BG_CARD)
+        btn_row.pack(fill=tk.X, pady=(6, 0))
+
+        def _set_gate(state, tip):
+            try:
+                from utils.model_guard import set_state
+                ok, msg = set_state(state, note="从模型看板切换")
+                if ok:
+                    self.log("模型闸门 → %s（%s）" % (state, tip))
+                else:
+                    messagebox.showwarning("模型闸门", msg)
+                _refresh_gate()
+            except Exception as e:
+                messagebox.showerror("模型闸门", "切换失败：%s" % e)
+
+        for text, st, tip in (("正常", "normal", "该跑的跑"),
+                              ("只读", "readonly", "只许看/分析，禁止写"),
+                              ("叫停", "stopped", "一切自动动作停止")):
+            tk.Button(btn_row, text=text, font=(T.FONT_FAMILY, 9),
+                      fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=12, pady=3,
+                      cursor='hand2',
+                      command=lambda s=st, t=tip: _set_gate(s, t)).pack(
+                side=tk.LEFT, padx=(0, 8))
+        tk.Label(btn_row, text="（默认「正常」；「只读」拒绝写数据；「叫停」全停）",
+                 font=(T.FONT_FAMILY, 8), fg=T.TEXT_MUTED, bg=T.BG_CARD).pack(
+            side=tk.LEFT, padx=6)
+
+        # ---- 2. 七个业务域 ----
+        _section("② 覆盖范围（七域，域域平等）")
+        dom_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        dom_box.pack(fill=tk.X)
+        dom_lbl = tk.Label(dom_box, text="读取中…", font=(T.FONT_FAMILY, 9),
+                           fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='w',
+                           justify='left')
+        dom_lbl.pack(fill=tk.X)
+
+        def _refresh_domains():
+            try:
+                from core.ai.ai_agent import JinshuiyaoAgent
+                names = [("彩票", "lottery"), ("股票", "stock"), ("基金", "fund"),
+                         ("足球", "football"), ("音乐", "music"), ("创作", "creator"),
+                         ("拼多多视频", "pdd_video")]
+                a = JinshuiyaoAgent()
+                got, miss = [], []
+                for cn, key in names:
+                    (got if a._get_domain(key) is not None else miss).append(cn)
+                txt = "已接入 %d/7：%s" % (len(got), "、".join(got))
+                if miss:
+                    txt += "\n未接入：%s" % "、".join(miss)
+                dom_lbl.config(text=txt,
+                               fg=T.TEXT_PRIMARY if not miss else "#C98A4B")
+            except Exception as e:
+                dom_lbl.config(text="域状态读取失败：%s" % e, fg=T.TEXT_MUTED)
+
+        # ---- 3. 数据新鲜度 + 体检 ----
+        _section("③ 健康体检（数据是否新鲜、系统是否一致）")
+        health_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        health_box.pack(fill=tk.X)
+        health_lbl = tk.Label(health_box, text="体检中…", font=(T.FONT_FAMILY, 9),
+                              fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='w',
+                              justify='left', wraplength=640)
+        health_lbl.pack(fill=tk.X)
+
+        def _refresh_health():
+            parts = []
+            try:
+                if _PROJECT_DIR not in sys.path:
+                    sys.path.insert(0, _PROJECT_DIR)
+                from tools.proactive_audit import check_lottery_data_freshness
+                lvl, now, _ = check_lottery_data_freshness()
+                mark = {"OK": "正常", "WARN": "注意", "HIGH": "异常"}.get(lvl, lvl)
+                parts.append("开奖数据：%s（%s）" % (mark, now))
+            except Exception as e:
+                parts.append("开奖数据：读取失败(%s)" % e)
+            try:
+                from pathlib import Path
+                from tools.check_consistency import run_all
+                ok, report = run_all(None)
+                parts.append("系统一致性：%s（%d 项）" % (
+                    "全过" if ok else "有失败项", len(report)))
+            except Exception as e:
+                parts.append("系统一致性：读取失败(%s)" % e)
+            health_lbl.config(text="\n".join(parts))
+
+        # ---- 4. 模型能做什么 ----
+        _section("④ 模型能做什么（9 项能力）")
+        cap_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        cap_box.pack(fill=tk.X)
+        tk.Label(cap_box,
+                 text="学习 · 理解 · 推演(改一处波及谁) · 分析 · 解析 · 积累 · 归纳 · 判断 · 反馈",
+                 font=(T.FONT_FAMILY, 9), fg=T.TEXT_PRIMARY, bg=T.BG_CARD,
+                 anchor='w', justify='left', wraplength=640).pack(fill=tk.X)
+
+        # ---- 底部按钮 ----
+        foot = tk.Frame(dlg, bg=T.BG_DEEP)
+        foot.pack(fill=tk.X, padx=16, pady=(6, 12))
+
+        def _refresh_all():
+            _refresh_gate()
+            _refresh_domains()
+            _refresh_health()
+
+        tk.Button(foot, text="刷新", font=(T.FONT_FAMILY, 9),
+                  fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=16, pady=4,
+                  cursor='hand2', command=_refresh_all).pack(side=tk.LEFT)
+        tk.Button(foot, text="关闭", font=(T.FONT_FAMILY, 9),
+                  fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=16, pady=4,
+                  cursor='hand2', command=dlg.destroy).pack(side=tk.RIGHT)
+
+        # 首次加载（体检稍慢，放 after 避免卡住弹窗）
+        _refresh_gate()
+        _refresh_domains()
+        dlg.after(50, _refresh_health)
 
     def _show_crowd_popup(self, lot, nums, rep, title=None):
         """共用的避撞单注弹窗（JS-20261128-02）：按钮和今日预测都用它。
