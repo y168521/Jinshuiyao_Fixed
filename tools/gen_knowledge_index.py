@@ -102,7 +102,43 @@ def main():
     lines.append('| 人·录 | `模型/金水谣_录.md` | 接手SOP、质量保障 |')
     lines.append('| AGENTS.md | 仓库根 | 铁律0(完成即留存)、环境、收工流程 |')
     lines.append('')
-    lines.append('## 二、知识资产规模（自动统计）')
+    # ---- 业务能力地图（P2）：自动扫描 domains/ 与关键能力模块 ----
+    lines.append('## 二、业务能力地图（项目能做什么）')
+    lines.append('')
+    lines.append('> 外部 AI 最常问"这项目有哪些功能"。下表自动扫描代码得出，接新域会自动出现，无需手写。')
+    lines.append('')
+    lines.append('| 业务域/能力 | 入口文件 | 状态 | 说明 |')
+    lines.append('|------------|---------|------|------|')
+    _dom_dir = os.path.join(BASE_DIR, 'domains')
+    try:
+        _dnames = sorted(d for d in os.listdir(_dom_dir)
+                         if os.path.isdir(os.path.join(_dom_dir, d)))
+    except Exception:
+        _dnames = []
+    _CN = {'lottery': '彩票', 'stock': '股票', 'fund': '基金',
+           'football': '足球', 'music': '音乐', 'creator': '创作',
+           'pdd_video': '拼多多视频'}
+    for _d in _dnames:
+        _has = os.path.isfile(os.path.join(_dom_dir, _d, 'domain.py'))
+        _label = _CN.get(_d, _d)
+        if _has:
+            lines.append('| %s | `domains/%s/domain.py` | ✅ 已接入统一入口 | 继承 DomainBase |' % (_label, _d))
+        else:
+            lines.append('| %s | `domains/%s/` | ⚠️ 已建未接入 | 缺 domain.py，需补才能进 ai_agent |' % (_label, _d))
+    # 非域能力模块
+    _caps = [
+        ('智能代码助手', 'smart-coder/', 'extension_registry.py 可扩展能力注册表'),
+        ('AI 剪辑', 'server/handlers/aiclip.py', '走 server 路由 /api/aiclip/'),
+        ('音频工具箱', 'audio_toolkit/', 'FFmpeg 音频处理'),
+        ('足球底层', 'jinshuiyao/', '泊松/决策/回测，football 域底层'),
+    ]
+    for _name, _path, _desc in _caps:
+        _full = os.path.join(BASE_DIR, _path.rstrip('/'))
+        _ok = os.path.exists(_full)
+        lines.append('| %s | `%s` | %s | %s |' % (
+            _name, _path, '✅ 存在' if _ok else '✕ 缺失', _desc))
+    lines.append('')
+    lines.append('## 三、知识资产规模（自动统计）')
     lines.append('')
     lines.append('| 资产 | 位置 | 规模 | 用途 |')
     lines.append('|------|------|------|------|')
@@ -114,7 +150,7 @@ def main():
     lines.append('| Skill（L3可执行规则） | `.opencode/skills/` | %d 个 | %s |' % (len(skills), '、'.join(skills)))
     lines.append('| 用户知识库 | `knowledge/用户知识库/` | %d 个md | 外部资料整理（Karpathy双层：raw+卡片） |' % len(user_kb))
     lines.append('')
-    lines.append('## 三、知识检索入口')
+    lines.append('## 四、知识检索入口')
     lines.append('')
     lines.append('1. **知识网关**（推荐，四源一次召回）：`GET /api/knowledge/gateway?q=问题&limit=8`')
     lines.append('   - 返回：知识卡片 + 图谱三元组 + 向量召回 + 经验条目 + 项目文档片段')
@@ -123,7 +159,7 @@ def main():
     lines.append('4. **向量检索**：`GET /api/knowledge/vector/search?q=...`')
     lines.append('5. **经验箱直读**：`金水谣数据/log/经验收集箱.md`（搜索 `## 日期` 标题）')
     lines.append('')
-    lines.append('## 四、知识流向（织网全景）')
+    lines.append('## 五、知识流向（织网全景）')
     lines.append('')
     lines.append('```')
     lines.append('经验收集箱(L1原始) ──自动蒸馏──> Skill(L3规则,带原文指针)')
@@ -133,7 +169,7 @@ def main():
     lines.append('所有层 ──> 知识网关 ──> 外部AI/网页助手/服务器')
     lines.append('```')
     lines.append('')
-    lines.append('## 五、给外部 AI 的接入建议')
+    lines.append('## 六、给外部 AI 的接入建议')
     lines.append('')
     lines.append('1. 开工前：读本索引 → 读 交接中心 → 读 AGENTS.md（铁律0必须遵守）')
     lines.append('2. 遇到问题：先用知识网关搜（经验箱里 90% 的坑都有记录，搜对词直接定位）')
