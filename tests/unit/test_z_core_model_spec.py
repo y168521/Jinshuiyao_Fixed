@@ -1,4 +1,4 @@
-"""核心模型需求说明书闸门：结构完整、验收编号连续、防跑偏红线还在。"""
+"""金水谣模型需求说明书闸门 v2.0：结构完整、编号连续、防跑偏红线还在。"""
 import os
 import sys
 
@@ -17,69 +17,51 @@ def _seed(tmp_path, text):
     return str(tmp_path)
 
 
+def _good_text():
+    return open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
+
+
 def test_real_spec_is_clean():
     assert cms.check() == []
 
 
-def test_gate_rejects_missing_multihost_section(tmp_path):
-    """闸门不能是摆设：删掉多宿主章节必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("面向未来：不止金水谣一个宿主", "【坏样本】章节被删")
-    errs = cms.check(_seed(tmp_path, bad))
-    assert errs and any("面向未来" in e for e in errs), errs
-
-
-def test_gate_rejects_deleted_reserved_interface(tmp_path):
-    """闸门不能是摆设：删掉'预留接口'小节必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("### 预留接口：给还没出现的项目留好位置", "### 【坏样本】预留被删")
-    errs = cms.check(_seed(tmp_path, bad))
-    assert errs and any("预留接口" in e for e in errs), errs
-
-
 def test_gate_rejects_deleted_whole_project_section(tmp_path):
-    """闸门不能是摆设：删掉'围绕整个项目'章节必须报红（防片面复发）。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("## 四·五、围绕整个项目：", "## 四·五、【坏样本】被删：")
+    """删掉'模型覆盖什么'（七域平等）章节必须报红。"""
+    bad = _good_text().replace("## 四、模型覆盖什么", "## 四、【坏样本】被删")
     errs = cms.check(_seed(tmp_path, bad))
-    assert errs and any("围绕整个项目" in e for e in errs), errs
+    assert errs and any("模型覆盖什么" in e for e in errs), errs
 
 
-def test_gate_rejects_short_drama_as_center(tmp_path):
-    """闸门不能是摆设：把'不是围绕短剧'红线删掉必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("不是围绕短剧", "是围绕短剧")
+def test_gate_rejects_short_drama_becoming_feature(tmp_path):
+    """把'短剧只是思路不做进需求'红线删掉必须报红。"""
+    bad = _good_text().replace("本需求不含任何", "本需求包含")
     errs = cms.check(_seed(tmp_path, bad))
-    assert errs and any("短剧不是中心" in e for e in errs), errs
-
-
-def test_gate_rejects_deleted_governance_section(tmp_path):
-    """闸门不能是摆设：删掉'运行约束与治理'章节必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("## 十·五、运行约束与治理", "## 十·五、【坏样本】被删")
-    errs = cms.check(_seed(tmp_path, bad))
-    assert errs and any("运行约束与治理" in e for e in errs), errs
+    assert errs and any("短剧只是思路" in e for e in errs), errs
 
 
 def test_gate_rejects_kernel_not_pure(tmp_path):
-    """闸门不能是摆设：删掉'内核纯净'红线必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("不含任何具体业务内容", "含具体业务内容也可以")
+    """把'内核纯净'红线删掉必须报红。"""
+    bad = _good_text().replace("不含任何具体业务内容", "含具体业务内容也可以")
     errs = cms.check(_seed(tmp_path, bad))
     assert errs and any("内核纯净" in e for e in errs), errs
 
 
+def test_gate_rejects_deleted_governance_section(tmp_path):
+    """删掉'运行约束与治理'章节必须报红。"""
+    bad = _good_text().replace("## 九、运行约束与治理", "## 九、【坏样本】被删")
+    errs = cms.check(_seed(tmp_path, bad))
+    assert errs and any("运行约束与治理" in e for e in errs), errs
+
+
 def test_gate_rejects_broken_acceptance_numbering(tmp_path):
-    """闸门不能是摆设：验收项 V14 断档必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("| V14 |", "| VX |")
+    """验收项 V14 断档必须报红。"""
+    bad = _good_text().replace("| V14 |", "| VX |")
     errs = cms.check(_seed(tmp_path, bad))
     assert errs and any("V 编号不连续" in e for e in errs), errs
 
 
-def test_gate_rejects_deleted_redline(tmp_path):
-    """闸门不能是摆设：删掉'不预测开奖号'红线必须报红。"""
-    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("开奖", "结果")
+def test_gate_rejects_broken_phase_numbering(tmp_path):
+    """落地阶段 P6 断档必须报红。"""
+    bad = _good_text().replace("| P6 |", "| PX |")
     errs = cms.check(_seed(tmp_path, bad))
-    assert errs and any("红线" in e for e in errs), errs
+    assert errs and any("P 编号不连续" in e for e in errs), errs

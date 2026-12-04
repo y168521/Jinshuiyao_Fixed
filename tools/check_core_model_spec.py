@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""核心模型需求说明书闸门：文档必须结构完整、防跑偏红线必须还在。
+"""金水谣模型需求说明书闸门 v2.0：文档必须结构完整、防跑偏红线必须还在。
 
 这份说明书是"给每个 AI 的接入指南"。文档一旦缺章节、漏验收项、或被人
-删掉"绝不预测开奖号/宿主无关"这类红线，新 AI 就会被带偏——所以把能
-机械判定的部分做成闸门，纳入一致性检查。
+删掉"绝不预测开奖号/宿主无关/内核纯净"这类红线，新 AI 就会被带偏——
+所以把能机械判定的部分做成闸门，纳入一致性检查。
 
 只做静态判定，不判定文档写得好不好：
   1. 必需章节标题齐全；
-  2. 验收项 V1..V9 连续、落地阶段 P0..P6 连续；
-  3. 三条防跑偏红线仍在（不预测开奖号、宿主无关、缰绳写死在程序里）。
+  2. 验收项 V1..V14 连续、落地阶段 P0..P6 连续；
+  3. 防跑偏红线仍在（不预测开奖、宿主无关、内核纯净、成本/并发/可信度）。
 不判定"设计对不对"——那是人的决策。
 """
 from __future__ import annotations
@@ -21,14 +21,14 @@ SPEC_REL = os.path.join("Jinshuiyao_Fixed", "docs", "金水谣核心模型_需�
 
 REQUIRED_SECTIONS = [
     "一句话说清",
-    "围绕整个项目",      # v1.3 核心纠正：模型围绕整个项目，不是彩票/短剧
+    "为什么需要它",
+    "模型覆盖什么",      # 整个项目、七域平等
+    "核心功能",
     "模块边界",
-    "面向未来",          # 多宿主
-    "预留接口",          # 给未来新项目留好的位置
-    "接入要求",
-    "剥离要求",
+    "接入与剥离",
     "五道缰绳",
-    "运行约束与治理",    # v1.4 成本/并发/可信度/数据质量
+    "运行约束与治理",
+    "预期效果",
     "验收标准",
     "来源依据",
 ]
@@ -36,10 +36,9 @@ REQUIRED_SECTIONS = [
 REDLINES = [
     ("不预测开奖号", "开奖"),
     ("宿主无关", "宿主"),
-    ("缰绳写死在程序里", "写死"),
-    ("短剧不是中心", "不是围绕短剧"),
-    ("域平等原则", "域平等"),
     ("内核纯净（模型只放思考能力）", "不含任何具体业务内容"),
+    ("短剧只是思路不做进需求", "本需求不含任何"),
+    ("域域平等", "域域平等"),
     ("成本约束", "llm_budget"),
     ("并发安全", "session_coordinator"),
     ("可信度闸门", "significance_gate"),
@@ -49,7 +48,7 @@ REDLINES = [
 def check(base_dir=ROOT):
     path = os.path.join(base_dir, SPEC_REL)
     if not os.path.isfile(path):
-        return ["  CORE-SPEC: 找不到核心模型需求说明书 → 新 AI 无接入指南"]
+        return ["  CORE-SPEC: 找不到金水谣模型需求说明书 → 新 AI 无接入指南"]
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
     errors = []
@@ -67,8 +66,8 @@ def check(base_dir=ROOT):
     if vs != list(range(1, 15)):
         errors.append("  CORE-SPEC: 验收项 V 编号不连续：%s（应为 V1..V14）" % vs)
     ps = sorted({int(n) for n in re.findall(r"\|\s*P(\d+)\s*\|", text)})
-    if ps != list(range(0, 9)):
-        errors.append("  CORE-SPEC: 落地阶段 P 编号不连续：%s（应为 P0..P8）" % ps)
+    if ps != list(range(0, 7)):
+        errors.append("  CORE-SPEC: 落地阶段 P 编号不连续：%s（应为 P0..P6）" % ps)
 
     # 3. 防跑偏红线
     for label, keyword in REDLINES:
@@ -84,5 +83,5 @@ if __name__ == "__main__":
     errs = check(base)
     for e in errs:
         print(e)
-    print("核心模型说明书检查：" + ("未通过" if errs else "通过"))
+    print("金水谣模型说明书检查：" + ("未通过" if errs else "通过"))
     raise SystemExit(1 if errs else 0)
