@@ -1402,6 +1402,22 @@ def check_agent_roles():
                 % (type(e).__name__, e)]
 
 
+def check_impact_probe():
+    """影响预演闸门：映射表必须与 route_probe 真实链路一致（防脱节）。"""
+    try:
+        from tools.impact_probe import CHAIN_NAMES
+        from tools.route_probe import build_networks
+        real = {n["id"] for n in build_networks()}
+        mapped = set(CHAIN_NAMES)
+        if real != mapped:
+            return ["  IMPACT: 映射表与 route_probe 链路脱节（真实%s 映射%s）→ "
+                    "改了文件会查不出影响，属假安全" % (sorted(real), sorted(mapped))]
+        return []
+    except Exception as e:
+        return ["  IMPACT: 闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
 def check_core_model_spec():
     """核心模型需求说明书闸门：结构完整、验收编号连续、防跑偏红线还在。"""
     try:
@@ -1445,6 +1461,7 @@ def run_all(changed_files=None):
         '决策卡关键字段': check_decision_fields,
         '智能体角色登记': check_agent_roles,
         '核心模型说明书': check_core_model_spec,
+        '影响预演防脱节': check_impact_probe,
     }
     all_ok = True
     report = []
