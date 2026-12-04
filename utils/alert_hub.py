@@ -27,8 +27,10 @@ import sys
 import time
 from typing import Dict, List, Optional
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "金水谣数据", "log")
+LOG_DIR = os.environ.get(
+    "JINSHUIYAO_ALERT_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                 "金水谣数据", "log"))
 ALERT_LOG = os.path.join(LOG_DIR, "alert_hub.jsonl")
 STATE_FILE = os.path.join(LOG_DIR, "alert_hub_state.json")
 DIGEST_FILE = os.path.join(LOG_DIR, "alert_digest.json")

@@ -4466,6 +4466,57 @@ class App:
                  font=(T.FONT_FAMILY, 9), fg=T.TEXT_PRIMARY, bg=T.BG_CARD,
                  anchor='w', justify='left', wraplength=640).pack(fill=tk.X)
 
+        # ---- 5. 当前问题清单（JS-20261205-20）----
+        _section("⑤ 当前问题（最近告警，按类型合并）")
+        prob_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        prob_box.pack(fill=tk.BOTH, expand=True)
+        prob_lbl = tk.Label(prob_box, text="读取中…", font=(T.FONT_FAMILY, 9),
+                            fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='nw',
+                            justify='left', wraplength=650)
+        prob_lbl.pack(fill=tk.BOTH, expand=True)
+
+        def _refresh_problems():
+            """读最近告警，过滤测试噪音，按 check 合并计数。
+
+            用户之前问"怎么没预警"——真相是告警有 363 条但都在文件里、
+            弹窗又是一闪而过的系统气泡。这里把真问题摆到眼前。
+            噪音过滤：check/message 为占位符（x/y/test）的测试数据不算。
+            """
+            try:
+                from utils.alert_hub import recent
+                recs = recent(limit=300)
+            except Exception as e:
+                prob_lbl.config(text="读取告警失败：%s" % e, fg=T.TEXT_MUTED)
+                return
+            noise_kw = ("x", "y", "test", "测试")
+            clean = []
+            for r in recs:
+                chk = (r.get("check") or "").strip()
+                msg = (r.get("message") or "").strip()
+                if chk.lower() in noise_kw or msg.lower() in noise_kw:
+                    continue
+                if chk.startswith("测试"):
+                    continue
+                clean.append(r)
+            if not clean:
+                prob_lbl.config(text="最近没有需要处理的告警。",
+                                fg=T.TEXT_MUTED)
+                return
+            # 按 check 合并
+            from collections import Counter
+            cnt = Counter((r.get("check") or "?") for r in clean)
+            lines = ["共 %d 条告警，涉及 %d 类（已过滤测试噪音）：" % (
+                len(clean), len(cnt)), ""]
+            for chk, n in cnt.most_common(6):
+                sample = next(r for r in clean if (r.get("check") or "?") == chk)
+                lvl = sample.get("level", "")
+                lines.append("· [%s] %s  ×%d" % (lvl, chk, n))
+                lines.append("    %s" % (str(sample.get("message"))[:60]))
+                fix = sample.get("how_to_fix")
+                if fix:
+                    lines.append("    处理：%s" % str(fix)[:56])
+            prob_lbl.config(text="\n".join(lines), fg=T.TEXT_PRIMARY)
+
         # ---- 底部按钮 ----
         foot = tk.Frame(dlg, bg=T.BG_DEEP)
         foot.pack(fill=tk.X, padx=16, pady=(6, 12))
@@ -4474,6 +4525,7 @@ class App:
             _refresh_gate()
             _refresh_domains()
             _refresh_health()
+            _refresh_problems()
 
         tk.Button(foot, text="刷新", font=(T.FONT_FAMILY, 9),
                   fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=16, pady=4,
@@ -4485,6 +4537,7 @@ class App:
         # 首次加载（体检稍慢，放 after 避免卡住弹窗）
         _refresh_gate()
         _refresh_domains()
+        _refresh_problems()
         dlg.after(50, _refresh_health)
 
     def _show_crowd_popup(self, lot, nums, rep, title=None):

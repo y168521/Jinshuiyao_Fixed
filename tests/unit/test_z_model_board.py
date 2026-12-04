@@ -108,3 +108,43 @@ def test_gate_switch_is_real(tmp_path, monkeypatch):
     finally:
         monkeypatch.delenv("JINSHUIYAO_MODEL_GUARD", raising=False)
         importlib.reload(model_guard)
+
+
+def test_board_has_problem_section():
+    """看板必须有"当前问题"板块（用户核心诉求：哪里有问题要能看到）。"""
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    app = mw.App.__new__(mw.App)
+    app.root = root
+    app.log = lambda *a, **k: None
+    try:
+        app._show_model_board()
+        top = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][0]
+        root.update()
+
+        def labels(w):
+            out = []
+            for c in w.winfo_children():
+                if isinstance(c, tk.Label):
+                    out.append(c.cget("text"))
+                out += labels(c)
+            return out
+        texts = labels(top)
+        assert any("当前问题" in t for t in texts), "缺「当前问题」板块"
+        top.destroy()
+    finally:
+        root.destroy()
+
+
+def test_alert_hub_dir_is_env_overridable(tmp_path, monkeypatch):
+    """告警目录必须可被环境变量重定向（防测试污染生产日志）。"""
+    import importlib
+    import utils.alert_hub as ah
+    monkeypatch.setenv("JINSHUIYAO_ALERT_DIR", str(tmp_path))
+    try:
+        m = importlib.reload(ah)
+        assert m.LOG_DIR == str(tmp_path)
+    finally:
+        monkeypatch.delenv("JINSHUIYAO_ALERT_DIR", raising=False)
+        importlib.reload(ah)

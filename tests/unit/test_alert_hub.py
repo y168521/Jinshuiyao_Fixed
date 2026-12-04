@@ -147,15 +147,20 @@ class TestReverseVerification:
                 assert hashlib.md5(f.read().encode("utf-8")).hexdigest() == md5
         return True
 
-    def test_removing_cooldown_is_detected(self, hub):
+    def test_removing_cooldown_is_detected(self, hub, tmp_path):
         """把冷却判定改成恒不抑制 → 重复告警断言必须变红。"""
         def check():
             import importlib
-            m = importlib.reload(alert_hub)
-            m.LOG_DIR = str(alert_hub.LOG_DIR)
-            a = m.alert("CRITICAL", "x", "y", "")
-            b = m.alert("CRITICAL", "x", "y", "")
-            assert b["suppressed"] is True
+            # 关键：reload 会重读 LOG_DIR，必须用环境变量指向临时目录，
+            # 否则真实日志被测试的 x/y 污染（历史已污染 56 条）。
+            os.environ["JINSHUIYAO_ALERT_DIR"] = str(tmp_path)
+            try:
+                m = importlib.reload(alert_hub)
+                a = m.alert("CRITICAL", "x", "y", "")
+                b = m.alert("CRITICAL", "x", "y", "")
+                assert b["suppressed"] is True
+            finally:
+                os.environ.pop("JINSHUIYAO_ALERT_DIR", None)
 
         assert self._break_and_restore(
             "    suppressed = (now - last) < COOLDOWN[level]",
