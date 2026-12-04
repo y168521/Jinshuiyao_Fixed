@@ -253,9 +253,20 @@ class JinshuiyaoScheduler(TaskScheduler):
                 try:
                     success, data = fetcher.fetch(lot)
                     if success and data:
-                        logger.info("[数据刷新] %s: 获取到 %d 条数据", lot, len(data))
+                        # JS-20261205-17：区分"真拿到新数据"与"回退本地缓存"。
+                        # 后者 success=True 但 last_fetch_stale=True，说明线上源全挂了，
+                        # 此前被当成"获取到数据"静默通过，导致停更无人知。
+                        if getattr(fetcher, "last_fetch_stale", False):
+                            logger.warning(
+                                "[数据刷新] %s: 线上源全部失效，回退本地缓存（数据可能是旧的！）",
+                                lot)
+                        else:
+                            logger.info("[数据刷新] %s: 获取到 %d 条数据", lot, len(data))
                     else:
-                        logger.debug("[数据刷新] %s: 无新数据", lot)
+                        # 从 debug 提升为 warning：抓取失败必须能在日志里看到，
+                        # 不能因为日志级别是 INFO 就静默（这是停更 24h 未被发现的直接原因）。
+                        logger.warning("[数据刷新] %s: 未取到数据，原因=%s",
+                                       lot, getattr(fetcher, "last_error", "") or "未知")
                 except Exception as e:
                     logger.warning("[数据刷新] %s 抓取失败: %s", lot, e)
         except Exception as e:

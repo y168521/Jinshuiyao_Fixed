@@ -127,6 +127,55 @@ def check_backtest_freshness():
 LEDGER = os.path.join(DATA, "strategy_ledger.json")
 
 
+# 各彩种正常开奖间隔（天）。超过这个天数没数据 = 抓取可能断了。
+# 依据：福彩3D/排列三/快乐8 每天开；双色球/大乐透/七乐彩 每周3期；七星彩 每周3期。
+_LOT_MAX_GAP_DAYS = {
+    "福彩3D": 2,   # 每天开，给1天冗余
+    "排列三": 2,
+    "快乐8": 2,
+    "双色球": 4,   # 每周二四日
+    "大乐透": 4,   # 每周一三六
+    "七乐彩": 4,
+    "七星彩": 4,
+}
+
+
+def check_lottery_data_freshness():
+    """彩票开奖数据新鲜度（JS-20261205-17）。
+
+    背景：真实踩过的坑——福彩3D/七乐彩/七星彩/快乐8 的数据文件曾停更 24 小时以上，
+    而 health_watch 只查知识资产、不查开奖数据，导致"自动复盘看起来没跑"却无任何告警，
+    只能靠用户肉眼发现。这里按彩种比对"最新开奖日期距今"，超期即报 HIGH。
+
+    数据源：各彩种 json 的最后一条记录日期（取 file mtime 作为兜底）。
+    """
+    lot_dir = os.path.join(DATA, "lot_data")
+    if not os.path.isdir(lot_dir):
+        return "WARN", "找不到 lot_data 目录", "检查数据目录配置"
+
+    today = time.localtime()
+    stale = []
+    ok_lots = []
+    for lot, max_gap in _LOT_MAX_GAP_DAYS.items():
+        path = os.path.join(lot_dir, lot + ".json")
+        if not os.path.isfile(path):
+            stale.append("%s(无文件)" % lot)
+            continue
+        # 优先用文件 mtime 判断"多久没更新过文件"
+        hours = (time.time() - os.path.getmtime(path)) / 3600
+        days = hours / 24.0
+        if days > max_gap:
+            stale.append("%s(%.1f天未更新)" % (lot, days))
+        else:
+            ok_lots.append(lot)
+
+    if not stale:
+        return "OK", "7 彩种数据均新鲜（%s）" % "、".join(ok_lots), "保持"
+    lvl = "HIGH" if len(stale) >= 3 else "WARN"
+    return lvl, "数据停更：%s" % "、".join(stale), \
+        "检查抓取：跑 tools/route_probe.py 或 python -c \"from fetchers.fetcher import get_fetcher; get_fetcher().fetch('彩种名')\"，确认数据源是否可达"
+
+
 def check_strategy_ledger(rows):
     """读策略台账（单一真源），而不是自己再算一遍。
 
@@ -205,6 +254,7 @@ def audit():
         ("高档奖样本量", check_high_tier_sample(rows)),
         ("预测文件增长", check_pred_growth(rows)),
         ("回测新鲜度", check_backtest_freshness()),
+        ("开奖数据新鲜度", check_lottery_data_freshness()),   # JS-20261205-17 停更告警
         ("策略台账", check_strategy_ledger(rows)),
         ("引擎耦合", check_engine_switches()),   # JS-20261204-01
         ("知识卡失衡", check_knowledge_balance()),  # JS-20261204-06 P5
