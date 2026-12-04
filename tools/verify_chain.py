@@ -109,7 +109,15 @@ def main():
             check("预测链路: 生成成功", result.get("success"), f"{lot} {len(result.get('all_nums', []))} 注")
             joined = "\n".join(logs)
             check("预测日志含 知识库咨询/增强", ("知识库" in joined), "见日志")
-            check("预测日志含 大脑置信度", ("大脑置信度" in joined), "见日志")
+            # JS-20261204-05：大脑注入的"语义标记"，不是精确文案断言。
+            # 旧代码日志写"大脑置信度"，JS-20261203-20 为避免被误读成中奖概率，
+            # 改成"策略一致性 xx/100（非中奖概率）"。这里若死守旧字面量，功能明明在跑
+            # 却假报断链（实测 verify_chain 23/24 假红）。依据：测试要测行为不测脆弱文案，
+            # 措辞一变就红、对真 bug 却沉睡的断言是有害的。任一措辞出现即判定注入生效。
+            _brain_conf_markers = ("大脑置信度", "策略一致性", "低置信度")
+            _brain_conf_hit = any(m in joined for m in _brain_conf_markers)
+            check("预测日志含 大脑置信度/策略一致性", _brain_conf_hit,
+                  "命中标记: %s" % [m for m in _brain_conf_markers if m in joined])
             check("预测日志含 大脑策略权重", ("大脑策略权重" in joined), "见日志")
             # 置信度落盘检查（依赖链路3刚执行过 generate）
             try:
