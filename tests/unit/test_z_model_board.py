@@ -48,6 +48,49 @@ def test_board_window_builds_without_crash():
         root.destroy()
 
 
+def test_startup_staleness_check_exists():
+    assert hasattr(mw.App, "_check_lottery_staleness_on_start")
+
+
+def test_startup_staleness_warns_when_stale(tmp_path):
+    """数据停更时，启动自检必须日志+弹窗提醒（不能静默）。"""
+    import time
+    import tkinter as tk
+    import tkinter.messagebox as mb
+    import tools.proactive_audit as pa
+
+    ld = tmp_path / "lot_data"
+    ld.mkdir()
+    for lot in ("福彩3D", "排列三", "快乐8"):
+        p = ld / (lot + ".json")
+        p.write_text("[]", encoding="utf-8")
+        old = time.time() - 5 * 86400
+        os.utime(p, (old, old))
+
+    old_data = pa.DATA
+    pa.DATA = str(tmp_path)
+    shown = []
+    old_warn = mb.showwarning
+    mb.showwarning = lambda title, msg, **k: shown.append((title, msg))
+    mw.messagebox.showwarning = mb.showwarning
+    root = tk.Tk()
+    root.withdraw()
+    app = mw.App.__new__(mw.App)
+    app.root = root
+    logs = []
+    app.log = lambda m, *a, **k: logs.append(m)
+    try:
+        app._check_lottery_staleness_on_start()
+        assert logs, "停更却没写日志"
+        assert shown, "停更却没弹窗提醒"
+        assert "停更" in shown[0][0]
+    finally:
+        pa.DATA = old_data
+        mb.showwarning = old_warn
+        mw.messagebox.showwarning = old_warn
+        root.destroy()
+
+
 def test_gate_switch_is_real(tmp_path, monkeypatch):
     """看板里切「只读」必须真改 model_guard 状态（防按钮是摆设）。"""
     cfg = tmp_path / "mg.json"

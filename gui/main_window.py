@@ -2001,10 +2001,39 @@ class App:
         self.root.after(800, self._refresh_budget_reality)
         # JS-20261203-05：大脑学习状态打开就有（真实复盘次数，不摆设）
         self.root.after(850, self._refresh_brain_status)
+        # JS-20261205-19：启动即检查开奖数据是否停更——此前数据停更 24h 无人知，
+        # 用户只能靠自己发现"怎么没自动复盘"。这里开机自检，停更就在日志+弹窗提示。
+        self.root.after(1200, self._check_lottery_staleness_on_start)
         # JS-20261201-03：定时自动刷新。首次延迟 60 秒跑（错开上面几件启动事），
         # 之后每 60 秒检查数据指纹，变了才重绘主表格/开奖速览/避撞面板。
         self._last_data_fingerprint = self._data_fingerprint()
         self.root.after(60000, self._auto_refresh_all)
+
+    def _check_lottery_staleness_on_start(self):
+        """启动自检：开奖数据是否停更（JS-20261205-19）。
+
+        现实教训：福彩3D/七乐彩/七星彩/快乐8 曾停更 24h+，系统零告警，
+        用户看到"复盘不动"却不知是数据没到。这里开机查一次：
+          - 停更 ≥3 个彩种 → 弹窗提醒（HIGH）；
+          - 停更 1-2 个 → 只写日志，不打扰；
+          - 全新鲜 → 静默。
+        只读，不自动抓取（抓取由调度器负责，此处只报事实）。
+        """
+        try:
+            if _PROJECT_DIR not in sys.path:
+                sys.path.insert(0, _PROJECT_DIR)
+            from tools.proactive_audit import check_lottery_data_freshness
+            lvl, now, _act = check_lottery_data_freshness()
+            if lvl in ("WARN", "HIGH"):
+                self.log("[启动自检] 开奖数据提醒：%s" % now)
+            if lvl == "HIGH":
+                messagebox.showwarning(
+                    "开奖数据可能停更",
+                    "%s\n\n这会导致复盘跳过、预测用旧数据。\n"
+                    "可先点「抓取数据」补充，或点「模型看板」看详情。" % now)
+        except Exception as e:
+            # 自检失败不打扰用户，但必须留痕（不静默）
+            self.log("[启动自检] 数据新鲜度检查失败：%s" % e)
 
     def _build_overview_panel(self):
         """顶部按钮区右侧的「今日概览」——JS-20261130-04 治空白。
