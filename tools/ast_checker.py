@@ -129,8 +129,9 @@ class Issue:
         }
 
     def __str__(self):
-        icon = {"P0": "🔴", "P1": "🟡", "P2": "🟢"}[self.severity]
-        return f"{icon} {self.severity} | {self.rule} | {self.file}:{self.line} | {self.message}"
+        # JS-20261205-17：原用 emoji（🔴🟡🟢），Windows 计划任务 GBK 控制台下
+        # print 会 UnicodeEncodeError 崩掉（emoji 无法用 GBK 编码）。改纯文字标记。
+        return f"[{self.severity}] {self.severity} | {self.rule} | {self.file}:{self.line} | {self.message}"
 
 
 class ASTChecker(ast.NodeVisitor):
@@ -584,9 +585,12 @@ def main():
         }, indent=2))
     else:
         print(f"\n扫描结果: {len(issues)} 个问题")
-        print(f"  🔴 P0 (必须立即修): {counts['P0']}")
-        print(f"  🟡 P1 (本周修):     {counts['P1']}")
-        print(f"  🟢 P2 (有空再修):   {counts['P2']}")
+        # JS-20261205-17：此处原用 emoji（🔴🟡🟢）分级，在 Windows 计划任务的
+        # GBK 控制台下会 UnicodeEncodeError 直接崩，导致 AST 检查长期挂着
+        # UnicodeEncodeError 告警、实际扫描结果看不到。改用纯文字标记。
+        print(f"  [P0] 必须立即修: {counts['P0']}")
+        print(f"  [P1] 本周修:     {counts['P1']}")
+        print(f"  [P2] 有空再修:   {counts['P2']}")
         print()
 
         for i in issues[:100]:  # 最多显示100条
