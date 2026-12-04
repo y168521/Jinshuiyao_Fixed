@@ -111,12 +111,16 @@
 5. 跑 `py -3.14 tools/ops.py --close`（自动记录收工 + 今日回放）
 6. `git commit` 入库（pre-commit 自动记录 + 门禁检查）
 
-## 环境
+## 环境（2026-12-04 校准，本机三套 Python 别再写错）
 
-- Python: `%LOCALAPPDATA%\Jinshuiyao\venv\Scripts\python.exe`（自动建，**跑测试必须用这个**）
+- **可跑测试的解释器（实测 3.14.6 + pytest 9.1.1，二选一，写全路径）**：
+  - `E:\Python314\python.exe`（主力，桌面 GUI 也用它）
+  - 或 `E:\Project_Env\jinshuiyao_env\Scripts\python.exe`（项目 venv）
+- ❌ **本机没有 py 启动器**：`py -3.14` / `py -3` 一律会失败，别再写进命令（历史叙述保留原样，但照着执行必踩坑）
+- ❌ `%LOCALAPPDATA%\Jinshuiyao\venv\Scripts\python.exe` **已不存在**（2026-09-19 系统重装后失效），见到即改
 - 启动: 双击 `启动金水谣助手.bat`（端口18888）
-- 测试: 使用 venv python 跑 `-m pytest tests/ -q`（约 900 项，以实际 pytest 输出为准）
-- 收工: `py -3.14 tools/gate.py --check`
+- 测试: `E:\Python314\python.exe -m pytest tests/ -q`（全量约 2013 项收集，约 10 分钟，以实际输出为准； WorkBuddy 沙箱内跑会多出假红，**用干净环境**）
+- 收工: `E:\Python314\python.exe tools/gate.py --check`
 
 ## 知识网关（2026-08-02 加入）
 

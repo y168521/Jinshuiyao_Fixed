@@ -25,11 +25,12 @@
 
 > ⚠️ **对抗 AI 惰性/闭塞·五道防线红线（检索前置/引用门禁/原子化/濯石淘洗/主动抽考/不闭塞）**：永久生效，每次任务必守。完整规则见 `金水谣_纲.md §九`；收工经 `jinshuiyao-ai-diligence-check` 抽考兜底，联网新知由 `jinshuiyao-knowledge-refresh` 周常注入。
 
-> 环境速查：
-> - Python: %LOCALAPPDATA%\Jinshuiyao\venv\Scripts\python.exe（启动器自动建）
-> - 千万别用 py -3 / py -3.14 跑测试（系统Python缺依赖！必须用venv）
+> 环境速查（2026-12-04 校准，别再用旧路径）：
+> - 可跑测试的 Python（实测 3.14.6 + pytest 9.1.1，写全路径二选一）：
+>   E:\Python314\python.exe 或 E:\Project_Env\jinshuiyao_env\Scripts\python.exe
+> - 本机没有 py 启动器：py -3 / py -3.14 一律失败；%LOCALAPPDATA%\Jinshuiyao\venv 也早已不存在
 > - 项目: C:\Users\Administrator\Nutstore\1\我的坚果云\模型\Jinshuiyao_Fixed\
 > - 端口: 18888 | 启动: 双击 启动金水谣助手.bat | ruff: ruff check
-> - 收工: py -3.14 tools/gate.py --check（gate.py纯标准库，系统Python即可；pytest才需venv）
+> - 收工: E:\Python314\python.exe tools/gate.py --check
 
 > ⚠️ 原 11 份规范文档已合并为纲/契/录三层。旧文件（编码规范/模块契约/优化防乱/全视角审查/AI协作规范_完整版等）已归档，内容以三层为准。

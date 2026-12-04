@@ -1225,6 +1225,59 @@ def check_expectation_drift():
         return ['  期望值对账闸门自身异常（不许静默放行）：%s' % e]
 
 
+def check_entrypoint_drift():
+    """JS-20261204-03：入口文档里的解释器路径是否真实存在（文档漂移检查，第21项）
+
+    为什么要有这一项：启动提示词.txt / AGENTS.md 是新 AI 开工第一眼读的文件，
+    里面写死了解释器路径 `%LOCALAPPDATA%\\Jinshuiyao\\venv\\Scripts\\python.exe`，
+    但该目录在 2026-09-19 系统重装后就不存在了——本机装 Python 时未勾选 py 启动器，
+    又因为"旧文档一直没改"，错误路径躺了两个多月，谁照着做谁踩坑。
+
+    外部依据（2026-12-04 检索）：AgentSurface「Drift Detection」要求 CI 验证 AGENTS.md
+    里引用的命令/目录仍然有效；CSDN「唯一事实源」要求检查文档引用文件是否存在。
+    本项只查**写死的绝对路径**，零误报、可机械判定；"py -3.14 无启动器"因多为历史
+    叙述句，交给人工，不在这里拦（避免误伤）。
+
+    能变绿：把入口文档里的失效路径改成真实存在的解释器即可。
+    """
+    errors = []
+    docs = [
+        os.path.join(ROOT_DIR, '启动提示词.txt'),
+        os.path.join(BASE_DIR, 'AGENTS.md'),
+    ]
+    # 匹配 %LOCALAPPDATA%/... 或盘符开头的解释器路径（写死路径才会过期）
+    path_re = re.compile(
+        r'(?:%LOCALAPPDATA%|%APPDATA%|~)[\\/][^\s，。；、）\)"\']*?[\\/]python(?:w)?\.exe'
+        r'|[A-Za-z]:[\\/][^\s，。；、）\)"\']*?[\\/]python(?:w)?\.exe',
+        re.I,
+    )
+    for doc in docs:
+        if not os.path.isfile(doc):
+            continue
+        try:
+            with open(doc, 'r', encoding='utf-8', errors='replace') as f:
+                text = f.read()
+        except Exception:
+            continue
+        # 排除"警示句"里的失效路径（如"❌ 该路径已不存在，见到即改"）——
+        # 这种是正确写法，不是照做。只抓陈述性推荐语境。
+        warn_words = ('不存在', '别再', '失效', '❌', '已废弃', '不要用', '别用', '见到即改')
+        lines = text.splitlines()
+        for raw in set(path_re.findall(text)):
+            expanded = os.path.expandvars(raw.replace('/', os.sep))
+            if os.path.exists(expanded):
+                continue
+            # 该路径出现的每一行都带警示词才算"明确标注为失效"，否则报错
+            hit_lines = [ln for ln in lines if raw in ln]
+            if hit_lines and all(any(w in ln for w in warn_words) for ln in hit_lines):
+                continue
+            errors.append(
+                '  ENTRY-DRIFT: %s 写了解释器路径 `%s`，但本机不存在 → 照着做会失败'
+                % (os.path.basename(doc), raw)
+            )
+    return errors
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1249,6 +1302,7 @@ def run_all(changed_files=None):
         '工具箱清单一致性': check_web_tools_sync,
         'UI布局规则一致性': check_ui_layout_rules,
         '随机期望值对账': check_expectation_drift,
+        '入口文档漂移': check_entrypoint_drift,
     }
     all_ok = True
     report = []

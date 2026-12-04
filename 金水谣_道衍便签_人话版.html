@@ -62,16 +62,19 @@
   </div>
 
   <div class="card">
-    <h2><span class="tag t-amber">老实话</span>哪些还没闭环（不要假装都好了）</h2>
+    <h2><span class="tag t-amber">老实话</span>哪些还没闭环（2026-12-04 逐项核实，不要假装都好了）</h2>
+    <p class="note">这张表原是 2026-07-27 的快照，其中 4 项早已完成却还写着"未建/未做"——会误导人。
+      本轮按代码与文件实际逐条核对更新；<b>标"真缺口"的两项仍然成立，不粉饰</b>。</p>
     <table>
-      <tr><th>事项</th><th>状态</th><th>说明</th></tr>
-      <tr><td>quality_gate 盲区</td><td class="s">已补</td><td>本次新增命门文档死守，实测误删能拦（EXIT=1）</td></tr>
-      <tr><td>会话互删根因</td><td class="r">未根治</td><td>多 AI 无"会话租约/锁"，循环删除风险仍在，靠门禁事后发现</td></tr>
-      <tr><td>风险登记册</td><td class="w">未建</td><td>免费模型政策/坚果云同步/并发互删等显性风险未集中登记</td></tr>
-      <tr><td>决策卡反事实字段</td><td class="w">未加</td><td>经验卡缺"若不做会怎样+置信度"，易变幸存者偏差</td></tr>
-      <tr><td>Game Day 演练</td><td class="w">未做</td><td>没主动注入故障验证，真出事才学乖</td></tr>
-      <tr><td>并发改写日志/卡</td><td class="r">仍发生</td><td>另一会话会覆盖 ai_decisions/日志，[B]门禁可能被冲</td></tr>
+      <tr><th>事项</th><th>状态</th><th>说明（核实证据）</th></tr>
+      <tr><td>quality_gate 盲区</td><td class="s">已补</td><td>closeout_gate.py 在，命门文档死守，实测误删能拦（EXIT=1）</td></tr>
+      <tr><td>会话互删根因</td><td class="r">真缺口</td><td>session_coordinator.py 租约协调器已建，但<b>尚未接进 ai_agent 的实际写入路径</b>——循环删除风险仍在，靠门禁事后发现。别以为建了工具就根治了</td></tr>
+      <tr><td>风险登记册</td><td class="s">已建</td><td>risk_register.json（5 条）为单一真源，风险登记册.md 自动生成，含免费模型/坚果云/并发等风险</td></tr>
+      <tr><td>决策卡反事实字段</td><td class="s">已加</td><td>ai_decisions.md 必填 10 项已含"反事实对照 + 置信度"，预测类另有结构化三字段</td></tr>
+      <tr><td>Game Day 演练</td><td class="s">已做</td><td>scripts/game_day.py 可跑，含 free_model_down / watchdog_check 两个故障注入场景</td></tr>
+      <tr><td>并发改写日志/卡</td><td class="r">真缺口</td><td>有 shared_write / safe_append 等保护工具，但会话租约未接进写入链路，另一会话覆盖 ai_decisions/日志的风险仍在</td></tr>
     </table>
+    <p class="foot">核对方式：逐项在代码里 grep 实际实现（不是看文档自述）。下次核对请同样"看代码不看文档"。</p>
   </div>
 
   <p class="foot">便签版用途：干活时贴在手边照做。玄学版（道衍推导框架）留给"未来 AI 接手 + 我自己推导新规则"用，不是给你读的——之前把它当交付物给你看，是我没分清读者，已纠正。</p>
