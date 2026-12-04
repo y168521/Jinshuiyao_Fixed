@@ -53,10 +53,26 @@ def test_gate_rejects_short_drama_as_center(tmp_path):
     assert errs and any("短剧不是中心" in e for e in errs), errs
 
 
-def test_gate_rejects_broken_acceptance_numbering(tmp_path):
-    """闸门不能是摆设：验收项 V10 断档必须报红。"""
+def test_gate_rejects_deleted_governance_section(tmp_path):
+    """闸门不能是摆设：删掉'运行约束与治理'章节必须报红。"""
     good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
-    bad = good.replace("| V10 |", "| VX |")
+    bad = good.replace("## 十·五、运行约束与治理", "## 十·五、【坏样本】被删")
+    errs = cms.check(_seed(tmp_path, bad))
+    assert errs and any("运行约束与治理" in e for e in errs), errs
+
+
+def test_gate_rejects_kernel_not_pure(tmp_path):
+    """闸门不能是摆设：删掉'内核纯净'红线必须报红。"""
+    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
+    bad = good.replace("不含任何具体业务内容", "含具体业务内容也可以")
+    errs = cms.check(_seed(tmp_path, bad))
+    assert errs and any("内核纯净" in e for e in errs), errs
+
+
+def test_gate_rejects_broken_acceptance_numbering(tmp_path):
+    """闸门不能是摆设：验收项 V14 断档必须报红。"""
+    good = open(os.path.join(cms.ROOT, SPEC_REL), encoding="utf-8").read()
+    bad = good.replace("| V14 |", "| VX |")
     errs = cms.check(_seed(tmp_path, bad))
     assert errs and any("V 编号不连续" in e for e in errs), errs
 

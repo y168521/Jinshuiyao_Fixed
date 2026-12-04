@@ -28,6 +28,7 @@ REQUIRED_SECTIONS = [
     "接入要求",
     "剥离要求",
     "五道缰绳",
+    "运行约束与治理",    # v1.4 成本/并发/可信度/数据质量
     "验收标准",
     "来源依据",
 ]
@@ -38,6 +39,10 @@ REDLINES = [
     ("缰绳写死在程序里", "写死"),
     ("短剧不是中心", "不是围绕短剧"),
     ("域平等原则", "域平等"),
+    ("内核纯净（模型只放思考能力）", "不含任何具体业务内容"),
+    ("成本约束", "llm_budget"),
+    ("并发安全", "session_coordinator"),
+    ("可信度闸门", "significance_gate"),
 ]
 
 
@@ -59,11 +64,11 @@ def check(base_dir=ROOT):
 
     # 2. 验收项与阶段编号连续
     vs = sorted({int(n) for n in re.findall(r"\|\s*V(\d+)\s*\|", text)})
-    if vs != list(range(1, 11)):
-        errors.append("  CORE-SPEC: 验收项 V 编号不连续：%s（应为 V1..V10）" % vs)
+    if vs != list(range(1, 15)):
+        errors.append("  CORE-SPEC: 验收项 V 编号不连续：%s（应为 V1..V14）" % vs)
     ps = sorted({int(n) for n in re.findall(r"\|\s*P(\d+)\s*\|", text)})
-    if ps != list(range(0, 8)):
-        errors.append("  CORE-SPEC: 落地阶段 P 编号不连续：%s（应为 P0..P7）" % ps)
+    if ps != list(range(0, 9)):
+        errors.append("  CORE-SPEC: 落地阶段 P 编号不连续：%s（应为 P0..P8）" % ps)
 
     # 3. 防跑偏红线
     for label, keyword in REDLINES:
