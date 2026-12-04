@@ -4332,7 +4332,7 @@ class App:
         dlg = tk.Toplevel(self.root)
         dlg.title("金水谣模型 · 看板")
         dlg.configure(bg=T.BG_DEEP)
-        dlg.geometry("720x620")
+        dlg.geometry("760x760")
         dlg.transient(self.root)
 
         # ---- 标题 ----
@@ -4517,6 +4517,34 @@ class App:
                     lines.append("    处理：%s" % str(fix)[:56])
             prob_lbl.config(text="\n".join(lines), fg=T.TEXT_PRIMARY)
 
+        # ---- 6. 大模型依赖（JS-20261205-21）----
+        _section("⑥ 大模型依赖（脱离 DeepSeek 会怎样）")
+        llm_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        llm_box.pack(fill=tk.X)
+        llm_lbl = tk.Label(llm_box, text="读取中…", font=(T.FONT_FAMILY, 9),
+                           fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='w',
+                           justify='left', wraplength=650)
+        llm_lbl.pack(fill=tk.X)
+
+        def _refresh_llm():
+            """说明大模型依赖：核心算法不用AI、AI只做增强、联网与大模型是两件事。"""
+            try:
+                if _PROJECT_DIR not in sys.path:
+                    sys.path.insert(0, _PROJECT_DIR)
+                from core.ai.ai_service import get_mode
+                mode = get_mode()
+            except Exception:
+                mode = "未知"
+            mode_cn = {"online": "在线（有大模型）", "offline": "离线（无大模型）"}.get(
+                mode, mode)
+            llm_lbl.config(
+                text=("当前：%s\n"
+                      "· 核心（预测/分析/选股）= 纯本地算法，不用大模型 → 不会停摆\n"
+                      "· AI 只做简报/文案润色 → 断了退回模板，功能变朴素但不瘫\n"
+                      "· 联网抓数据 ≠ 用大模型：抓数据要网络，但不需大模型"
+                      % mode_cn),
+                fg=T.TEXT_PRIMARY)
+
         # ---- 底部按钮 ----
         foot = tk.Frame(dlg, bg=T.BG_DEEP)
         foot.pack(fill=tk.X, padx=16, pady=(6, 12))
@@ -4526,6 +4554,7 @@ class App:
             _refresh_domains()
             _refresh_health()
             _refresh_problems()
+            _refresh_llm()
 
         tk.Button(foot, text="刷新", font=(T.FONT_FAMILY, 9),
                   fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=16, pady=4,
@@ -4538,6 +4567,7 @@ class App:
         _refresh_gate()
         _refresh_domains()
         _refresh_problems()
+        _refresh_llm()
         dlg.after(50, _refresh_health)
 
     def _show_crowd_popup(self, lot, nums, rep, title=None):
