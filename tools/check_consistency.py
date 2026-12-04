@@ -1402,6 +1402,16 @@ def check_agent_roles():
                 % (type(e).__name__, e)]
 
 
+def check_core_model_spec():
+    """核心模型需求说明书闸门：结构完整、验收编号连续、防跑偏红线还在。"""
+    try:
+        from tools.check_core_model_spec import check
+        return check()
+    except Exception as e:
+        return ["  CORE-SPEC: 闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1434,6 +1444,7 @@ def run_all(changed_files=None):
         '知识保鲜Lint': check_knowledge_freshness,
         '决策卡关键字段': check_decision_fields,
         '智能体角色登记': check_agent_roles,
+        '核心模型说明书': check_core_model_spec,
     }
     all_ok = True
     report = []
