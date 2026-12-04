@@ -1352,6 +1352,56 @@ def check_memory_knowledge_crosslinks():
                 (type(e).__name__, e)]
 
 
+def check_skill_map():
+    """JS-20261205-01：两套技能库边界地图，防新增技能不登记/悄悄重复。"""
+    try:
+        from tools.check_skill_map import check
+        return check()
+    except Exception as e:
+        return ["  SKILL-MAP: 闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
+def check_knowledge_freshness():
+    """JS-20261205-03：知识保鲜 Lint 接进一致性（复用 health_watch 四项检查）。
+
+    staleness_check 曾写好了却 46 天没人调用；health_watch 已把它接上链路
+    （派生资产/调度器/决策卡/核心档案四项），但只在自己运行时报。这里让提交
+    前门禁也看一眼，避免"工具在跑、门禁不知道"的第三层断层。
+    """
+    try:
+        sys.path.insert(0, os.path.join(BASE_DIR, "tools"))
+        from health_watch import collect
+        alerts = collect()
+        return ["  知识保鲜: %s — %s｜处置: %s"
+                % (a.get("name", a.get("item", "?")),
+                   a.get("detail", "?"), a.get("how", "见 health_watch 报告"))
+                for a in alerts]
+    except Exception as e:
+        return ["  知识保鲜闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
+def check_decision_fields():
+    """JS-20261205-04：新决策卡必须有反事实 + 置信度（旧卡祖父条款）。"""
+    try:
+        from tools.check_decision_fields import check
+        return check()
+    except Exception as e:
+        return ["  DEC-FIELD: 闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
+def check_agent_roles():
+    """JS-20261205-05：角色登记表里的源码必须真实存在、职责边界必须写全。"""
+    try:
+        from tools.check_agent_roles import check
+        return check()
+    except Exception as e:
+        return ["  AGENT-ROLE: 闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1380,6 +1430,10 @@ def run_all(changed_files=None):
         '租约接线(防回退)': check_lease_wiring,
         '知识卡失衡闸门': check_knowledge_card_balance,
         '记忆↔知识库双向指针': check_memory_knowledge_crosslinks,
+        '技能库边界地图': check_skill_map,
+        '知识保鲜Lint': check_knowledge_freshness,
+        '决策卡关键字段': check_decision_fields,
+        '智能体角色登记': check_agent_roles,
     }
     all_ok = True
     report = []
