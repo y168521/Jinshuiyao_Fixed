@@ -21,6 +21,7 @@ SPEC_REL = os.path.join("Jinshuiyao_Fixed", "docs", "金水谣核心模型_需�
 
 REQUIRED_SECTIONS = [
     "一句话说清",
+    "围绕整个项目",      # v1.3 核心纠正：模型围绕整个项目，不是彩票/短剧
     "模块边界",
     "面向未来",          # 多宿主
     "预留接口",          # 给未来新项目留好的位置
@@ -35,6 +36,8 @@ REDLINES = [
     ("不预测开奖号", "开奖"),
     ("宿主无关", "宿主"),
     ("缰绳写死在程序里", "写死"),
+    ("短剧不是中心", "不是围绕短剧"),
+    ("域平等原则", "域平等"),
 ]
 
 
@@ -56,11 +59,11 @@ def check(base_dir=ROOT):
 
     # 2. 验收项与阶段编号连续
     vs = sorted({int(n) for n in re.findall(r"\|\s*V(\d+)\s*\|", text)})
-    if vs != list(range(1, 10)):
-        errors.append("  CORE-SPEC: 验收项 V 编号不连续：%s（应为 V1..V9）" % vs)
+    if vs != list(range(1, 11)):
+        errors.append("  CORE-SPEC: 验收项 V 编号不连续：%s（应为 V1..V10）" % vs)
     ps = sorted({int(n) for n in re.findall(r"\|\s*P(\d+)\s*\|", text)})
-    if ps != list(range(0, 7)):
-        errors.append("  CORE-SPEC: 落地阶段 P 编号不连续：%s（应为 P0..P6）" % ps)
+    if ps != list(range(0, 8)):
+        errors.append("  CORE-SPEC: 落地阶段 P 编号不连续：%s（应为 P0..P7）" % ps)
 
     # 3. 防跑偏红线
     for label, keyword in REDLINES:
