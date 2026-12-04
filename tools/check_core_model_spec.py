@@ -42,6 +42,8 @@ REDLINES = [
     ("成本约束", "llm_budget"),
     ("并发安全", "session_coordinator"),
     ("可信度闸门", "significance_gate"),
+    ("统一域接口DomainBase", "DomainBase"),
+    ("pdd_video未接入已如实标注", "缺 `domain.py`"),
 ]
 
 
