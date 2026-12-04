@@ -157,6 +157,26 @@ def _append_with_retry(file_path, content, do_pull=True):
     return False, "重试耗尽"
 
 
+def _load_model_guard():
+    """加载模型运行闸门（utils/model_guard.py），失败返回 None。
+
+    P4：模型级"只读/叫停"缰绳接进写入口。加载不到时返回 None，
+    由调用方决定（此处按"放行"处理，因为闸门是新增能力，
+    缺失不应阻断既有留痕流程；但闸门存在时必须遵守其判决）。
+    """
+    path = REPO_ROOT / "utils" / "model_guard.py"
+    if not path.exists():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_js_model_guard", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        print(f"[safe_append] 模型闸门加载失败: {e}", file=sys.stderr)
+        return None
+
+
 def append_with_lease(file_path, content, holder=None, intent=None,
                       coordinator=None, do_pull=True):
     """占会话租约后再写；租约被占用/协调器不可用 → fail-closed 拒绝写入。
@@ -166,7 +186,20 @@ def append_with_lease(file_path, content, holder=None, intent=None,
     - 被他者活占 → acquire 抛错 → 根本不写，也不误释放别人的锁；
     - 协调器加载不到 → 拒绝无锁裸写；
     - 写入任意异常 → finally 必定释放，避免租约泄漏卡死后续写入。
+
+    JS-20261205-15 P4：再加模型级闸门——stopped/readonly 态下拒绝写入，
+    让"一键叫停/只读默认"真正落到写路径上，而不是只写在文档里。
     """
+    guard = _load_model_guard()
+    if guard is not None:
+        try:
+            ok, why = guard.allows("append_evidence", is_write=True)
+            if not ok:
+                return False, "模型闸门拒绝写入: %s" % why
+        except Exception as e:
+            # 闸门判决异常不能静默放行（否则等于没有闸门）
+            return False, "模型闸门判决异常，拒绝写入（fail-closed）: %s" % e
+
     if coordinator is None:
         coordinator = _load_coordinator()
     if coordinator is None:

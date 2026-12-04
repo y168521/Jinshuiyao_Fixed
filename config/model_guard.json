@@ -1,0 +1,4 @@
+{
+  "state": "normal",
+  "note": "默认正常：不打扰现有业务。改 readonly 则拒绝一切写，改 stopped 则停止一切自动动作。"
+}

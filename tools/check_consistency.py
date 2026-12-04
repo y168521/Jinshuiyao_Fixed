@@ -1418,6 +1418,23 @@ def check_impact_probe():
                 % (type(e).__name__, e)]
 
 
+def check_model_kernel_pure():
+    """模型内核纯净闸门（P4/P5）：内核不得含任何业务名，否则宿主无关是空话。"""
+    try:
+        from tools.verify_multi_host import _check_kernel_pure, _check_kernel_std_only
+        errs = []
+        ok, msg = _check_kernel_pure()
+        if not ok:
+            errs.append("  MODEL-KERNEL: %s" % msg)
+        ok2, msg2 = _check_kernel_std_only()
+        if not ok2:
+            errs.append("  MODEL-KERNEL: %s" % msg2)
+        return errs
+    except Exception as e:
+        return ["  MODEL-KERNEL: 闸门自身异常（不许静默放行）：%s: %s"
+                % (type(e).__name__, e)]
+
+
 def check_core_model_spec():
     """核心模型需求说明书闸门：结构完整、验收编号连续、防跑偏红线还在。"""
     try:
@@ -1462,6 +1479,7 @@ def run_all(changed_files=None):
         '智能体角色登记': check_agent_roles,
         '核心模型说明书': check_core_model_spec,
         '影响预演防脱节': check_impact_probe,
+        '模型内核纯净': check_model_kernel_pure,
     }
     all_ok = True
     report = []
