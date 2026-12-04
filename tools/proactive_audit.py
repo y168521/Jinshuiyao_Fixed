@@ -152,6 +152,31 @@ def check_strategy_ledger(rows):
     return "OK", "%d 个组合出现过高档奖" % len(active), "保持"
 
 
+def check_engine_switches():
+    """引擎体检（JS-20261204-01）：摆设开关 + 循环引用会不会复发。"""
+    try:
+        import importlib.util
+        path = os.path.join(ROOT, "tools", "engine_audit.py")
+        spec = importlib.util.spec_from_file_location("engine_audit", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sw = mod.check_dead_switches()
+        cp = mod.check_module_coupling()
+        dead = sw.get("dead_count", 0)
+        mutual = cp.get("mutual_pairs") or []
+        if dead == 0 and not mutual:
+            return "OK", "开关全部生效、无循环引用", "保持"
+        parts = []
+        if dead:
+            parts.append("%d 个开关拨了没用（%s）" % (dead, "、".join(sw["dead"][:4])))
+        if mutual:
+            parts.append("%d 对模块互相引用" % len(mutual))
+        return "INFO", "；".join(parts), \
+            "界面已标注'暂未生效'即不算隐瞒；新增开关时确认真被读取"
+    except Exception as e:
+        return "WARN", "引擎体检失败: %s" % str(e)[:60], "检查 tools/engine_audit.py"
+
+
 def audit():
     """执行全部检查并返回结构化结果（供调度器调用，不打印）。
 
@@ -166,6 +191,7 @@ def audit():
         ("预测文件增长", check_pred_growth(rows)),
         ("回测新鲜度", check_backtest_freshness()),
         ("策略台账", check_strategy_ledger(rows)),
+        ("引擎耦合", check_engine_switches()),   # JS-20261204-01
     ]
     return [{"name": n, "level": lvl, "now": now, "action": act}
             for n, (lvl, now, act) in checks]
