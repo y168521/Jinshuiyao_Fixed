@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -122,6 +123,69 @@ def get_mtime(file_path: Path) -> float:
         return 0.0
 
 
+def _load_coordinator():
+    """加载会话租约协调器（scripts/session_coordinator.py），失败返回 None。"""
+    path = REPO_ROOT / "scripts" / "session_coordinator.py"
+    if not path.exists():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_js_session_coordinator", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        print(f"[safe_append] 会话协调器加载失败: {e}", file=sys.stderr)
+        return None
+
+
+def _append_with_retry(file_path, content, do_pull=True):
+    """保留原有 pull → mtime 快照 → 追加 → 校验 的 3 次重试，返回 (ok, reason)。"""
+    max_retries = 3
+    for attempt in range(1, max_retries + 1):
+        if do_pull:
+            if not pull_latest():
+                return False, "拉取最新失败，中止写入以避免覆盖他人留痕。请手动 git pull 后重试。"
+        mtime_before = get_mtime(file_path)
+        if not append_to_file(file_path, content, expected_mtime=mtime_before):
+            if attempt < max_retries:
+                print(f"[safe_append] 第 {attempt} 次追加失败（可能并发冲突），重新拉取后重试...", file=sys.stderr)
+                continue
+            return False, f"连续 {max_retries} 次追加失败，中止写入。请稍后重试。"
+        if verify_write(file_path, content):
+            return True, "ok"
+        return False, f"校验失败：内容未正确写入 {file_path}"
+    return False, "重试耗尽"
+
+
+def append_with_lease(file_path, content, holder=None, intent=None,
+                      coordinator=None, do_pull=True):
+    """占会话租约后再写；租约被占用/协调器不可用 → fail-closed 拒绝写入。
+
+    JS-20261204-06 P0：session_coordinator 的 advisory lease 此前只是「有实现、
+    没接线」，留痕写入仍可能多 AI 并发。这里把 acquire/release 包住真正写入段：
+    - 被他者活占 → acquire 抛错 → 根本不写，也不误释放别人的锁；
+    - 协调器加载不到 → 拒绝无锁裸写；
+    - 写入任意异常 → finally 必定释放，避免租约泄漏卡死后续写入。
+    """
+    if coordinator is None:
+        coordinator = _load_coordinator()
+    if coordinator is None:
+        return False, "会话协调器不可用，拒绝无锁写入（fail-closed）"
+    holder = holder or getattr(coordinator, "DEFAULT_HOLDER", "unknown@unknown")
+    intent_text = intent or f"安全追加 {Path(file_path).name}"
+    try:
+        coordinator.acquire(intent_text, holder=holder)
+    except Exception as e:
+        return False, f"会话租约被占用，拒绝无锁写入（fail-closed）: {e}"
+    try:
+        return _append_with_retry(Path(file_path), content, do_pull=do_pull)
+    finally:
+        try:
+            coordinator.release(holder=holder)
+        except Exception as e:
+            print(f"[safe_append] 释放租约失败: {e}", file=sys.stderr)
+
+
 def main() -> int:
     args = sys.argv[1:]
     file_path = None
@@ -157,38 +221,13 @@ def main() -> int:
 
     full_path = REPO_ROOT / file_path
 
-    # 修复（JS-20260924-22）：并发冲突预警 + 重试。
-    # pull 后记录文件 mtime，写入前若 mtime 变化说明其他 AI 已修改该文件，
-    # 重新 pull 后重试，最多 3 次，避免覆盖他人内容。
-    max_retries = 3
-    for attempt in range(1, max_retries + 1):
-        # 1. 拉取最新
-        pulled = pull_latest()
-        if not pulled:
-            print("[safe_append] 拉取最新失败，中止写入以避免覆盖他人留痕。请手动 git pull 后重试。", file=sys.stderr)
-            return 1
-
-        # 2. 记录 pull 后文件 mtime，用于并发冲突检测
-        mtime_before = get_mtime(full_path)
-
-        # 3. 追加（内部会检查 mtime 是否被其他 AI 修改）
-        if not append_to_file(full_path, content, expected_mtime=mtime_before):
-            # append_to_file 返回 False 可能是 mtime 不一致（并发冲突）或写入失败
-            if attempt < max_retries:
-                print(f"[safe_append] 第 {attempt} 次追加失败（可能并发冲突），重新拉取后重试...", file=sys.stderr)
-                continue
-            else:
-                print(f"[safe_append] 连续 {max_retries} 次追加失败，中止写入。请稍后重试。", file=sys.stderr)
-                return 1
-
-        # 4. 校验
-        if verify_write(full_path, content):
-            print(f"[safe_append] 成功追加到 {file_path}")
-            return 0
-        else:
-            print(f"[safe_append] 校验失败：内容未正确写入 {file_path}", file=sys.stderr)
-            return 1
-
+    # JS-20261204-06 P0：先占会话租约再写（fail-closed），写后必定释放。
+    # 原有的 pull → mtime 冲突检测 → 3 次重试 逻辑保留在 _append_with_retry 内。
+    ok, reason = append_with_lease(full_path, content)
+    if ok:
+        print(f"[safe_append] 成功追加到 {file_path}")
+        return 0
+    print(f"[safe_append] {reason}", file=sys.stderr)
     return 1
 
 

@@ -1,8 +1,69 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-01 07:27:11",
+  "updated_at": "2026-12-04 19:43:42",
   "source": "pytest 全量（干净 PYTHONPATH、仓库外 basetemp、junit_family=xunit2）",
   "note": "只记录建档时已红的事实，不判断原因、不编造分类；环境干扰单列不入库。",
-  "baseline_total_tests": 2117,
-  "failures": {}
+  "baseline_total_tests": 2294,
+  "failures": {
+    "tests.unit.test_auto_systems.TestDataMaintainer::test_rebuild_indices_structure": {
+      "kind": "failure",
+      "message": "AssertionError: 2 != 3 self = <tests.unit.test_auto_systems.TestDataMaintainer testMethod=test_rebuild_indices_structure> def test_rebuild_indices_structure(sel",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_code_health_swallow.TestNoSwallowWorsened::test_no_swallow_in_worsened": {
+      "kind": "failure",
+      "message": "AssertionError: Lists differ: [] != [('engines/prediction_service.py', [('max_[254 chars]3)])] Second list contains 4 additional elements. First extra element 0",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_code_health_swallow.TestStockFilesBackToBaseline::test_swallow_equals_baseline": {
+      "kind": "failure",
+      "message": "AssertionError: 12 != 8 : gui/main_window.py 的静默吞异常数应回到基线 8 self = <tests.unit.test_code_health_swallow.TestStockFilesBackToBaseline testMethod=test_swallow_equ",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_layout_compact_1130::test_wide_window_uses_leftover_without_blowing_up_one_column": {
+      "kind": "failure",
+      "message": "AssertionError: 宽窗口下列宽总和超出可用宽度 1400 assert 1406 <= 1400 def test_wide_window_uses_leftover_without_blowing_up_one_column(): \"\"\"宽窗口：长列把剩余宽度用起来（不留右侧空白），但不把某列撑成超大。",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_lottery_prize_rules.TestOfficialPrizeJudge::test_keno_complex_bet_not_applicable": {
+      "kind": "failure",
+      "message": "AssertionError: 'win' != 'not_applicable' - win + not_applicable self = <tests.unit.test_lottery_prize_rules.TestOfficialPrizeJudge testMethod=test_keno_complex",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_lottery_prize_rules.TestOfficialPrizeJudge::test_qlc_one_hit_is_seventh_prize": {
+      "kind": "failure",
+      "message": "AssertionError: None != '七等奖' self = <tests.unit.test_lottery_prize_rules.TestOfficialPrizeJudge testMethod=test_qlc_one_hit_is_seventh_prize> def test_qlc_one_",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_self_iteration.TestDigitAdjustmentReuse::test_get_digit_adjustments_prefers_persisted_bias": {
+      "kind": "failure",
+      "message": "AssertionError: 1.2 != 1.0 : 学习到的偏差 1 未被决策阶段复用 self = <tests.unit.test_self_iteration.TestDigitAdjustmentReuse testMethod=test_get_digit_adjustments_prefers_per",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_z_crowd_qxc_layout::test_crowd_detail_cols_fills_width_but_never_squeezes": {
+      "kind": "failure",
+      "message": "AssertionError: 宽窗口还写死 3 列，右侧仍空一大片 assert 2 >= 4 + where 2 = <function crowd_detail_cols at 0x0000020BDBC98880>(2008) + where <function crowd_detail_cols at 0x0",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_z_crowd_qxc_layout::test_wide_columns_not_blown_up_on_maximized_window": {
+      "kind": "failure",
+      "message": "AssertionError: matched 又被撑到 292px（旧虚胖 243px），内容只需 96px assert 292 < 243 def test_wide_columns_not_blown_up_on_maximized_window(): \"\"\"最大化窗口里短内容列不该再回到旧设计的虚胖宽度。 新",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    },
+    "tests.unit.test_z_prize_query::test_draw_and_prize_are_integrated_not_duplicated": {
+      "kind": "failure",
+      "message": "AssertionError: 结果只显示奖级对照，不重复号码 assert 'startswith(\"奖级对照\")' in 'def _pq_query(self):\\n \"\"\"显示当前期奖级对照（开奖号码在左侧表里，这里不重复显示）。\"\"\"\\n try:\\n lot, arr, rules = self._...]",
+      "first_seen": "2026-12-04",
+      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
+    }
+  }
 }

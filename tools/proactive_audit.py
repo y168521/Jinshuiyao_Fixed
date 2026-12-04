@@ -168,13 +168,28 @@ def check_engine_switches():
             return "OK", "开关全部生效、无循环引用", "保持"
         parts = []
         if dead:
-            parts.append("%d 个开关拨了没用（%s）" % (dead, "、".join(sw["dead"][:4])))
+            parts.append("%d 个开关不参与计算、界面已锁定（%s）"
+                         % (dead, "、".join(sw["dead"][:4])))
         if mutual:
             parts.append("%d 对模块互相引用" % len(mutual))
         return "INFO", "；".join(parts), \
-            "界面已标注'暂未生效'即不算隐瞒；新增开关时确认真被读取"
+            "摆设开关已置灰锁定不可拨（JS-20261204-06 P3）；新增开关时确认真被读取"
     except Exception as e:
         return "WARN", "引擎体检失败: %s" % str(e)[:60], "检查 tools/engine_audit.py"
+
+
+def check_knowledge_balance():
+    """JS-20261204-06 P5：知识卡 archive 占比长期失衡，每天提醒到改善为止。"""
+    try:
+        from tools.check_knowledge_balance import check
+        stats, alerts, advisory = check(ROOT)
+    except Exception as e:
+        return "WARN", "知识卡失衡检查失败: %s" % str(e)[:60], "检查 tools/check_knowledge_balance.py"
+    if alerts:
+        return "WARN", "；".join(alerts), "把新增经验提炼成 skill，别只做归档"
+    if advisory:
+        return "WARN", advisory, "优先把高价值 archive 升级为 skill（提交门禁只拦继续恶化）"
+    return "OK", "知识卡 archive 占比已在健康线内", "保持"
 
 
 def audit():
@@ -192,26 +207,22 @@ def audit():
         ("回测新鲜度", check_backtest_freshness()),
         ("策略台账", check_strategy_ledger(rows)),
         ("引擎耦合", check_engine_switches()),   # JS-20261204-01
+        ("知识卡失衡", check_knowledge_balance()),  # JS-20261204-06 P5
     ]
     return [{"name": n, "level": lvl, "now": now, "action": act}
             for n, (lvl, now, act) in checks]
 
 
 def main():
-    rows = _load_preds()
-    checks = [
-        ("预测重复", check_duplicate_preds(rows)),
-        ("数据覆盖对齐", check_coverage_alignment(rows)),
-        ("高档奖样本量", check_high_tier_sample(rows)),
-        ("预测文件增长", check_pred_growth(rows)),
-        ("回测新鲜度", check_backtest_freshness()),
-        ("策略台账", check_strategy_ledger(rows)),
-    ]
+    # JS-20261204-06 P5：命令行直接复用 audit()，不再维护第二份清单。
+    # 原实现 main 与 audit 各写一份 checks，新增项只进 audit → 命令行永远看不到。
+    results = audit()
     print("=" * 72)
     print("前瞻巡检 %s" % time.strftime("%Y-%m-%d %H:%M"))
     print("=" * 72)
     high = 0
-    for name, (lvl, now, action) in checks:
+    for item in results:
+        name, lvl, now, action = item["name"], item["level"], item["now"], item["action"]
         if lvl == "HIGH":
             high += 1
         print("\n[%s] %s" % (lvl, name))

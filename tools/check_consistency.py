@@ -1278,6 +1278,80 @@ def check_entrypoint_drift():
     return errors
 
 
+def check_lease_wiring():
+    """JS-20261204-06 P0 防回退闸门：留痕安全追加器必须真的持有会话租约。
+
+    为什么要有这一项：session_coordinator 早就有 advisory lease 实现，但一直
+    「有实现、没接线」——留痕写入仍可能多 AI 并发覆盖。这次接进 safe_append
+    后，若未来有人重构把 acquire/release 摘掉，测试未必覆盖到命令行入口，
+    所以加一条结构级闸门：能改就必须连带改这里，不能静默退化成无锁裸写。
+
+    用结构解析而非字符串包含，避免注释/文档里出现同名函数就误判通过。
+    """
+    import ast
+    errors = []
+    safe_append = os.path.join(BASE_DIR, 'tools', 'safe_append.py')
+    coordinator = os.path.join(BASE_DIR, 'scripts', 'session_coordinator.py')
+    for path, label in ((safe_append, 'tools/safe_append.py'),
+                        (coordinator, 'scripts/session_coordinator.py')):
+        if not os.path.isfile(path):
+            errors.append('  LEASE-WIRING: %s 缺失，租约接线不完整' % label)
+    if errors:
+        return errors
+    try:
+        with open(safe_append, 'r', encoding='utf-8') as f:
+            tree = ast.parse(f.read(), filename=safe_append)
+    except Exception as e:
+        return ['  LEASE-WIRING: safe_append.py 解析失败: %s' % e]
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    entry = funcs.get('append_with_lease')
+    if entry is None:
+        return ['  LEASE-WIRING: 缺少 append_with_lease，命令行入口可能绕开租约']
+    called = set()
+    for node in ast.walk(entry):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            called.add(node.func.attr)
+    for need in ('acquire', 'release'):
+        if need not in called:
+            errors.append('  LEASE-WIRING: append_with_lease 未调用 %s()（租约成了摆设）' % need)
+    main_fn = funcs.get('main')
+    entry_called = bool(main_fn) and any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        and n.func.id == 'append_with_lease' for n in ast.walk(main_fn))
+    if not entry_called:
+        errors.append('  LEASE-WIRING: main() 未走 append_with_lease，实际写入仍是无锁裸写')
+    return errors
+
+
+def check_knowledge_card_balance():
+    """JS-20261204-06 P5：知识卡 archive 失衡闸门（棘轮，只拦继续恶化）。
+
+    当前存量 83% archive 是历史事实，不能天天拦提交；基线随改善下调。
+    真正的结构失衡提示走每日巡检 proactive_audit，这里只守恶化。
+    """
+    try:
+        from tools.check_knowledge_balance import check
+    except Exception as e:
+        return ["  KB-BALANCE: 闸门模块导入失败（%s: %s）→ 按失败处理" %
+                (type(e).__name__, e)]
+    try:
+        _stats, alerts, _advisory = check(BASE_DIR)
+        return alerts
+    except Exception as e:
+        return ["  KB-BALANCE: 检查执行失败（%s: %s）→ 不静默放行" %
+                (type(e).__name__, e)]
+
+
+def check_memory_knowledge_crosslinks():
+    """JS-20261204-06 P7：长期记忆 ↔ 经验箱双向指针，编号不许编造。"""
+    try:
+        from tools.check_memory_knowledge_links import check
+        return check()      # 该模块自己按 模型/ 为根，跨两层文档
+    except Exception as e:
+        return ["  MEM-LINK: 闸门模块执行失败（%s: %s）→ 按失败处理" %
+                (type(e).__name__, e)]
+
+
 def run_all(changed_files=None):
     """运行全部检查。changed_files: pre-commit 增量模式的变更文件列表（相对 BASE_DIR）"""
     css_fn = check_css_classes
@@ -1303,6 +1377,9 @@ def run_all(changed_files=None):
         'UI布局规则一致性': check_ui_layout_rules,
         '随机期望值对账': check_expectation_drift,
         '入口文档漂移': check_entrypoint_drift,
+        '租约接线(防回退)': check_lease_wiring,
+        '知识卡失衡闸门': check_knowledge_card_balance,
+        '记忆↔知识库双向指针': check_memory_knowledge_crosslinks,
     }
     all_ok = True
     report = []

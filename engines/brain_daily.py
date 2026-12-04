@@ -20,8 +20,9 @@ import re
 import time
 from datetime import datetime
 
-# 单一真源（债务-203）：期望命中基准在 prediction_service.py 模块级维护，此处复用不再各自维护
-from engines.prediction_service import _PLAY_EXPECTED
+# 单一真源（JS-20261204-06 P2）：期望命中基准在 config/expected_hits.py。
+# 原来从 engines.prediction_service 导入会和它的延迟导入构成 A↔B 循环引用。
+from config.expected_hits import PLAY_EXPECTED as _PLAY_EXPECTED
 from utils.safe_json import safe_write_json
 
 logger = logging.getLogger(__name__)

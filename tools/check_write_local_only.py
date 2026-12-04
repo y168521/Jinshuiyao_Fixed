@@ -46,6 +46,9 @@ WRITE_HANDLERS = {
     "h_ai": ["handle_theme"],            # GET/POST 混合，仅 POST 分支写
     "h_quant": ["handle_knowledge_upsert"],
     "h_health": ["handle_ai_mode_set_post"],
+    # JS-20261204-06 P4：三个删除接口会把素材/成片/方案移入本机回收站，
+    # 属真实写操作；已在 aiclip._guard() 内做 _is_local + 同源双校验。
+    "h_aiclip": ["handle_delete", "handle_output_delete", "handle_plan_delete"],
 }
 
 # 兜底扫描用的写操作特征名（命中 + 未登记 + 无自卫 → WARN）
@@ -53,25 +56,48 @@ WRITE_NAME_HINTS = ("add", "save", "update", "remove", "delete", "set",
                     "record", "upsert", "write", "clear", "purge", "switch")
 
 
-def handler_has_local_guard(src, func_name):
-    """AST 判据：名为 func_name 的函数体内是否有 handler._is_local() 调用。
+def _direct_local_guard(node):
+    """函数子树里是否有 handler._is_local() 真实调用节点。"""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+            f = sub.func
+            if f.attr == "_is_local" and isinstance(f.value, ast.Name) \
+                    and f.value.id == "handler":
+                return True
+    return False
 
-    self._is_local() 是 GuideHandler 的内部方法，不算处理器自卫；
-    注释/字符串里提到 _is_local 也不算（AST 只看真实调用节点）。
+
+def handler_has_local_guard(src, func_name):
+    """AST 判据：handler 直接调用 handler._is_local()，或经同模块私有守卫间接自卫。
+
+    JS-20261204-06 P4：aiclip 三个删除接口都调 `_guard(handler)`，而 `_guard`
+    内部就是 `_is_local()` + 同源双校验——旧判据只认函数体内直接调用，误报成
+    「写接口未登记也无自卫」。这里按 vote/hot_freq 摆设开关的同类教训修正：
+    检测器要认全部生效路径，并验证被调守卫函数体确实含 _is_local，
+    不能「随便调个同名函数就算过」。注释/字符串里的字样依旧不算。
     """
     try:
         tree = ast.parse(src)
     except SyntaxError:
         return False
+    # 同模块里「内部做了 handler._is_local()」的私有守卫函数（下划线开头，
+    # 避免 handler 之间互相调用被误当守卫）。
+    guards = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name.startswith("_") and _direct_local_guard(node):
+            guards.add(node.name)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
                 and node.name == func_name:
+            if _direct_local_guard(node):
+                return True
             for sub in ast.walk(node):
-                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
-                    f = sub.func
-                    if f.attr == "_is_local" and isinstance(f.value, ast.Name) \
-                            and f.value.id == "handler":
-                        return True
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) \
+                        and sub.func.id in guards \
+                        and any(isinstance(a, ast.Name) and a.id == "handler"
+                                for a in sub.args):
+                    return True
             return False
     return False
 

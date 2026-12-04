@@ -632,6 +632,7 @@ from config import (VERSION, LOT_ALL, LOT_ALIAS, LOTTERY_RULES, ENGINE_NAMES,
                     LOG_DIR, ERR_LOG_DIR, DEFAULT_MAX_BUDGET, MAX_BUDGET_LIMIT,
                     DEFAULT_HOT_WINDOW, TICKET_PRICE)
 from models.lottery_data import Data
+from utils.engine_switch_spec import engine_switch_spec, is_locked_switch
 from fetchers.fetcher import Fetcher
 from engines.killer import Killer
 from engines.evolve import Evolve
@@ -1113,6 +1114,9 @@ class App:
         def _apply():
             btns = getattr(self, '_action_btns', [])
             for btn in btns:
+                # 摆设开关永久锁定：批量启停不得把它恢复成可拨（P3）
+                if is_locked_switch(btn):
+                    continue
                 try:
                     btn.configure(state=state)
                 except Exception:
@@ -2454,15 +2458,17 @@ class App:
         for i, eng in enumerate(self.ENGINE_LIST):
             row = i // 7
             col = i % 7
-            eng_name = ENGINE_NAMES.get(eng, eng)
-            if eng not in self.ENGINE_EFFECTIVE:
-                eng_name += "（暂未生效）"
-            cb = tk.Checkbutton(self._engine_inner, text=eng_name,
+            # JS-20261204-06 P3：摆设开关文字标明 + 置灰锁定，不能只靠一句提示
+            spec = engine_switch_spec(eng, self.ENGINE_EFFECTIVE,
+                                      ENGINE_NAMES.get(eng, eng))
+            cb = tk.Checkbutton(self._engine_inner, text=spec["name"],
                                 font=(T.FONT_FAMILY, 9),
                                 variable=self.tc[eng], bg=T.BG_CARD,
                                 fg=T.TEXT_SECONDARY, selectcolor=T.BG_INPUT,
                                 activebackground=T.BG_CARD,
-                                activeforeground=T.TEXT_PRIMARY, bd=0)
+                                activeforeground=T.TEXT_PRIMARY, bd=0,
+                                state=tk.DISABLED if spec["state"] == "disabled" else tk.NORMAL)
+            cb._js_engine_locked = spec["locked"]
             cb.grid(row=row, column=col, sticky='w', padx=6, pady=2)
             self._action_btns.append(cb)
         self._update_engine_head()
@@ -2476,7 +2482,7 @@ class App:
         arrow = "▼ 收起" if getattr(self, "_engine_drawer_open", False) else "▶ 展开"
         inactive = len([e for e in self.ENGINE_LIST if e not in self.ENGINE_EFFECTIVE])
         self._engine_head.config(
-            text="引擎开关 %d/%d 开启   %s（%d 个标了暂未生效：拨了不影响结果）"
+            text="引擎开关 %d/%d 开启   %s（%d 个未生效·已锁定不可拨）"
                  % (on, len(self.ENGINE_LIST), arrow, inactive))
 
     def _toggle_engine_drawer(self):

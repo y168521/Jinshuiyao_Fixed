@@ -29,7 +29,7 @@ def test_real_source_is_clean():
 
 @pytest.mark.parametrize("mutate,expect", [
     # 窄列写回 60px → 「组六复式」被切半字
-    (lambda s: s.replace('("type", "类型", 80)', '("type", "类型", 60)'),
+    (lambda s: s.replace('("type", "类型", 120)', '("type", "类型", 60)'),
      "窄列 type"),
     # 去掉列宽自适应钩子 → 窗口放大缩小不再重算
     (lambda s: s.replace(
@@ -49,8 +49,8 @@ def test_real_source_is_clean():
     (lambda s: s + "\n# regression: row=idx // 3, column=idx % 3\n",
      "写死 3 列"),
     # 号码列不封顶 / 封顶过大 → 839px 巨列
-    (lambda s: s.replace("NUMS_CAP = 780", ""), "NUMS_CAP"),
-    (lambda s: s.replace("NUMS_CAP = 780", "NUMS_CAP = 900"), "800"),
+    (lambda s: s.replace("NUMS_CAP = 460", ""), "NUMS_CAP"),
+    (lambda s: s.replace("NUMS_CAP = 460", "NUMS_CAP = 900"), "800"),
     # 表格区也 expand → resize 把日志压成 10px
     (lambda s: s.replace(
         "table_frame.pack(fill=tk.BOTH, expand=False",
