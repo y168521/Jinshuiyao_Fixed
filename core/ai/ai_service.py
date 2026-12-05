@@ -46,9 +46,16 @@ logger = logging.getLogger(__name__)
 # 运行模式管理（online/offline）
 # ---------------------------------------------------------------------------
 
-_MODE_CONFIG_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "config", "ai_mode.json"
+# 模式配置路径；支持环境变量覆盖（测试/临时演练用，避免污染真实配置）
+# JS-20261205-23：此前测试直接调 set_mode('offline') 会写进真实 config/ai_mode.json，
+# 把生产配置从 online 改成 offline（已发生过，需 git checkout 恢复）。
+# 加环境变量后，测试指临时文件即可，绝不碰生产。
+_MODE_CONFIG_PATH = os.environ.get(
+    "JINSHUIYAO_AI_MODE_CONFIG",
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "config", "ai_mode.json"
+    )
 )
 
 # 密钥安全：明文密钥从「云同步目录」迁到用户主目录下的非同步目录，避免被同步到云端/其他设备。
@@ -811,21 +818,31 @@ class AIService:
 
     @property
     def mode(self) -> str:
+        # JS-20261205-23：实时反映配置，而不是实例创建时的快照。
+        # 此前 _mode 在 __init__ 读一次就固定，若之后配置被改（或人工切模式），
+        # /api/status 仍返回旧值，与 get_mode() 不一致，用户看到"状态前后矛盾"。
+        try:
+            live = get_mode()
+            if live in ("online", "offline"):
+                self._mode = live
+        except Exception:
+            pass
         return self._mode
 
     @property
     def is_online(self) -> bool:
-        return self._mode == "online"
+        return self.mode == "online"
 
     @property
     def is_available(self) -> bool:
-        if self._mode == "offline":
+        if self.mode == "offline":
             return self._ollama_available
         return bool(self.api_key) and not _ais_is_breaker_open(self)
 
     @property
     def stats(self) -> Dict:
-        return {"provider": self.provider, "model": self._config["model"], "mode": self._mode,
+        # 用 mode property（实时），不用 _mode 快照，避免与配置不一致
+        return {"provider": self.provider, "model": self._config["model"], "mode": self.mode,
                 "available": self.is_available, "total_calls": self._total_calls,
                 "total_success": self._total_success, "fail_count": self._fail_count,
                 "is_breaker_open": _ais_is_breaker_open(self),

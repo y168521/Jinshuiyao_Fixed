@@ -156,12 +156,22 @@ def handle_model_status(handler):
         free_cfgs = get_free_provider_cfgs() or []
         fb = get_fallback_cfg() or {}
         cfg = _load_cfg() or {}
+
+        def _display_name(c):
+            """取给用户看的模型名：优先真实 model 字段，其次 name，最后才是内部 id。
+
+            JS-20261205-23：此前只取 name or _model_id，而 fallback 配置的
+            _model_id 是内部标识"fallback"、name 为空 → 界面显示"付费模型: fallback"，
+            用户以为没配好。真实模型是 model=deepseek-chat。
+            """
+            return c.get("model") or c.get("name") or c.get("_model_id") or ""
+
         handler._send_json({
             "free_available": bool(free_cfgs),
             "paid_available": bool(fb.get("api_key")),
             "policy": cfg.get("policy", "auto"),
-            "free_models": [c.get("name") or c.get("_model_id") for c in free_cfgs],
-            "paid_model": fb.get("name") or fb.get("_model_id"),
+            "free_models": [_display_name(c) for c in free_cfgs],
+            "paid_model": _display_name(fb),
         })
     except Exception as e:
         handler._send_json({"free_available": False, "paid_available": False,
