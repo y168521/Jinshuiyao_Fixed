@@ -4332,7 +4332,7 @@ class App:
         dlg = tk.Toplevel(self.root)
         dlg.title("金水谣模型 · 看板")
         dlg.configure(bg=T.BG_DEEP)
-        dlg.geometry("760x760")
+        dlg.geometry("760x860")
         dlg.transient(self.root)
 
         # ---- 标题 ----
@@ -4545,6 +4545,38 @@ class App:
                       % mode_cn),
                 fg=T.TEXT_PRIMARY)
 
+        # ---- 7. 自主修复（JS-20261205-22）----
+        _section("⑦ 自主修复（能修什么、修了什么）")
+        heal_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        heal_box.pack(fill=tk.X)
+        heal_lbl = tk.Label(heal_box, text="检测中…", font=(T.FONT_FAMILY, 9),
+                            fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='w',
+                            justify='left', wraplength=650)
+        heal_lbl.pack(fill=tk.X)
+
+        def _refresh_heal():
+            """显示可自愈项与红线区（只检测，不自动修）。"""
+            try:
+                if _PROJECT_DIR not in sys.path:
+                    sys.path.insert(0, _PROJECT_DIR)
+                from tools.self_heal import detect_issues
+                safe, ask, never = detect_issues()
+            except Exception as e:
+                heal_lbl.config(text="自愈检测失败：%s" % e, fg=T.TEXT_MUTED)
+                return
+            lines = []
+            if safe:
+                lines.append("可自动修：%d 项（%s）" % (
+                    len(safe), "；".join(i["name"] for i in safe)))
+            else:
+                lines.append("可自动修：当前无需修复")
+            if ask:
+                lines.append("需你确认/联网：%d 项（%s）" % (
+                    len(ask), "；".join(i["name"] for i in ask)))
+            lines.append("红线（永不自动修）：算法/选号/奖级规则/删数据")
+            heal_lbl.config(text="\n".join(lines),
+                            fg=T.TEXT_PRIMARY if not safe else T.GOLD)
+
         # ---- 底部按钮 ----
         foot = tk.Frame(dlg, bg=T.BG_DEEP)
         foot.pack(fill=tk.X, padx=16, pady=(6, 12))
@@ -4555,6 +4587,7 @@ class App:
             _refresh_health()
             _refresh_problems()
             _refresh_llm()
+            _refresh_heal()
 
         tk.Button(foot, text="刷新", font=(T.FONT_FAMILY, 9),
                   fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=16, pady=4,
@@ -4568,6 +4601,7 @@ class App:
         _refresh_domains()
         _refresh_problems()
         _refresh_llm()
+        _refresh_heal()
         dlg.after(50, _refresh_health)
 
     def _show_crowd_popup(self, lot, nums, rep, title=None):

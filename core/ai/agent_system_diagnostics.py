@@ -21,6 +21,35 @@ def _path(*parts):
     return os.path.join(_PROJECT_ROOT, *parts)
 
 
+def _resolve_python():
+    """找到一个真正可用的 Python 解释器（自愈脚本要用它跑）。
+
+    JS-20261205-22：原来写死 `../venv_314/Scripts/python.exe`，但 venv_314
+    早已迁移到 `Project_Env/jinshuiyao_env`（随机器 D 盘/笔记本 E 盘），
+    导致所有自愈脚本都是 `WinError 2 系统找不到指定的文件`——"能自愈"一直是假象。
+    改为按优先级探测，最后兜底用当前解释器，保证一定能跑。
+    """
+    import sys
+    candidates = [
+        # 迁移后的本项目 venv（随机器盘符不同）
+        _path("..", "Project_Env", "jinshuiyao_env", "Scripts", "python.exe"),
+        os.path.join("E:", os.sep, "Project_Env", "jinshuiyao_env",
+                     "Scripts", "python.exe"),
+        os.path.join("D:", os.sep, "Project_Env", "jinshuiyao_env",
+                     "Scripts", "python.exe"),
+        # 旧路径（迁移期兼容）
+        _path("..", "venv_314", "Scripts", "python.exe"),
+    ]
+    for p in candidates:
+        try:
+            if os.path.isfile(p):
+                return p
+        except Exception:
+            continue
+    # 兜底：当前解释器（能有 tkinter/pytest 最好，没有也能跑纯逻辑脚本）
+    return sys.executable
+
+
 def check_health() -> str:
     """调用本机 /health 检查服务状态。"""
     try:
@@ -39,7 +68,7 @@ def check_closeout() -> str:
         return "【收工门禁】找不到脚本 closeout_gate.py。"
     try:
         proc = subprocess.run(
-            [_path("..", "venv_314", "Scripts", "python.exe"), script],
+            [_resolve_python(), script],
             cwd=_path(".."),
             capture_output=True,
             text=True,
@@ -99,9 +128,9 @@ def read_free_model_status() -> dict:
 def _self_heal_free_models() -> str:
     """触发免费模型探活脚本重新检测并刷新状态文件（低风险自愈，不改业务数据）。"""
     script = _path("scripts", "free_model_health_check.py")
-    py = _path("..", "venv_314", "Scripts", "python.exe")
+    py = _resolve_python()
     if not os.path.isfile(script):
-        return "  🔧 自愈跳过：找不到 free_model_health_check.py"
+        return "  [自愈跳过] 找不到 free_model_health_check.py"
     try:
         proc = subprocess.run([py, script], cwd=_path(".."),
                               capture_output=True, text=True, timeout=90)
