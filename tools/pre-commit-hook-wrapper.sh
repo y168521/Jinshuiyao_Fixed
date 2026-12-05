@@ -176,6 +176,14 @@ echo "[pre-commit] 8/8 历史坑匹配（只提示，不阻断）..."
 "$PY" "$ROOT/tools/pitfall_matcher.py" --staged --quiet 2>/dev/null || true
 echo "[pre-commit] OK 坑匹配完成（仅提示）"
 
+# v9 (JS-20261205-31): 集思广益固化检查 —— 只提示，不阻断
+#   用户原话：「不能闭门造车不能闭门造车，多集思广益多集思广益，这个一点都没有固化」。
+#   固化的做法：新增"工具/方案"类改动时，提交信息要么带 RES-YYYYMMDD-NN（已登记调研），
+#   要么写 no-research: 原因（明确声明不需要）。两者都没有 → 这里提示。
+#   不阻断的理由同第8步：强制会逼人 --no-verify，先让它被看见。
+echo "[pre-commit] 9/9 集思广益固化检查（只提示，不阻断）..."
+"$PY" "$ROOT/tools/check_research_trail.py" --days 1 2>/dev/null || true
+
 echo "[pre-commit] ========================================"
 echo "[pre-commit] 全部检查通过，可以提交！"
 echo "[pre-commit] ========================================"

@@ -728,6 +728,42 @@
         "`domains/stock/domain.py`",
         "`domains/stock/stock_screener.py`"
       ]
+    },
+    {
+      "id": "PAT-023",
+      "category": "tooling",
+      "severity": "P1",
+      "title": "Git Bash 里 printf 的换行被转成字面 /n",
+      "description": "MSYS/Git Bash 会把参数里的反斜杠当路径分隔符转换，\\n 变成 /n，造出的文件内容是坏的",
+      "symptoms": [],
+      "code_pattern": "printf 'a\\nb' > f.py  # 写成 a/nb",
+      "fix_pattern": "多行内容一律用 Python 写文件，或用 base64 解码，别用 printf/echo",
+      "references": [],
+      "source": "manual",
+      "evidence": "",
+      "related_files": [
+        "tools/pitfall_matcher.py"
+      ],
+      "added_by": "JS-20261205-31",
+      "added_at": "2026-12-05 08:59:08"
+    },
+    {
+      "id": "PAT-024",
+      "category": "python",
+      "severity": "P1",
+      "title": "函数默认参数在定义时绑定，改模块变量不生效",
+      "description": "测试注入临时目录时默认参数仍指向旧值，导致坏样本查不出来；由坏样本测试抓到",
+      "symptoms": [],
+      "code_pattern": "def _git(args, cwd=PROJECT_ROOT)  # 定义时求值",
+      "fix_pattern": "默认值写 None，函数内 cwd = cwd or PROJECT_ROOT，运行时才读",
+      "references": [],
+      "source": "manual",
+      "evidence": "",
+      "related_files": [
+        "tools/audit_trail_gap.py"
+      ],
+      "added_by": "JS-20261205-31",
+      "added_at": "2026-12-05 08:59:12"
     }
   ],
   "metadata": {
