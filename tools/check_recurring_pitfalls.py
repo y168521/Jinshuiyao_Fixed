@@ -156,6 +156,61 @@ def check_notify_throttle(ps1_src):
     return errors
 
 
+def check_entry_doc_scope(base_dir=None, root_dir=None):
+    """P5 入口文档口径：金水谣是「模型/七域」，不是「彩票预测系统」。
+
+    真实事故（JS-20261205-26）：交接中心文末早已升级为"金水谣模型=整个项目数字分身"，
+    但**开头速览卡**仍写"彩票预测系统已跑通"、`先看这里.md` 仍写"彩票/基金/股票/足彩的预测系统"。
+    新 AI 一读开头就被带偏，把彩票当成整个项目来回答——用户当场纠正过两次。
+
+    本检查只扫**入口处最权威的定调文字**（交接中心开头 40 行 + 先看这里.md 项目表），
+    发现"把金水谣等同于彩票 / 未提七域"即报错。避免口径悄悄退回旧版。
+    """
+    errors = []
+    if base_dir is None:
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    # 1) 交接中心：开头定调区
+    hand = os.path.join(base_dir, 'AI协作交接中心.md')
+    try:
+        head = _read(hand).splitlines()[:40]
+        head_txt = "\n".join(head)
+        if '金水谣模型' not in head_txt:
+            errors.append('  [P5] 交接中心开头未出现「金水谣模型」——口径可能退回旧版（项目≠模型）')
+        if ('七域' not in head_txt) and ('七个域' not in head_txt):
+            errors.append('  [P5] 交接中心开头未说明「七域」——易把彩票当成整个模型')
+        if re.search(r'一句话现状\*\*：彩票预测系统已跑通', head_txt):
+            errors.append('  [P5] 交接中心仍写「彩票预测系统已跑通」——把金水谣当彩票项目，属口径错误')
+        if not re.search(r'金水谣模型', head_txt.split('\n')[0] if head else ''):
+            errors.append('  [P5] 交接中心标题仍是「金水谣项目」，应为「金水谣模型」')
+    except OSError as e:
+        errors.append('  [P5] 交接中心读取失败：%s' % e)
+
+    # 2) 先看这里.md（上一级目录，root_dir 未给则按 ../.. 推导）
+    roots = []
+    if root_dir:
+        roots.append(root_dir)
+    roots.append(os.path.dirname(base_dir))  # 模型/ 根目录
+    for rd in roots:
+        p = os.path.join(rd, '先看这里.md')
+        if not os.path.isfile(p):
+            continue
+        try:
+            txt = _read(p)
+        except OSError:
+            continue
+        # 找"金水谣"所在表格行，判断是否把主项目描述成"预测系统"
+        for line in txt.splitlines():
+            if '金水谣' in line and '|' in line and '主项目' in line:
+                if '预测系统' in line and '模型' not in line:
+                    errors.append(
+                        '  [P5] 先看这里.md 把金水谣主项目写成"预测系统"未提模型/七域：%s'
+                        % line.strip()[:60])
+                break
+        break  # 只查第一个存在的
+    return errors
+
+
 def run(base_dir=None, root_dir=None):
     """返回错误列表；空 = 通过。root_dir 预留给将来跨目录镜像检查。"""
     if base_dir is None:
@@ -173,6 +228,8 @@ def run(base_dir=None, root_dir=None):
         errors += check_notify_throttle(_read(os.path.join(base_dir, PS1_REL)))
     except OSError as e:
         errors.append('  自动同步脚本无法读取：%s' % e)
+    # P5：入口文档口径（JS-20261205-26）
+    errors += check_entry_doc_scope(base_dir, root_dir)
     return errors
 
 
