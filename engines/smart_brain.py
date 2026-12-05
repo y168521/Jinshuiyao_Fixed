@@ -16,6 +16,7 @@ import os
 import math
 import logging
 import threading
+from datetime import datetime
 from collections import defaultdict
 from utils.safe_json import safe_load_json, safe_write_json
 
@@ -603,7 +604,9 @@ class SmartBrain:
                 done += 1
 
             self.state["learned_review_count"] = total
-            self.state["last_updated"] = str(total)
+            # JS-20261205-24：此前误赋 str(total)（计数），界面显示"最近 5013"。
+            # last_updated 语义是"最后更新时间"，必须写真实时间戳。
+            self.state["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self._save_state()
             self._state_loaded_at = self._mtime(self.STATE_FILE)
             logger.info("欠账补学完成：消化 %d 条，计数对齐 %d", done, total)
@@ -624,7 +627,7 @@ class SmartBrain:
         with self._state_lock:
             self.state["total_reviews"] = self.state.get("total_reviews", 0) + 1
             self.state["learned_review_count"] = self.state.get("learned_review_count", 0) + len(predictions)
-            self.state["last_updated"] = str(len(self.history))
+            self.state["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             # 更新号码偏差
             self._update_digit_bias(lot, predictions, actual_nums)

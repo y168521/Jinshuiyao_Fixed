@@ -310,7 +310,10 @@ def build_brain_status_text(state):
     if not n:
         return "大脑：尚未复盘学习"
     txt = "大脑已学 %d 次复盘 · %d 个彩种" % (n, len(weights))
-    if updated:
+    # JS-20261205-24：历史遗留的 last_updated 曾被误写成计数（如"5013"），
+    # 直接拼接会显示"最近 5013"。只有长得像时间（含 '-' 或 ':'）才展示，
+    # 否则不显示——宁可少一行，不给用户看错的东西。
+    if updated and ("-" in updated or ":" in updated):
         txt += " · 最近 %s" % updated[:16]
     return txt
 
