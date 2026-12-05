@@ -270,6 +270,21 @@ def _try_paid_fallback(system_prompt, user_prompt, call_fn, timeout, max_tokens,
     return None, err, None
 
 
+def _sanitize_cfg(cfg):
+    """返回给调用方的 cfg 不得带明文密钥（JS-20261205-25）。
+
+    参考业界做法（LiteLLM/OpenRouter 网关：内部持有 key，对外只暴露模型标识）：
+    调用方只需要 _provider / _model_id 记日志，不需要密钥。万一有人把返回值
+    打进日志/界面，明文 key 就泄露了。这里统一脱敏，成本极低、风险归零。
+    """
+    if not isinstance(cfg, dict):
+        return cfg
+    safe = dict(cfg)
+    if safe.get("api_key"):
+        safe["api_key"] = "***"
+    return safe
+
+
 def call_ai_failover(cfg_list, system_prompt, user_prompt, call_fn=None,
                      timeout=120, max_tokens=64, temperature=0.1, force_json_mode=None,
                      allow_paid_fallback=True):
@@ -284,12 +299,12 @@ def call_ai_failover(cfg_list, system_prompt, user_prompt, call_fn=None,
     text, last_err, cfg = _try_free_models(cfg_list, system_prompt, user_prompt, fn,
                                            timeout, max_tokens, temperature, force_json_mode)
     if text is not None:
-        return text, None, cfg
+        return text, None, _sanitize_cfg(cfg)
     if allow_paid_fallback:
         text, err, fb = _try_paid_fallback(system_prompt, user_prompt, call_fn, timeout,
                                            max_tokens, temperature, force_json_mode, last_err)
         if text is not None:
-            return text, None, fb
+            return text, None, _sanitize_cfg(fb)
         last_err = err
     else:
         last_err = "PAID_FALLBACK_DISABLED"

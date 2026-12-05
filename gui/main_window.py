@@ -4335,7 +4335,7 @@ class App:
         dlg = tk.Toplevel(self.root)
         dlg.title("金水谣模型 · 看板")
         dlg.configure(bg=T.BG_DEEP)
-        dlg.geometry("760x860")
+        dlg.geometry("780x980")
         dlg.transient(self.root)
 
         # ---- 标题 ----
@@ -4580,6 +4580,59 @@ class App:
             heal_lbl.config(text="\n".join(lines),
                             fg=T.TEXT_PRIMARY if not safe else T.GOLD)
 
+        # ---- 8. 免费模型池（JS-20261205-25）----
+        # 用户诉求：免费模型官网每月每天都在变，要持续跟进。
+        # 系统每天自动同步 + 每2小时探活；这里再给一个"立即同步"，不用等明天。
+        _section("⑧ 免费模型池（官网常变，可随时刷新）")
+        pool_box = tk.Frame(body, bg=T.BG_CARD, padx=12, pady=8)
+        pool_box.pack(fill=tk.X)
+        pool_lbl = tk.Label(pool_box, text="读取中…", font=(T.FONT_FAMILY, 9),
+                            fg=T.TEXT_PRIMARY, bg=T.BG_CARD, anchor='w',
+                            justify='left', wraplength=650)
+        pool_lbl.pack(fill=tk.X)
+
+        def _refresh_pool():
+            try:
+                if _PROJECT_DIR not in sys.path:
+                    sys.path.insert(0, _PROJECT_DIR)
+                from core.ai.free_model_pool import get_free_provider_cfgs
+                cfgs = get_free_provider_cfgs() or []
+                names = [(c.get("model") or c.get("_model_id") or "?") for c in cfgs]
+                txt = "当前 %d 个免费模型（免费优先，重任务才转付费）" % len(cfgs)
+                if names:
+                    txt += "\n" + "、".join(n.split("/")[-1] for n in names[:6])
+                    if len(names) > 6:
+                        txt += " 等"
+                pool_lbl.config(text=txt, fg=T.TEXT_PRIMARY)
+            except Exception as e:
+                pool_lbl.config(text="免费池读取失败：%s" % e, fg=T.TEXT_MUTED)
+
+        def _sync_pool_now():
+            """后台同步免费模型（联网+探活，约1-2分钟），不卡界面。"""
+            pool_lbl.config(text="正在同步（联网探活，约1-2分钟）…", fg=T.GOLD)
+
+            def _worker():
+                import subprocess
+                try:
+                    script = os.path.join(_PROJECT_DIR, "tools", "sync_free_models.py")
+                    p = subprocess.run([sys.executable, script], cwd=_PROJECT_DIR,
+                                       capture_output=True, text=True, timeout=300)
+                    tail = (p.stdout or p.stderr or "").strip().splitlines()
+                    msg = " | ".join(tail[-2:]) if tail else "(无输出)"
+                    self.root.after(0, lambda: (
+                        pool_lbl.config(text="同步完成：%s" % msg[:150], fg=T.TEXT_PRIMARY),
+                        _refresh_pool()))
+                except Exception as e:
+                    self.root.after(0, lambda: pool_lbl.config(
+                        text="同步失败：%s" % e, fg="#C98A4B"))
+
+            import threading
+            threading.Thread(target=_worker, daemon=True).start()
+
+        tk.Button(pool_box, text="立即同步免费模型", font=(T.FONT_FAMILY, 9),
+                  fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=12, pady=3,
+                  cursor='hand2', command=_sync_pool_now).pack(anchor='w', pady=(6, 0))
+
         # ---- 底部按钮 ----
         foot = tk.Frame(dlg, bg=T.BG_DEEP)
         foot.pack(fill=tk.X, padx=16, pady=(6, 12))
@@ -4591,6 +4644,7 @@ class App:
             _refresh_problems()
             _refresh_llm()
             _refresh_heal()
+            _refresh_pool()
 
         tk.Button(foot, text="刷新", font=(T.FONT_FAMILY, 9),
                   fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=16, pady=4,
@@ -4605,6 +4659,7 @@ class App:
         _refresh_problems()
         _refresh_llm()
         _refresh_heal()
+        _refresh_pool()
         dlg.after(50, _refresh_health)
 
     def _show_crowd_popup(self, lot, nums, rep, title=None):

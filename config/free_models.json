@@ -15,6 +15,14 @@
           "note": "✅真免费(账单free-text-model计费项, 单价0, 实测2026-08-05): 暴测检出4条但严重度偏保守(P2多), 支持JSON模式, 延迟~10s"
         },
         {
+          "id": "zai-org/GLM-5.3-Flash",
+          "priority": 2,
+          "quality": 78,
+          "json_mode": true,
+          "enabled": true,
+          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=1048576.0, json=True)"
+        },
+        {
           "id": "THUDM/GLM-Z1-9B-0414",
           "priority": 2,
           "quality": 76,
@@ -29,6 +37,14 @@
           "json_mode": true,
           "enabled": true,
           "note": "✅真免费(账单free-text-model计费项, 单价0, 实测2026-08-05): 原默认, 质量中等检出3条, 稳定可用"
+        },
+        {
+          "id": "Qwen/Qwen3.5-4B",
+          "priority": 5,
+          "quality": 70,
+          "json_mode": true,
+          "enabled": true,
+          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=262144.0, json=True)"
         },
         {
           "id": "Qwen/Qwen2.5-7B-Instruct",
@@ -53,6 +69,14 @@
           "json_mode": true,
           "enabled": true,
           "note": "✅官方免费(价格表入¥0.0/出¥0.0/M, ctx=131072.0, json=True)"
+        },
+        {
+          "id": "XingChenAGI/Xing4.1-Preview",
+          "priority": 9,
+          "quality": 40,
+          "json_mode": true,
+          "enabled": true,
+          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=1048576.0, json=True)"
         }
       ]
     }

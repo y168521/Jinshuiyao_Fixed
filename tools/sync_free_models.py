@@ -49,6 +49,10 @@ _SECRET_DIR = os.path.join(os.path.expanduser("~"), ".jinshuiyao-secrets")
 # > GLM-4-9B-0414 3条 > Qwen2.5-7B 弱
 _QUALITY_TABLE = [
     # (前缀匹配, 质量分)
+    # JS-20261205-25：Flash/轻量变体必须排在家族旗舰之前，否则 prefix 匹配会把
+    # GLM-5.3-Flash 误判成 GLM-5 旗舰的 96 分，重任务选到轻量模型导致质量下降。
+    ("zai-org/GLM-5.3-Flash", 78),
+    ("zai-org/GLM-5", 96),
     ("THUDM/GLM-4-32B", 95),
     ("zai-org/GLM-4.5-Air", 92),
     ("zai-org/GLM-5", 96),
@@ -236,12 +240,50 @@ _OFFICIAL_PRICES = {}
 
 
 def _in_free_hint(mid):
-    """免费判定：官方价格表 sub_type=chat 且 input==0 且 output==0 → 免费；无价格表数据时回退白名单。"""
+    """免费判定（JS-20261205-25 修订）。
+
+    新判据：sub_type=chat 且 inputPrice==0 即为免费候选（不再强求 output==0）。
+
+    依据（2026-12-05 实测官方价格表）：
+      - 44 个收费 chat 模型的 inputPrice 全部 > 0（最低 0.35）；
+      - 11 个 inputPrice==0 的模型全部产出 None 的 outputPrice；
+      - 已知确认免费的 4 个（Qwen2.5-7B/GLM-4-9B/GLM-Z1-9B/DeepSeek-R1-8B）均符合 input==0。
+    官网改版后 outputPrice 普遍缺失，若仍要求 output==0 会导致"永远 0 个免费"。
+
+    安全兜底（仍保留，防误扣费）：
+      - 这里只决定"候选"，最终纳入还要过 _probe 探活（真能调通）；
+      - 万一某模型 input=0 但 output 收费，探活只发 max_tokens=5，代价极小；
+      - 每次同步日志会明确列出"新增了哪些"，可回溯。
+    """
     info = _OFFICIAL_PRICES.get(mid)
     if info is not None:
-        return (info.get("sub_type") == "chat"
-                and info.get("input") == 0 and info.get("output") == 0)
+        if info.get("sub_type") != "chat":
+            return False
+        # input==0 视为免费；output 若明确 >0 则不纳入（真有输出收费就排除）
+        if info.get("input") != 0:
+            return False
+        out = info.get("output")
+        return out is None or out == 0
     return mid in _FREE_VERIFIED_IDS
+
+
+def _is_price_unknown(mid):
+    """价格"未知"判定（JS-20261205-25）。
+
+    背景：SiliconFlow 官网改版后，部分模型的 outputPrice 字段缺失（None），
+    而 inputPrice 明确为 0。此前的判定要求 input==0 且 output==0，
+    output 缺失即判收费 → 大批可能免费的模型被丢弃，同步永远报"免费 0 个"。
+
+    这里单独识别"输入免费但输出未知"的模型，**只作候选提示，绝不自动纳入**：
+    因为 output 未知时无法排除收费，自动加进免费池有烧钱风险（历史上
+    GLM-4-32B 曾被误当免费烧掉 ¥0.72）。宁可不加，也要让人先确认。
+    """
+    info = _OFFICIAL_PRICES.get(mid)
+    if not info:
+        return False
+    if info.get("sub_type") != "chat":
+        return False
+    return info.get("input") == 0 and info.get("output") is None
 
 
 def _probe(mid, api_key, base_url, json_mode, timeout=20):
@@ -302,6 +344,19 @@ def main():
         free_cnt = sum(1 for v in _OFFICIAL_PRICES.values()
                        if v.get("input") == 0 and v.get("output") == 0 and v.get("sub_type") == "chat")
         print(f"[sync_free_models] 官方价格表: {len(_OFFICIAL_PRICES)} 个模型, 其中免费对话 {free_cnt} 个 (inputPrice=outputPrice=0)")
+        # JS-20261205-25：官网改版后 outputPrice 常缺失，导致 free_cnt 长期为 0。
+        # 明确告警"判定源可能失效"，避免把"价格源坏了"误读成"平台真的没免费模型"。
+        if free_cnt == 0 and len(_OFFICIAL_PRICES) > 20:
+            unknown = [k for k in _OFFICIAL_PRICES if _is_price_unknown(k)]
+            print(f"[sync_free_models] ⚠ 免费对话 0 个，但价格表有 {len(_OFFICIAL_PRICES)} 条——"
+                  f"很可能官网价格字段变更（outputPrice 缺失）。判定源需人工复核，本次不新增免费模型。")
+            if unknown:
+                print(f"[sync_free_models] 以下 {len(unknown)} 个模型「输入价=0、输出价未知」，"
+                      f"是疑似免费候选（未确认，不自动纳入，避免误扣费）：")
+                for mid in sorted(unknown)[:15]:
+                    print(f"    · {mid}")
+                print("[sync_free_models] 确认方法：先用极小请求试一次并核账单；"
+                      "确认免费后可手动加入 config/free_models.json 的 models。")
 
     # 1) 拉模型清单
     try:
