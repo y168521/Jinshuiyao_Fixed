@@ -165,24 +165,37 @@ if [ $rc -ne 0 ]; then
 fi
 echo "[pre-commit] OK 写操作收口合规"
 
-# v8 (JS-20261205-30): 历史坑自动匹配 —— **只提示，绝不阻断**
-#   背景：用户反复指出坑反复踩。查证硬证据：静默吞异常记了 24 次、写死路径 12 次、
-#   口径概念搞混 130 次，仍在踩。业界诊断：把 Lessons Learned 当"存档"而非"触发"，
-#   知识库就成了数字坟场（成熟度停在 L2，L4 才是"自动推荐"）。
-#   这里拿"你刚暂存的代码"去匹配 knowledge/pattern_library.json 的 22 条坑 +
-#   6 条代码特征正则，在提交前把"这块历史上踩过什么、怎么避"摆到你眼前。
-#   注意：即使工具自身出错也不阻断提交（rc 一律忽略），避免变成让人想绕过的噪音。
-echo "[pre-commit] 8/8 历史坑匹配（只提示，不阻断）..."
-"$PY" "$ROOT/tools/pitfall_matcher.py" --staged --quiet 2>/dev/null || true
-echo "[pre-commit] OK 坑匹配完成（仅提示）"
+# v8/v9 (JS-20261205-30/31/32): 历史坑匹配 + 集思广益固化
+#   **JS-20261205-32 关键升级：从"只提示"改为"真阻断"**。
+#   用户原话：「你新增的管外部大模型的好像没有起到任何作用，你就是最活生生的例子」
+#   「所以的坑你自己就踩了无数次」。核对本场 9 个坑：提示类机制抓住 **0 个**，
+#   全部靠坏样本测试或人指出。结论：提示对外部 AI 无效，必须让提交真跑不通。
+#
+#   阻断口径（精准，不误伤）：
+#     · 坑匹配：只有「你这次新写的代码」命中 P0（如 except: pass）才阻断；
+#       只是"改了历史上出过事的文件"仍只提示。
+#     · 集思广益：新增工具/方案类改动，提交信息既无 RES-编号也无 no-research → 阻断。
+#   两个都留知情出口：PIT_OK=1 / no-research（留痕，不是禁止）。
+echo "[pre-commit] 8/9 历史坑匹配..."
+"$PY" "$ROOT/tools/pitfall_matcher.py" --staged --quiet
+rc=$?
+if [ $rc -ne 0 ]; then
+  echo "[pre-commit] FAIL 你新写的代码命中 P0 级坑，已阻止提交。"
+  echo "[pre-commit] 修复：按上面的避法改；确认无碍用 PIT_OK=1 git commit"
+  exit 1
+fi
+echo "[pre-commit] OK 坑匹配通过"
 
-# v9 (JS-20261205-31): 集思广益固化检查 —— 只提示，不阻断
-#   用户原话：「不能闭门造车不能闭门造车，多集思广益多集思广益，这个一点都没有固化」。
-#   固化的做法：新增"工具/方案"类改动时，提交信息要么带 RES-YYYYMMDD-NN（已登记调研），
-#   要么写 no-research: 原因（明确声明不需要）。两者都没有 → 这里提示。
-#   不阻断的理由同第8步：强制会逼人 --no-verify，先让它被看见。
-echo "[pre-commit] 9/9 集思广益固化检查（只提示，不阻断）..."
-"$PY" "$ROOT/tools/check_research_trail.py" --days 1 2>/dev/null || true
+echo "[pre-commit] 9/9 集思广益固化检查..."
+"$PY" "$ROOT/tools/check_research_trail.py" --staged
+rc=$?
+if [ $rc -ne 0 ]; then
+  echo "[pre-commit] FAIL 引入了新方案但没给调研证据、也没给理由，已阻止提交。"
+  echo "[pre-commit] 修复：A. 台账登记后提交信息带 RES-YYYYMMDD-NN"
+  echo "[pre-commit]       B. 不需要调研则提交信息写 no-research: 原因"
+  exit 1
+fi
+echo "[pre-commit] OK 集思广益已表态"
 
 echo "[pre-commit] ========================================"
 echo "[pre-commit] 全部检查通过，可以提交！"

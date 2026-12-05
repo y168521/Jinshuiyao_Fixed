@@ -120,6 +120,61 @@ def extract_js(subject):
     return m.group(0) if m else None
 
 
+def staged_new_files():
+    """暂存区里**新增**的文件（提交钩子用这个，不扫历史）。"""
+    try:
+        out = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "diff", "--cached",
+             "--name-only", "--diff-filter=A"],
+            cwd=PROJECT_ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30)
+        return [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
+    except Exception:
+        return []
+
+
+def staged_all_files():
+    try:
+        out = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-only"],
+            cwd=PROJECT_ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30)
+        return [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
+    except Exception:
+        return []
+
+
+def check_staged():
+    """钩子模式：只看**本次暂存**要不要表态。
+
+    JS-20261205-32 修正：最初钩子用 `--days 1` 扫历史，会把当天所有旧提交都翻出来，
+    导致永远过不去（历史提交当然没写 RES）。正确做法是只看本次暂存。
+
+    通过条件（满足任一）：
+      1. 本次暂存里包含 docs/调研台账.md（说明刚登记了调研）
+      2. 环境变量 RES_ID 有值（RES-YYYYMMDD-NN）
+      3. 环境变量 NO_RESEARCH 有值（明确声明本次不需要调研）
+      4. 本次新增的文件里没有"需要调研"的
+    返回 (是否通过, 说明)。
+    """
+    new_files = staged_new_files()
+    need = []
+    for f in new_files:
+        ok, why = needs_research("", [f])
+        if ok:
+            need.append((f, why))
+    if not need:
+        return True, ""
+
+    if any("调研台账" in f for f in staged_all_files()):
+        return True, "本次已更新调研台账"
+    if os.environ.get("RES_ID", "").strip():
+        return True, "已提供 RES_ID=%s" % os.environ["RES_ID"].strip()
+    if os.environ.get("NO_RESEARCH", "").strip():
+        return True, "已声明不需要调研：%s" % os.environ["NO_RESEARCH"].strip()
+    return False, "；".join("%s（%s）" % (f, w) for f, w in need)
+
+
 def audit(days=7, ledger_path=LEDGER):
     """按「提交信息必须给证据或给理由」审计。
 
@@ -158,8 +213,23 @@ def audit(days=7, ledger_path=LEDGER):
 def main():
     ap = argparse.ArgumentParser(description="集思广益固化检查（防闭门造车）")
     ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--staged", action="store_true",
+                    help="钩子模式：只看本次暂存（不看历史）")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+
+    if args.staged:
+        ok, why = check_staged()
+        if ok:
+            print("[集思广益] 通过%s" % ("（%s）" % why if why else ""))
+            return 0
+        print("[集思广益] 本次新增了工具/方案类文件，但没给调研证据、也没给理由：")
+        print("  %s" % why)
+        print("  三种表态方式，任选其一：")
+        print("    A. 本次一并更新 docs/调研台账.md（登记查了什么/来源/结论）")
+        print("    B. RES_ID=RES-20261205-03 git commit -m \"...\"")
+        print("    C. NO_RESEARCH=1 git commit -m \"...\"（如'内部校验脚本，无需外部资料'）")
+        return 1
 
     problems = audit(args.days)
 

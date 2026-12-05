@@ -221,17 +221,24 @@ def render(hits, content_hits=None, max_show=6):
     if total > shown:
         lines.append("  …另有 %d 条" % (total - shown))
     lines.append("─" * 66)
-    lines.append("  提示：只是提醒，不阻断提交。踩过的坑不该踩第二次。")
+    p0 = any(r.get("severity") == "P0" for r, _ in content_hits) or \
+        any(p.get("severity") == "P0" for p, _ in hits)
+    if p0:
+        lines.append("  命中 P0：**会阻断提交**（改掉，或 PIT_OK=1 知情放行）。")
+    else:
+        lines.append("  只是提醒，不阻断提交。踩过的坑不该踩第二次。")
     return "\n".join(lines)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="历史坑自动匹配（只提示不阻断）")
+    ap = argparse.ArgumentParser(description="历史坑自动匹配（P0 可阻断，其余提示）")
     ap.add_argument("--staged", action="store_true", help="用 git 暂存区（含新增代码）")
     ap.add_argument("--files", nargs="*", default=[], help="指定文件")
     ap.add_argument("--all", action="store_true", help="含 P2 低危")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--quiet", action="store_true", help="无命中时不输出任何东西")
+    ap.add_argument("--no-block", action="store_true",
+                    help="即使命中 P0 也不返回失败（测试/手动排查用）")
     args = ap.parse_args()
 
     files = list(args.files)
@@ -268,6 +275,24 @@ def main():
     elif not args.quiet:
         print("[坑匹配] 本次改动未命中历史坑（%d 条模式 + %d 条代码特征已比对）"
               % (len(pats), len(rules)))
+
+    # JS-20261205-32：P0 阻断的**精准口径**。
+    # 区分两件事，不能混：
+    #   · 代码特征命中 P0 = 你**这次真的写了**坏代码（如 except: pass）→ 阻断，改掉再提交。
+    #   · 文件命中 P0     = 你改的文件**历史上**出过事 → 只提示（看一眼避法即可，不代表这次有错）。
+    # 如果"改老文件就阻断"，17 个历史文件天天被拦，只会逼人一律 PIT_OK=1 绕过，
+    # 机制就废了。这是刻意的取舍，不是偷懒。
+    if args.no_block:
+        return 0
+    p0_content = [r for r, _ in content_hits if r.get("severity") == "P0"]
+    if p0_content:
+        import os as _os
+        if str(_os.environ.get("PIT_OK", "")).strip() in ("1", "true", "yes"):
+            print("  ↑ 命中 P0 代码特征，但 PIT_OK 已设置，放行（本次放行是知情的）。")
+            return 0
+        print("  ↑ 你这次**新写的代码**命中了 P0 级坑。这是**阻断**，不是提示。")
+        print("    按上面的避法改掉即可；确认无碍再执行：PIT_OK=1 git commit -m \"...\"")
+        return 1
     return 0
 
 

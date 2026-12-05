@@ -1352,6 +1352,23 @@ def check_memory_knowledge_crosslinks():
                 (type(e).__name__, e)]
 
 
+def check_mechanism_health():
+    """机制健康体检（JS-20261205-32）：管外部AI的机制是不是摆设。
+
+    用户原话：「你新增的管外部大模型的好像没有起到任何作用，你就是最活生生的例子」
+    「所以的坑你自己就踩了无数次」。本场 9 个坑里提示类机制抓住 0 个 —— 必须能自查。
+    """
+    try:
+        import importlib.util
+        p = os.path.join(BASE_DIR, 'tools', 'check_mechanism_health.py')
+        spec = importlib.util.spec_from_file_location('check_mechanism_health', p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.check() or []
+    except Exception as e:
+        return ['  [机制体检] 执行失败：%s' % str(e)[:80]]
+
+
 def check_skill_map():
     """JS-20261205-01：两套技能库边界地图，防新增技能不登记/悄悄重复。"""
     try:
@@ -1474,6 +1491,7 @@ def run_all(changed_files=None):
         '知识卡失衡闸门': check_knowledge_card_balance,
         '记忆↔知识库双向指针': check_memory_knowledge_crosslinks,
         '技能库边界地图': check_skill_map,
+        '机制健康体检': check_mechanism_health,
         '知识保鲜Lint': check_knowledge_freshness,
         '决策卡关键字段': check_decision_fields,
         '智能体角色登记': check_agent_roles,
