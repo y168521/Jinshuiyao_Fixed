@@ -180,8 +180,41 @@ def main():
     with open(OUT, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines))
     print('已生成:', OUT)
+
+    # 自动回拷根目录（JS-20261205-29，1+1≥2）
+    # 为什么必须做：根目录 `模型/知识网关索引.md` 才是外部 AI（opencode/Claude Code/
+    # Qoder/豆包）实际打开的那份。以前只写仓库内、靠人手动 cp，一忘就两份不一致，
+    # 外部 AI 读到旧版本（JS-20261205-28 就栽在这：索引说拼多多"未接入"，实际早接了）。
+    # 生成与分发绑在一起，才算这份资产真正"更新了"。
+    mirror = _sync_mirror(OUT)
+    if mirror:
+        print('已同步根目录镜像:', mirror)
+
     print('卡片=%d 三元组=%d 实体=%d Skill=%d 用户知识库=%d 经验箱=%d行' % (
         cards, triples, entities, len(skills), len(user_kb), exp_lines))
+
+
+def _sync_mirror(path):
+    """把生成结果同步到上一层「模型」根目录（同名文件）。
+
+    保守：目标目录不存在（如被单独拷出去跑）就跳过，不报错、不创建目录。
+    返回镜像路径或 None。
+    """
+    try:
+        base = os.path.dirname(path)          # Jinshuiyao_Fixed/
+        parent = os.path.dirname(base)        # 模型/
+        if not parent or not os.path.isdir(parent):
+            return None
+        target = os.path.join(parent, os.path.basename(path))
+        # 只有父目录确实是「模型」总目录（含标志文件）才回拷，避免误写别处
+        if not (os.path.isdir(os.path.join(parent, '金水谣数据'))
+                or os.path.isfile(os.path.join(parent, '先看这里.md'))):
+            return None
+        import shutil
+        shutil.copyfile(path, target)
+        return target
+    except Exception:
+        return None
 
 
 if __name__ == '__main__':

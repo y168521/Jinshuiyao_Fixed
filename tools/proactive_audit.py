@@ -241,6 +241,63 @@ def check_knowledge_balance():
     return "OK", "知识卡 archive 占比已在健康线内", "保持"
 
 
+def check_knowledge_index_freshness():
+    """知识网关索引是否过期（JS-20261205-29）。
+
+    背景：知识网关索引是**外部 AI（含 WorkBuddy/Claude Code/Qoder）接入的第一入口**。
+    它过期比没有更危险——外部 AI 完全依赖它，却不知道它过时。
+    JS-20261205-28 实例：索引写着"拼多多视频未接入"，实际早已接入，害得 AI 误判。
+
+    现在已让「图谱重建 → 索引刷新」自动串起来（见 scheduler._task_kg_rebuild），
+    本检查是**第二道保险**：万一自动链断了（比如定时任务被禁用/连续失败），
+    这里能提前发现，而不是等某个 AI 又读到旧信息。
+
+    两个判据（任一即告警）：
+      1. 索引文件超过 30 小时未更新（正常应每天刷新一次）；
+      2. 索引里记的「实体 N 节点」与实际图谱节点数偏差 > 10%（说明索引落后）。
+    """
+    idx_path = os.path.join(ROOT, "知识网关索引.md")
+    if not os.path.isfile(idx_path):
+        return "HIGH", "知识网关索引缺失（外部 AI 第一入口不存在）", \
+            "跑 tools/gen_knowledge_index.py 重新生成"
+
+    age_h = (time.time() - os.path.getmtime(idx_path)) / 3600.0
+    if age_h > 30:
+        return "WARN", "知识网关索引已 %.0f 小时未更新（应每天刷新）" % age_h, \
+            "检查调度器 kg_rebuild 任务是否正常；或手动跑 gen_knowledge_index.py"
+
+    # 数字核对：索引里的实体节点数 vs 实际图谱
+    try:
+        with open(idx_path, encoding="utf-8") as f:
+            text = f.read()
+        import re
+        m = re.search(r"实体图谱[^|]*\|\s*[^|]*\|\s*(\d+)\s*节点", text)
+        idx_nodes = int(m.group(1)) if m else None
+
+        graph_path = os.path.join(ROOT, "knowledge", "knowledge_graph.json")
+        real_nodes = None
+        if os.path.isfile(graph_path):
+            with open(graph_path, encoding="utf-8") as f:
+                g = json.load(f)
+            nodes = g.get("nodes") if isinstance(g, dict) else None
+            if isinstance(nodes, list):
+                real_nodes = len(nodes)
+            elif isinstance(g, dict) and isinstance(g.get("entities"), list):
+                real_nodes = len(g["entities"])
+
+        if idx_nodes and real_nodes:
+            diff = abs(idx_nodes - real_nodes) / max(real_nodes, 1)
+            if diff > 0.10:
+                return "WARN", \
+                    "索引实体数(%d)与实际图谱(%d)偏差 %.0f%%，索引已落后" % (
+                        idx_nodes, real_nodes, diff * 100), \
+                    "跑 gen_knowledge_index.py 刷新索引"
+    except Exception:
+        # 核对失败不算问题（宁可漏报也不误报）
+        pass
+    return "OK", "知识网关索引新鲜（%.1f 小时前更新）" % age_h, "保持"
+
+
 def audit():
     """执行全部检查并返回结构化结果（供调度器调用，不打印）。
 
@@ -258,6 +315,7 @@ def audit():
         ("策略台账", check_strategy_ledger(rows)),
         ("引擎耦合", check_engine_switches()),   # JS-20261204-01
         ("知识卡失衡", check_knowledge_balance()),  # JS-20261204-06 P5
+        ("知识网关索引新鲜度", check_knowledge_index_freshness()),  # JS-20261205-29
     ]
     return [{"name": n, "level": lvl, "now": now, "action": act}
             for n, (lvl, now, act) in checks]

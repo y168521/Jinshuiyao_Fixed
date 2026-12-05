@@ -895,7 +895,14 @@ class JinshuiyaoScheduler(TaskScheduler):
 
     @staticmethod
     def _task_kg_rebuild():
-        """知识图谱重建任务 - 重建知识图谱（每24小时）"""
+        """知识图谱重建任务 - 重建知识图谱（每24小时）
+
+        JS-20261205-29（1+1≥2）：重建完成后**顺带刷新知识网关索引**。
+        理由：索引里的"三元组 2 万多条 / 卡片 441 张"这些统计直接来自图谱，
+        图谱不重建就生成索引 = 索引写的是旧数字。两个任务共用同一条数据链，
+        串在一起才是 1+1=2；各自随机时间跑，索引可能永远落后一次。
+        索引刷新失败不影响图谱本身（各自 try，互不连累）。
+        """
         logger.info("[知识图谱] 开始重建...")
         try:
             from knowledge.knowledge_graph import get_graph
@@ -906,6 +913,42 @@ class JinshuiyaoScheduler(TaskScheduler):
             )
         except Exception as e:
             logger.error("[知识图谱] 执行异常: %s", e, exc_info=True)
+        # 不论图谱成败都刷新索引：用现有图谱也比不刷新好（至少有接入状态/规模统计）
+        # 调用点也包一层 try：即使 _refresh_knowledge_index 自身出意外（如被替换/改坏），
+        # 也绝不能连累图谱重建这个主任务（测试 test_rebuild_survives_refresh_failure 锁住）。
+        try:
+            JinshuiyaoScheduler._refresh_knowledge_index()
+        except Exception as e:
+            logger.warning("[知识图谱] 索引刷新异常（不影响图谱本身）: %s", e)
+
+    @staticmethod
+    def _refresh_knowledge_index():
+        """重新生成知识网关索引 + 自动回拷根目录（外部 AI 第一入口）。
+
+        JS-20261205-29：此前索引靠人手跑 `gen_knowledge_index.py`，
+        跑完还要手动 cp 到「模型」根目录 —— 一忘就两份不一致。
+        JS-20261205-28 的坑（索引说拼多多"未接入"、实际早接了）就是这么来的。
+        现在工具自带回拷，这里只负责按日触发。
+        """
+        root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        script = os.path.join(root, "tools", "gen_knowledge_index.py")
+        if not os.path.isfile(script):
+            logger.info("[网关索引] 跳过：生成脚本不存在")
+            return
+        try:
+            import subprocess
+            proc = subprocess.run([sys.executable, script], cwd=root,
+                                  capture_output=True, text=True, timeout=180)
+            tail = (proc.stdout or proc.stderr or "").strip().splitlines()
+            if proc.returncode == 0:
+                logger.info("[网关索引] 已刷新：%s",
+                            " | ".join(tail[-2:]) if tail else "(无输出)")
+            else:
+                logger.warning("[网关索引] 刷新失败(rc=%s)：%s",
+                               proc.returncode, (proc.stderr or "")[:200])
+        except Exception as e:
+            logger.warning("[网关索引] 刷新异常（不影响其余任务）: %s", e)
 
     @staticmethod
     def _task_kb_lint():
