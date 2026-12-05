@@ -144,6 +144,10 @@ class JinshuiyaoScheduler(TaskScheduler):
         ("proactive_audit", "_task_proactive_audit", "proactive_audit", False, None),
         # JS-20261203-55：每日分析（归因/台账/奖池），让研究工具不再当孤儿。
         ("daily_analysis", "_task_daily_analysis", "daily_analysis", False, None),
+        # JS-20261205-27：留痕缺口事后审计——外部 AI 不受项目约束，
+        # pre-commit 只看暂存区、不 commit / SKIP / --no-verify 三条路都绕过。
+        # 每天查一次历史，发现"改了代码没写留痕"就告警（只告警，不阻断）。
+        ("trail_gap_audit", "_task_trail_gap_audit", "trail_gap_audit", False, None),
     ]
     # 条件任务（config/scheduler.json 对应 key >0 才注册）
     _TASKS_CONDITIONAL = ["ai_code_review", "free_model_sync", "free_model_health"]
@@ -174,6 +178,8 @@ class JinshuiyaoScheduler(TaskScheduler):
             "proactive_audit": 24 * 60,
             # JS-20261203-55：每日分析（归因/策略台账/奖池时机），每日一次
             "daily_analysis": 24 * 60,
+            # JS-20261205-27：留痕缺口审计，每日一次（只告警不阻断）
+            "trail_gap_audit": 24 * 60,
             # 免费模型自动化（W63补38）：配置自动更新+健康自动探活，零手动
             "free_model_sync": 24 * 60,   # 免费模型清单自动同步：每日拉取→探活→质量排序写回配置，0=禁用
             "free_model_health": 120,     # 免费模型健康探活：每2小时，0=禁用
@@ -1162,6 +1168,51 @@ class JinshuiyaoScheduler(TaskScheduler):
         logger.info("[每日分析] 完成 %d 项%s",
                     len(done), ("；失败 " + "、".join(failed)) if failed else "")
         return {"done": done, "failed": failed}
+
+    @staticmethod
+    def _task_trail_gap_audit():
+        """留痕缺口事后审计（JS-20261205-27）。
+
+        用户原话：「你是外部的大模型，金水谣模型管不到你，你写不写金水谣模型
+        干预不了，有时信息就是这样滞后了」。
+
+        真相：pre-commit 留痕检查只看暂存区，AI 不 commit / SKIP_TRAIL_CHECK=1 /
+        --no-verify 三条路都绕过 —— 等于靠自觉。本任务做事后兜底：每天扫最近
+        7 天历史，找出「改了源码/文档但没碰留痕三件套」的提交并告警。
+
+        只告警，不阻断、不改文件（改历史/阻断调度都很危险）。
+        """
+        root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        try:
+            import importlib.util
+            path = os.path.join(root, "tools", "audit_trail_gap.py")
+            if not os.path.isfile(path):
+                logger.info("[留痕审计] 跳过：工具不存在")
+                return {"skipped": True}
+            spec = importlib.util.spec_from_file_location("audit_trail_gap", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            gaps = mod.find_gaps(7)
+            if not gaps:
+                logger.info("[留痕审计] 最近7天无留痕缺口")
+                return {"gap_count": 0}
+            logger.warning("[留痕审计] 发现 %d 次提交可能有留痕缺口：%s",
+                           len(gaps),
+                           "；".join("%s(%s)" % (g["sha"], g["subject"][:24])
+                                     for g in gaps[:5]))
+            try:
+                from utils.alert_hub import alert
+                alert("WARN", "留痕缺口",
+                      "最近7天 %d 次提交改了代码但没写留痕：%s" % (
+                          len(gaps), "、".join(g["sha"] for g in gaps[:5])),
+                      how_to_fix="在交接中心/总索引/经验箱补对应 JS 条目（append-only）")
+            except Exception:
+                pass  # 告警失败不连累审计本身
+            return {"gap_count": len(gaps), "shas": [g["sha"] for g in gaps[:5]]}
+        except Exception as e:
+            logger.warning("[留痕审计] 执行失败（不影响其余任务）: %s", e)
+            return {"error": str(e)}
 
     @staticmethod
     def _task_proactive_reminder():
