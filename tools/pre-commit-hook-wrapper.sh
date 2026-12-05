@@ -191,8 +191,11 @@ echo "[pre-commit] 9/9 集思广益固化检查..."
 rc=$?
 if [ $rc -ne 0 ]; then
   echo "[pre-commit] FAIL 引入了新方案但没给调研证据、也没给理由，已阻止提交。"
-  echo "[pre-commit] 修复：A. 台账登记后提交信息带 RES-YYYYMMDD-NN"
-  echo "[pre-commit]       B. 不需要调研则提交信息写 no-research: 原因"
+  echo "[pre-commit] 注意：钩子在 commit 之前跑，读不到本次提交信息，别写进 -m！"
+  echo "[pre-commit] 修复三选一："
+  echo "[pre-commit]   A. 本次一并 git add docs/调研台账.md（登记调研）"
+  echo "[pre-commit]   B. RES_ID=RES-20261205-03 git commit -m \"...\""
+  echo "[pre-commit]   C. NO_RESEARCH=1 git commit -m \"...\"（本就不需要调研时）"
   exit 1
 fi
 echo "[pre-commit] OK 集思广益已表态"

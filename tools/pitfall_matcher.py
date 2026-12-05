@@ -27,10 +27,19 @@
 
 ## 用法
 
-    py -3.14 tools/pitfall_matcher.py --staged          # 查暂存区的文件（提交前用）
+    py -3.14 tools/pitfall_matcher.py --staged          # 查暂存区（提交前用）
     py -3.14 tools/pitfall_matcher.py --files a.py b.py # 指定文件
     py -3.14 tools/pitfall_matcher.py --staged --all    # 含 P2 低危
-退出码恒为 0（**只提示，不阻断提交**——避免变成新的噪音源让人想绕过）。
+
+退出码（JS-20261205-32 起，**不再是恒为 0**）：
+    0 = 通过；1 = 本次**新写的代码**命中 P0 特征（阻断），或读不到暂存区（见下）。
+
+两种命中要分清，不能混：
+    · 只改了"历史上出过事的文件" → 只提示，不阻断（否则老文件天天被拦，机制会废）。
+    · 读不到 git 暂存区 → fail-closed 阻断：无法判断就不放行（JS-20261205-33）。
+      旧实现把命令失败静默当成"没改动"→ 闸门形同虚设；钩子注释 v4 记过真实事故。
+
+知情放行（留痕，不是禁止）：PIT_OK=1 git commit -m "..."
 """
 from __future__ import annotations
 
@@ -118,17 +127,34 @@ def load_patterns(lib_path=PATTERN_LIB):
         return []
 
 
-def staged_files():
-    """取 git 暂存区文件（相对仓库根）。"""
+class StagedReadError(RuntimeError):
+    """读不到 git 暂存区 → 必须阻断，绝不静默当成"没改动"放行（JS-20261205-33）。
+
+    钩子注释 v4 记过真实事故：git 不在 hook 继承的 PATH 上。旧实现
+    `except Exception: return []/{}` 会让第 8 步在这种时候直接放行。
+    """
+
+
+def _git_cached(extra):
+    """跑 git diff --cached；任何失败都抛错，绝不静默返回空。"""
     try:
         out = subprocess.run(
-            ["git", "-c", "core.quotepath=false", "diff", "--cached",
-             "--name-only", "--diff-filter=ACMR"],
+            ["git", "-c", "core.quotepath=false", "diff", "--cached"] + extra,
             cwd=PROJECT_ROOT, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=30)
-        return [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
-    except Exception:
-        return []
+    except Exception as e:
+        raise StagedReadError("git 调用失败：%r" % (e,))
+    if out.returncode != 0:
+        raise StagedReadError(
+            "git diff --cached 返回 %d：%s"
+            % (out.returncode, (out.stderr or "").strip()[:200]))
+    return out.stdout or ""
+
+
+def staged_files():
+    """取 git 暂存区文件（相对仓库根）。"""
+    return [l.strip() for l in _git_cached(
+        ["--name-only", "--diff-filter=ACMR"]).splitlines() if l.strip()]
 
 
 def staged_added_lines():
@@ -136,16 +162,9 @@ def staged_added_lines():
 
     只看新增行（git diff 的 + 行），不看到被删的——避免"删掉坏的代码"也被提醒。
     """
-    try:
-        out = subprocess.run(
-            ["git", "-c", "core.quotepath=false", "diff", "--cached", "-U0"],
-            cwd=PROJECT_ROOT, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=30)
-    except Exception:
-        return {}
     per_file = {}
     cur = None
-    for line in (out.stdout or "").splitlines():
+    for line in _git_cached(["-U0"]).splitlines():
         if line.startswith("+++ b/"):
             cur = _norm(line[6:])
             per_file.setdefault(cur, [])
@@ -244,8 +263,14 @@ def main():
     files = list(args.files)
     added = {}
     if args.staged:
-        files += staged_files()
-        added = staged_added_lines()
+        try:
+            files += staged_files()
+            added = staged_added_lines()
+        except StagedReadError as e:
+            print("[坑匹配] 读不到 git 暂存区，为安全起见阻断提交：%s" % e)
+            print("  常见原因：git 不在提交钩子的 PATH 上（见钩子 v4 注释）。")
+            print("  确认环境无误后再提交；别用 PIT_OK=1 绕过这个错误。")
+            return 1
 
     pats = load_patterns()
     sev = None if args.all else ("P0", "P1")

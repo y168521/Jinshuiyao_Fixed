@@ -52,10 +52,18 @@ def parse_hook_strength(hook_text):
     """解析钩子：返回 {工具名: 'block'|'warn'}。
 
     判据：同一行工具调用后面如果有 `|| true` → 提示(warn)；
-    否则看它后面紧邻是否是 exit 1（阻断）→ block，默认 warn。
+    否则在**本检查步骤块**内找 `exit 1`（阻断）。
+
+    JS-20261205-33 真实事故：旧实现"往后看固定 8 行"，给第 9 步多加 2 行
+    补救提示就把 exit 1 挤出窗口、误报弱机制，一致性门禁 FAIL，
+    差点把自己的提交锁死。**体检工具自己也是启发式，必须能抗住正常改动。**
+    改为按 `[pre-commit] N/N` 步骤标题划界，提示行再多也不影响判定。
     """
     result = {}
     lines = hook_text.splitlines()
+    # 所有检查步骤的起始行（形如 echo "[pre-commit] 9/9 ..."）
+    step_starts = [i for i, l in enumerate(lines)
+                   if re.search(r"\[pre-commit\]\s*\d+/\d+", l)]
     for i, line in enumerate(lines):
         m = re.search(r"tools/([A-Za-z0-9_]+\.py)", line)
         if not m:
@@ -64,9 +72,10 @@ def parse_hook_strength(hook_text):
         if "|| true" in line or line.strip().startswith("#"):
             result[name] = "warn"
             continue
-        # 往后看最多 8 行，有 exit 1 视为阻断
-        tail = "\n".join(lines[i + 1:i + 9])
-        result[name] = "block" if "exit 1" in tail else "warn"
+        # 边界 = 下一个步骤标题（没有则到文件末尾），不受提示行数影响
+        nxt = next((s for s in step_starts if s > i), len(lines))
+        block = "\n".join(lines[i + 1:nxt])
+        result[name] = "block" if "exit 1" in block else "warn"
     return result
 
 

@@ -34,6 +34,23 @@ def test_parse_hook_detects_block():
     assert mh.parse_hook_strength(hook).get("bar_check.py") == "block"
 
 
+def test_parse_hook_strength_survives_extra_hint_lines():
+    """提示行变多，不该把"阻断"误判成"只提示"（JS-20261205-33 真实事故）。
+
+    本轮给第 9 步多加了 2 行补救提示，固定"往后看 8 行"的窗口就把 exit 1
+    挤出去了 → 体检误报弱机制 → 一致性门禁 FAIL → 差点把自己的提交锁死。
+    判据必须按"检查步骤块"划界，不能靠固定行数。
+    """
+    hook = ('echo "[pre-commit] 9/9 集思广益固化检查..."\n'
+            '"$PY" "$ROOT/tools/check_research_trail.py" --staged\n'
+            'rc=$?\n'
+            'if [ $rc -ne 0 ]; then\n'
+            + '  echo "补救提示行"\n' * 10 +
+            '  exit 1\n'
+            'fi\n')
+    assert mh.parse_hook_strength(hook).get("check_research_trail.py") == "block"
+
+
 def test_current_hook_has_no_weak_mechanism():
     """当前钩子里不得还有"只提示"的关键检查（这是本轮升级的目标）。"""
     hook = mh._read(mh.HOOK)

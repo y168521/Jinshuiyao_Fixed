@@ -83,8 +83,13 @@ def test_render_empty_when_no_hit():
     assert pm.render([], []) == ""
 
 
-def test_main_never_blocks(monkeypatch):
-    """只提示不阻断——退出码必须恒为 0（否则会变成让人想绕过的噪音）。"""
+def test_file_hit_alone_does_not_block(monkeypatch):
+    """只改"历史出过事的文件"（本次没新写坏代码）→ 不阻断，退出码 0。
+
+    JS-20261205-32 精准口径：P0 阻断只针对"本次新写的代码"，老文件命中只提示；
+    否则 17 个历史文件天天被拦，只会逼人一律 PIT_OK=1 绕过、机制作废。
+    真命中 P0 会返回 1，见 test_zz_hook_fail_closed.py 的 main() 层断言。
+    """
     old = sys.argv
     sys.argv = ["pitfall_matcher.py", "--files", "engines/prediction_service.py"]
     try:

@@ -120,28 +120,40 @@ def extract_js(subject):
     return m.group(0) if m else None
 
 
-def staged_new_files():
-    """暂存区里**新增**的文件（提交钩子用这个，不扫历史）。"""
+class StagedReadError(RuntimeError):
+    """读不到 git 暂存区 → 必须阻断，绝不静默当成"没新增文件"放行。
+
+    JS-20261205-33：旧实现 `except Exception: return []` 在 git 调用失败时
+    等于"本次没改动"→ 第 9 步直接放行。钩子注释 v4 记过真实事故：
+    git 不在 hook 继承的 PATH 上。安全口径：读不到 = 无法判断 = 阻断。
+    """
+
+
+def _git_cached(extra):
+    """跑 git diff --cached；任何失败都抛错，绝不静默返回空。"""
     try:
         out = subprocess.run(
-            ["git", "-c", "core.quotepath=false", "diff", "--cached",
-             "--name-only", "--diff-filter=A"],
+            ["git", "-c", "core.quotepath=false", "diff", "--cached"] + extra,
             cwd=PROJECT_ROOT, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=30)
-        return [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
-    except Exception:
-        return []
+    except Exception as e:
+        raise StagedReadError("git 调用失败：%r" % (e,))
+    if out.returncode != 0:
+        raise StagedReadError(
+            "git diff --cached 返回 %d：%s"
+            % (out.returncode, (out.stderr or "").strip()[:200]))
+    return out.stdout or ""
+
+
+def staged_new_files():
+    """暂存区里**新增**的文件（提交钩子用这个，不扫历史）。"""
+    return [l.strip() for l in _git_cached(
+        ["--name-only", "--diff-filter=A"]).splitlines() if l.strip()]
 
 
 def staged_all_files():
-    try:
-        out = subprocess.run(
-            ["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-only"],
-            cwd=PROJECT_ROOT, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=30)
-        return [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
-    except Exception:
-        return []
+    return [l.strip() for l in _git_cached(
+        ["--name-only"]).splitlines() if l.strip()]
 
 
 def check_staged():
@@ -155,6 +167,7 @@ def check_staged():
       2. 环境变量 RES_ID 有值（RES-YYYYMMDD-NN）
       3. 环境变量 NO_RESEARCH 有值（明确声明本次不需要调研）
       4. 本次新增的文件里没有"需要调研"的
+    读不到暂存区时抛 StagedReadError（由 main 转成阻断，绝不静默放行）。
     返回 (是否通过, 说明)。
     """
     new_files = staged_new_files()
@@ -219,7 +232,13 @@ def main():
     args = ap.parse_args()
 
     if args.staged:
-        ok, why = check_staged()
+        try:
+            ok, why = check_staged()
+        except StagedReadError as e:
+            print("[集思广益] 读不到 git 暂存区，为安全起见阻断提交：%s" % e)
+            print("  常见原因：git 不在提交钩子的 PATH 上（见钩子 v4 注释）。")
+            print("  确认环境无误后再提交；别用 NO_RESEARCH=1 绕过这个错误。")
+            return 1
         if ok:
             print("[集思广益] 通过%s" % ("（%s）" % why if why else ""))
             return 0
