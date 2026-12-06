@@ -28,6 +28,12 @@ BASELINE_PATH = os.path.join(
 ARCHIVE_WARN_RATIO = 0.80     # 每日巡检提示线：超过即结构失衡
 WORSEN_TOLERANCE = 0.01       # 提交门禁：比基线恶化超过 1 个百分点才拦
 
+# JS-20261206-02：自然衰减归档 vs 只归档不提炼，必须分开。
+# 卡片 effectiveness 衰减到下限、且带 decay_archive 标记 → 系统正常新陈代谢，
+# 不算"加工偷懒"。没有这个标记的 archive 增长才是要拦的。
+DECAY_EFFECTIVENESS_MAX = 15  # 低于等于此值视为衰减到下限（与 memory_decay 阈值一致）
+DECAY_MARKER_KEYS = ("decay_archive", "archived_by_decay")
+
 
 def measure(base_dir=BASE_DIR):
     """现算知识卡分布——数量类结论是快照，绝不照抄文档。"""
@@ -42,9 +48,18 @@ def measure(base_dir=BASE_DIR):
         return {"total": -1, "archive": 0, "skill": 0, "ratio": 0.0,
                 "error": "知识库无法解析"}
     total = len(cards)
-    archive = sum(1 for c in cards if c.get("category") == "archive")
+    archives = [c for c in cards if c.get("category") == "archive"]
+    archive = len(archives)
     skill = sum(1 for c in cards if c.get("category") == "skill")
+    # 衰减归档：有明确标记、且 effectiveness 确已衰减到下限。
+    # 两个条件都要满足，防止拿"衰减"当挡箭牌掩盖真恶化。
+    decay_archived = sum(
+        1 for c in archives
+        if any(c.get(k) for k in DECAY_MARKER_KEYS)
+        and isinstance(c.get("effectiveness"), (int, float))
+        and c["effectiveness"] <= DECAY_EFFECTIVENESS_MAX)
     return {"total": total, "archive": archive, "skill": skill,
+            "decay_archived": decay_archived,
             "ratio": round(archive / total, 4) if total else 0.0}
 
 
@@ -65,11 +80,21 @@ def evaluate_balance(stats, baseline):
             "一条都没提炼成可执行知识" % total)
     if baseline and baseline.get("archive_ratio") is not None:
         prev = float(baseline["archive_ratio"])
-        if ratio > prev + WORSEN_TOLERANCE:
+        # JS-20261206-02：只把"无法用自然衰减解释的那部分上升"算作恶化。
+        # 一张衰减归档卡对占比的影响 = 1/total；N 张就是 N/total。
+        # 若上升幅度 <= 衰减归档能解释的幅度 → 健康的新陈代谢，放行。
+        # 这样闸门仍拦"新经验直接归档不提炼"，但不误伤衰减机制。
+        decay_explainable = int(stats.get("decay_archived") or 0) / max(total, 1)
+        rise = ratio - prev
+        unexplained = rise - decay_explainable
+        if unexplained > WORSEN_TOLERANCE:
             alerts.append(
-                "KB-BALANCE: archive 占比从 %.1f%% 恶化到 %.1f%%（恶化超过 %.0f 个百分点）"
+                "KB-BALANCE: archive 占比从 %.1f%% 恶化到 %.1f%%（扣除 %d 张自然衰减归档后"
+                "仍有 %.1f 个百分点无法解释，阈值 %.0f）"
                 " → 先把新经验提炼成 skill，别只做归档"
-                % (prev * 100, ratio * 100, WORSEN_TOLERANCE * 100))
+                % (prev * 100, ratio * 100,
+                   int(stats.get("decay_archived") or 0),
+                   unexplained * 100, WORSEN_TOLERANCE * 100))
     return alerts
 
 

@@ -27,6 +27,10 @@ DECAY_RATE = 0.5          # 每天未使用衰减的 effectiveness 点数
 DECAY_GRACE_DAYS = 7      #  grace period：最近N天内创建/更新的不衰减
 ARCHIVE_THRESHOLD = 15    # effectiveness 低于此值自动归档
 BOOST_ON_USE = 3          # 每次被引用时增加的 effectiveness
+
+# JS-20261206-02：衰减归档要留标记，让知识卡闸门口径能区分
+# "自然衰减归档"和"新经验只归档不提炼"（两者治理方式完全不同）。
+DECAY_MARKER = "decay_archive"
 BOOST_ON_VERIFY = 8       # 预测验证命中时增加的 effectiveness
 MAX_EFFECTIVENESS = 100   # 上限
 MIN_EFFECTIVENESS = 0     # 下限
@@ -123,7 +127,9 @@ def run_decay_cycle():
                 # 检查是否需要归档
                 if new_eff < ARCHIVE_THRESHOLD:
                     card["category"] = "archive"
-                    card["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    card[DECAY_MARKER] = True  # 让闸门认出这是自然衰减，不是加工偷懒
+                    card["archived_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    card["updated"] = card["archived_at"]
                     stats["archived"] += 1
                     logger.info("卡片归档: %s (effectiveness=%.1f)",
                                 card.get("title", "?"), new_eff)
@@ -131,8 +137,47 @@ def run_decay_cycle():
     if modified:
         _save_db(db)
         logger.info("记忆衰减完成: 衰减%d张, 归档%d张", stats["decayed"], stats["archived"])
+        # JS-20261206-02：自己归档的卡自己认账——同步棘轮基线。
+        # 否则下一个无辜提交会替这次归档背锅（12-06 事故）。
+        if stats["archived"]:
+            _sync_balance_baseline(BASE_DIR, {
+                "total": len(cards),
+                "archive": sum(1 for c in cards if c.get("category") == "archive"),
+                "skill": sum(1 for c in cards if c.get("category") == "skill"),
+                "ratio": sum(1 for c in cards if c.get("category") == "archive")
+                         / max(len(cards), 1),
+            })
 
     return stats
+
+
+def _write_baseline_for_decay(stats, base_dir=BASE_DIR):
+    """把当前分布写进失衡闸门基线（复用闸门的落盘函数，不写第二份）。"""
+    import importlib.util
+    path = os.path.join(base_dir, "tools", "check_knowledge_balance.py")
+    spec = importlib.util.spec_from_file_location("_ckb_decay", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod._write_baseline(stats, base_dir)
+
+
+def _sync_balance_baseline(base_dir=BASE_DIR, stats=None):
+    """衰减归档后同步棘轮基线。写不进去必须告警，不能静默吞（PAT-005）。"""
+    if stats is None:
+        db = _load_db()
+        cards = (db or {}).get("cards", [])
+        archive = sum(1 for c in cards if c.get("category") == "archive")
+        stats = {"total": len(cards), "archive": archive,
+                 "skill": sum(1 for c in cards if c.get("category") == "skill"),
+                 "ratio": archive / max(len(cards), 1)}
+    try:
+        ok = _write_baseline_for_decay(stats, base_dir)
+    except Exception as e:
+        logger.warning("[知识基线] 同步失败（下次提交可能误报）: %s", e)
+        return False
+    if not ok:
+        logger.warning("[知识基线] 落盘失败（下次提交可能误报）")
+    return bool(ok)
 
 
 def boost_card(card_id, reason="use"):

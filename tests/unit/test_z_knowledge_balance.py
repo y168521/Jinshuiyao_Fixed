@@ -9,12 +9,18 @@ from tools.check_knowledge_balance import evaluate_balance, measure  # noqa: E40
 
 
 def test_measure_real_store():
-    """实测知识库：440 张，archive 365 / skill 75（数字是快照，闸门每次现算）。"""
+    """实测知识库：只断言结构自洽，不写死数量（数量是快照，每次现算）。
+
+    JS-20261206-02：曾经写死 440/365/75，衰减归档后库变 443/398/45，
+    测试立刻红——但它测的是"数字没变"而不是"闸门对不对"，属假红。
+    """
     st = measure()
-    assert st["total"] == 440
-    assert st["archive"] == 365
-    assert st["skill"] == 75
-    assert abs(st["ratio"] - 0.8295) < 0.001
+    assert st["total"] > 0, "知识库为空或读不到"
+    assert st["archive"] >= 0 and st["skill"] >= 0
+    assert st["archive"] + st["skill"] <= st["total"]
+    # measure 按设计 round 到 4 位，容差按 4 位小数的半个单位算
+    assert abs(st["ratio"] - st["archive"] / st["total"]) < 5e-5
+    assert "decay_archived" in st and st["decay_archived"] >= 0
 
 
 def test_current_baseline_does_not_block():

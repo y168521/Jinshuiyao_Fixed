@@ -938,8 +938,12 @@ class JinshuiyaoScheduler(TaskScheduler):
             return
         try:
             import subprocess
+            # JS-20261206-01：text=True 在 Windows 按 GBK 解码子进程 UTF-8 中文输出，
+            # 读取线程会抛 UnicodeDecodeError、输出被吞（日志只剩"(无输出)"）。
+            # 显式 UTF-8 + errors=replace，与 review_report.py::_SUB 口径一致。
             proc = subprocess.run([sys.executable, script], cwd=root,
-                                  capture_output=True, text=True, timeout=180)
+                                  capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=180)
             tail = (proc.stdout or proc.stderr or "").strip().splitlines()
             if proc.returncode == 0:
                 logger.info("[网关索引] 已刷新：%s",
@@ -1197,8 +1201,10 @@ class JinshuiyaoScheduler(TaskScheduler):
                 parts = cmd.split()
                 path = os.path.join(root, parts[0])
                 argv = [sys.executable, path] + parts[1:]
+                # JS-20261206-01：同上，显式 UTF-8 防 GBK 解码崩溃/输出被吞。
                 proc = subprocess.run(argv, cwd=root, capture_output=True,
-                                      text=True, timeout=300)
+                                      text=True, encoding="utf-8",
+                                      errors="replace", timeout=300)
                 if proc.returncode == 0:
                     done.append(name)
                 else:
