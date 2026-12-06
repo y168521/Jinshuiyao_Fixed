@@ -221,6 +221,40 @@ class Fetcher:
                 time.sleep(min(1 * (2 ** attempt), 8))  # 指数退避: 1s→2s→4s, 上限8s
         return None
 
+    # JS-20261206-03：回退本地缓存前，对官方源做最后一次强制重试。
+    # 官方源是唯一权威、且最稳定；不能因为开机那一刻被 dead-source 标记
+    # 或熔断跳过，就让一整天的新开奖号进不来（12-06 实证）。
+    _OFFICIAL_ENG = {"福彩3D": "3d", "快乐8": "kl8", "七乐彩": "qlc",
+                     "双色球": "ssq", "大乐透": "dlt", "七星彩": "qxc"}
+
+    def _retry_official_before_stale(self, name):
+        """回退缓存前强制重试官方源。成功返回新数据并存盘，否则 None。
+
+        刻意忽略 dead-source 标记与熔断：这两者是为了避免短时间刷屏，
+        不是为了让一整天的数据缺失。只在"所有源都失败、准备回退"时调用，
+        频率天然受限，不会退化成重试风暴。
+        """
+        eng = self._OFFICIAL_ENG.get(name)
+        if not eng:
+            return None
+        # 官方源 = CWL（福彩系）；体彩官方走 sporttery，这里的官方源统一 CWL。
+        src = "CWL"
+        try:
+            with self._health_lock:
+                self._dead_sources.pop(src, None)
+            get_breaker("lottery:" + src).reset()
+            logger.warning("[Fetcher] %s 所有源失效，回退前强制重试官方源 %s", name, src)
+            data = self._fetch_cwl(name, eng)
+            if data:
+                self._save(name, data)
+                self._source_success(src)
+                logger.warning("[Fetcher] %s 官方源重试成功，取回 %d 条，避免回退旧缓存",
+                               name, len(data))
+                return data
+        except Exception as e:
+            logger.warning("[Fetcher] %s 官方源强制重试失败: %s", name, e)
+        return None
+
     def _fetch_cwl(self, name, eng):
         # CWL(中国福利彩票官网)仅支持以下彩种，其余调用必然404/无result
         _CWL_VALID_ENG = ("ssq", "dlt", "3d", "qlc", "qxc", "kl8")
@@ -1008,7 +1042,11 @@ class Fetcher:
             ok, data = self._fetch_from_sources(name, sources, strategy)
         if ok is not None:
             return ok, data
-        # 所有线上源都未取到有效数据 → 回退本地缓存（已含 404/熔断/空响应等全部失败态）
+        # 所有线上源都未取到有效数据 → 先强制重试官方源（JS-20261206-03），
+        # 仍失败才回退本地缓存。避免官方源只是被临时熔断就放着新数据不用。
+        official = self._retry_official_before_stale(name)
+        if official:
+            return True, official
         local = Data.load(name)
         if local:
             self.last_error = "线上数据源全部失效，使用本地缓存数据"
