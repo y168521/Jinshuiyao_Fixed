@@ -7,7 +7,8 @@
 本工具改用官方接口补历史：
   · 福彩（3D/双色球/大乐透/七乐彩）→ 中国福彩网 cwl.gov.cn JSON 接口，issueCount 可取 2000 期
   · 体彩（排列三 go=35 / 七星彩 go=04 / 大乐透 go=85）→ sporttery.cn webapi 分页
-  · 快乐8 在体彩接口里查不到对应编号，仍只能靠 500.com 的近期数据（保持现状）
+  · 快乐8：体彩接口确实查不到，但福彩 CWL 的 name=kl8 能取 2000 条
+    （JS-20261206-05 实测 2021082~2026325）。旧版误判为"取不到"导致漏回填。
 
 三条铁律：
   1. 期号先归一化再判合法（5 位旧期号 18100 → 2018100），否则会被当成非法丢掉；
@@ -41,7 +42,12 @@ HDR_CWL = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.cwl.gov.cn/"}
 HDR_SPORT = {"User-Agent": "Mozilla/5.0", "Referer": "https://static.sporttery.cn/"}
 
 # 福彩：CWL 的 name 参数（3d/ssq/dlt/qlc）
-CWL_NAMES = {"福彩3D": "3d", "双色球": "ssq", "大乐透": "dlt", "七乐彩": "qlc"}
+# JS-20261206-05：快乐8 纳入福彩官方回填。
+# 旧注释说"体彩接口查不到，保持现状"——但福彩 CWL 的 kl8 接口
+# issueCount=2000 实测能取 2000 条（2021082~2026325，含 351 条 2025 年）。
+# 之前漏了这个源，导致快乐8 本地只有 324 条、巡检天天报覆盖不齐。
+CWL_NAMES = {"福彩3D": "3d", "双色球": "ssq", "大乐透": "dlt",
+             "七乐彩": "qlc", "快乐8": "kl8"}
 # 体彩：gameNo
 SPORT_NOS = {"排列三": "35", "七星彩": "04", "大乐透": "85"}
 
@@ -140,7 +146,7 @@ def main():
                 merge(lot, fetch_sport(go))
             except Exception as e:
                 print("[%s] 体彩接口失败: %s" % (lot, e))
-    print("完成。快乐8 两个官方接口都取不到长历史，仍维持 500.com 的近期数据。")
+    print("完成。快乐8 已纳入福彩官方接口回填（JS-20261206-05）。")
 
 
 if __name__ == "__main__":

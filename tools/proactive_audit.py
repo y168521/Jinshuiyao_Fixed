@@ -76,14 +76,41 @@ def check_coverage_alignment(rows):
             continue
     if not info:
         return "WARN", "没有可读的开奖数据文件", "检查 lot_data 目录"
-    starts = {lot: v[1] for lot, v in info.items()}
-    span = max(starts.values()) - min(starts.values())
-    if span <= 200:      # 起始期差 200 期以内视为对齐
-        return "OK", "各彩种起始期基本对齐（差异 %d 期）" % span, "保持"
-    worst = max(starts, key=lambda k: starts[k])
-    return "WARN", "起始期不一致（差异 %d 期），最短的是 %s（%d 起）" % (
-        span, worst, starts[worst]), \
-        "跑 tools/backfill_lottery_history.py 补齐；否则跨彩种统计不可比"
+    # JS-20261206-05：判据改为看"最新开奖日期是否对齐"，不是起始期、也不是期号。
+    # ① 各彩种历史深度天然不同（大乐透 2019 起、快乐8 2021 起），
+    #    起始期差 2007 期属正常，不该报"不可比"；
+    # ② 期号体系也不同（快乐8/3D 每天开到 325 期、双色球每周三次到 139 期），
+    #    直接比期号数字"落后 186 期"是伪告警；
+    # ③ 真正影响统计可比性的是"谁的最新开奖日期明显落后"。
+    from datetime import date, datetime
+    def _parse_day(s):
+        try:
+            return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            return None
+    days = {}
+    for lot, v in info.items():
+        path = os.path.join(LOT_DIR, lot + ".json")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                arr = json.load(fh)
+            last = arr[-1] if isinstance(arr, list) and arr else {}
+            d = _parse_day(last.get("time") or last.get("date") or "")
+            if d:
+                days[lot] = d
+        except Exception:
+            continue
+    if not days:
+        return "WARN", "读不到各彩种最新开奖日期", "检查 lot_data/*.json 的 time 字段"
+    newest = max(days.values())
+    lag = {lot: (newest - d).days for lot, d in days.items()}
+    worst = max(lag, key=lambda k: lag[k])
+    if lag[worst] <= 5:   # 5 天内视为同步（含周末休市 2-3 天）
+        return "OK", "各彩种最新开奖日期基本同步（落后最多 %d 天：%s）" % (
+            lag[worst], worst), "保持"
+    return "WARN", "开奖日期不同步：%s 落后 %d 天（本地 %s，最新 %s）" % (
+        worst, lag[worst], days[worst], newest), \
+        "跑 tools/backfill_lottery_history.py 或检查抓取；否则跨彩种统计不可比"
 
 
 def check_high_tier_sample(rows):

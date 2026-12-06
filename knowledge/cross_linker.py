@@ -30,7 +30,15 @@ MIROFISH_DB_PATH = os.path.join(KNOWLEDGE_DIR, "mirofish_db.json")
 CROSSLINKS_PATH = os.path.join(KNOWLEDGE_DIR, "crosslinks.json")
 
 # 相似度阈值：超过此值才建立链接
-SIMILARITY_THRESHOLD = 0.25
+# JS-20261206-04：0.25 是拍脑袋定的、从没校准过——实测两库所有配对
+# 最高仅 0.187（且那 0.187 是测试残留卡"问答：probe"），真相关的
+# "知识库架构优化 ↔ 左脑知识库技术"只有 0.142 → 0 条链接，任务空转。
+# 按实测分布校准到 0.13：能连上真相关的知识库主题，仍能挡住无关卡
+# （实测"双色球遗漏 ↔ 烤蛋糕"相似度 < 0.02）。
+SIMILARITY_THRESHOLD = 0.13
+
+# 测试/占位卡标题特征——这些不该参与跨库关联（JS-20261206-04）
+PLACEHOLDER_TITLES = ("probe", "test", "测试", "t")
 
 
 class CrossLinker:
@@ -106,6 +114,21 @@ class CrossLinker:
     # 相似度计算
     # ------------------------------------------------------------------
     @staticmethod
+    def _normalize_tags(tags):
+        """把整串 tag 拆成单个 tag（JS-20261206-04）。
+
+        实证：右脑库把 `'#workbuddy #大模型agent开发 #Qclaw'` 整串塞进
+        tags 的一个元素，Jaccard 永远算不出交集 → 双库链接长期 0 条。
+        """
+        out = set()
+        for t in (tags or []):
+            for part in str(t).split():
+                part = part.strip().lstrip("#").strip().lower()
+                if part:
+                    out.add(part)
+        return out
+
+    @staticmethod
     def _tokenize(text):
         """中文分词（简易：按标点和空格切 + 2字bigram）"""
         # 去除标点，保留中文、英文、数字
@@ -122,9 +145,9 @@ class CrossLinker:
         """计算两张卡片的综合相似度（0~1）"""
         score = 0.0
 
-        # 1. 标签Jaccard（权重0.4）
-        tags_a = set(t.lower() for t in card_a.get("tags", []))
-        tags_b = set(t.lower() for t in card_b.get("tags", []))
+        # 1. 标签Jaccard（权重0.4）——先规范化整串 tag（JS-20261206-04）
+        tags_a = self._normalize_tags(card_a.get("tags", []))
+        tags_b = self._normalize_tags(card_b.get("tags", []))
         if tags_a and tags_b:
             jaccard = len(tags_a & tags_b) / len(tags_a | tags_b)
             score += jaccard * 0.4
@@ -135,6 +158,15 @@ class CrossLinker:
         if title_a and title_b:
             overlap = len(title_a & title_b) / min(len(title_a), len(title_b))
             score += overlap * 0.35
+
+        # 2b. 关键词命中（JS-20261206-04，权重0.15）：
+        # 长标题里 bigram 集合大，交集占比被稀释；但"知识库/AI/模型"这类
+        # 高信息量词同时出现，是跨库关联的强信号。用倒排式命中奖励补回。
+        # 要求命中词 >=2 个且每个长度>=2，避免"的/了"这类噪声误连。
+        common = title_a & title_b
+        meaningful = {w for w in common if len(w) >= 2 and not w.isdigit()}
+        if len(meaningful) >= 2:
+            score += min(len(meaningful) / 8.0, 1.0) * 0.15
 
         # 3. 内容预览关键词重叠（权重0.15）
         content_a = self._tokenize(card_a.get("content_preview", ""))
@@ -183,8 +215,14 @@ class CrossLinker:
             existing_pairs.add(pair)
 
         new_links = []
-        for mc in miro_cards:
-            for uc in user_cards:
+        for uc in user_cards:
+            # 跳过测试残留卡（"t"、"问答：probe"），
+            # 否则它们会因为标题短、bigram 占比高而虚假霸榜（JS-20261206-04）
+            title_lower = str(uc.get("title", "")).lower().strip()
+            if title_lower in PLACEHOLDER_TITLES or any(
+                    p in title_lower for p in ("probe", "测试")):
+                continue
+            for mc in miro_cards:
                 pair = (mc["id"], uc["id"])
                 if pair in existing_pairs:
                     continue
@@ -206,6 +244,13 @@ class CrossLinker:
         # 按相似度降序
         new_links.sort(key=lambda x: x["similarity"], reverse=True)
 
+        # 空转必须告警，不许"完成 0 条"静默过去（JS-20261206-04）
+        self._warn_if_empty({
+            "new_links": new_links,
+            "mirofish_count": len(miro_cards),
+            "user_kb_count": len(user_cards),
+        })
+
         # 合并保存
         if save and new_links:
             all_links = existing.get("links", []) + new_links
@@ -217,6 +262,18 @@ class CrossLinker:
             "mirofish_count": len(miro_cards),
             "user_kb_count": len(user_cards),
         }
+
+    def _warn_if_empty(self, result):
+        """两库都有卡却一条链接都没发现 → 告警（空转不能被"完成"掩盖）。"""
+        if result.get("new_links"):
+            return
+        m = result.get("mirofish_count", 0)
+        u = result.get("user_kb_count", 0)
+        if m > 0 and u > 0:
+            logger.warning(
+                "[双库链接] 两库共 %d/%d 张卡，本轮发现 0 条链接——"
+                "阈值或 tag/关键词信号可能失真，别让空转当成'完成'",
+                m, u)
 
     # ------------------------------------------------------------------
     # 查询链接
