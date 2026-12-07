@@ -157,6 +157,10 @@ def test_column_widths_fill_available_and_are_deterministic():
             assert sum(w.values()) <= avail, "列宽总和超过可用宽度"
             assert sum(w.values()) >= avail - 80, "右侧留白过大：avail=%d sum=%d" % (
                 avail, sum(w.values()))
+            # JS-20261207-04：取整余数曾统一给号码列，2400 宽实测 nums=784
+            # 顶破 780 硬上限。余数改给末列后，任何宽窗口都必须 ≤780。
+            assert w["nums"] <= 780, "号码列被取整余数顶破 780 硬上限：avail=%d nums=%d" % (
+                avail, w["nums"])
         # 窄窗口允许超出可用宽度（横向滚动条兜底），但绝不压缩内容
         assert w["nums"] >= mw.PRED_COL_CONTENT["nums"]
         assert w["type"] >= 76
