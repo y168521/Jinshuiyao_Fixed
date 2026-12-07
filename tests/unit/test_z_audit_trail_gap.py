@@ -5,8 +5,11 @@
 本审计做事后兜底：改源码却没写留痕的提交，事后一定能查出来。
 """
 import os
+import shutil
 import subprocess
 import sys
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
@@ -16,9 +19,16 @@ sys.path.insert(0, os.path.join(
 
 import audit_trail_gap as a  # noqa: E402
 
+# JS-20261207-01：本机没有 git（不在 PATH）时，这些用例构造不出仓库，
+# 原先是 4 条 FileNotFoundError 红——那是「环境缺失」，不是代码坏了。
+# 缺环境应当 skip，门禁才能把红留给真缺陷。
+GIT = shutil.which("git")
+pytestmark = pytest.mark.skipif(
+    GIT is None, reason="本机无 git，留痕缺口审计用例无法构造仓库")
+
 
 def _git(cwd, *args):
-    return subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True,
+    return subprocess.run([GIT] + list(args), cwd=cwd, capture_output=True,
                           text=True, encoding="utf-8", errors="replace")
 
 

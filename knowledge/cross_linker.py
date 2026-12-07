@@ -245,8 +245,10 @@ class CrossLinker:
         new_links.sort(key=lambda x: x["similarity"], reverse=True)
 
         # 空转必须告警，不许"完成 0 条"静默过去（JS-20261206-04）
+        # JS-20261207-01：带上已有链接数，否则"已连好、本轮无新增"会每轮假警。
         self._warn_if_empty({
             "new_links": new_links,
+            "existing_links": len(existing.get("links", [])),
             "mirofish_count": len(miro_cards),
             "user_kb_count": len(user_cards),
         })
@@ -259,19 +261,28 @@ class CrossLinker:
         return {
             "new_links": new_links,
             "total_links": len(existing.get("links", [])) + len(new_links),
+            # JS-20261207-01：带上已有链接数——否则「已连好、本轮无新增」会被
+            # 误判成「信号失真」，每轮正常同步都弹假警（狼来了）。
+            "existing_links": len(existing.get("links", [])),
             "mirofish_count": len(miro_cards),
             "user_kb_count": len(user_cards),
         }
 
     def _warn_if_empty(self, result):
-        """两库都有卡却一条链接都没发现 → 告警（空转不能被"完成"掩盖）。"""
+        """两库都有卡却一条链接都没发现 → 告警（空转不能被"完成"掩盖）。
+
+        注意：已有链接 ≠ 空转。第二次跑 discover 时新链接必然是 0，
+        这是幂等，不是故障。只有「已有 + 新增」都为 0 才值得告警。
+        """
         if result.get("new_links"):
+            return
+        if result.get("existing_links", 0) > 0:
             return
         m = result.get("mirofish_count", 0)
         u = result.get("user_kb_count", 0)
         if m > 0 and u > 0:
             logger.warning(
-                "[双库链接] 两库共 %d/%d 张卡，本轮发现 0 条链接——"
+                "[双库链接] 两库共 %d/%d 张卡，且库中原本 0 条链接——"
                 "阈值或 tag/关键词信号可能失真，别让空转当成'完成'",
                 m, u)
 

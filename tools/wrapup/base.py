@@ -87,7 +87,9 @@ EXPERIENCE_FILE = os.path.join(BASE_DIR, "金水谣数据", "log", "经验收集
 TRACE_FILE = os.path.join(MODEL_DIR, "工作留痕总索引.md")
 AI_DECISIONS_FILE = os.path.join(BASE_DIR, "金水谣数据", "log", "ai_decisions.md")
 SCHEDULER_JSON = os.path.join(BASE_DIR, "config", "scheduler.json")
-SCHEDULER_PY = os.path.join(BASE_DIR, "core", "scheduler.py")
+# JS-20261207-01：core 已拆包（core/ai·dispatch·infra），此处仍指旧路径 ⇒
+# 读不到文件 ⇒「调度器配置与代码同步」永久红灯。
+SCHEDULER_PY = os.path.join(BASE_DIR, "core", "infra", "scheduler.py")
 AGENTS_MD = os.path.join(BASE_DIR, "AGENTS.md")
 STATIC_PY = os.path.join(BASE_DIR, "server", "handlers", "static.py")
 ROUTER_PY = os.path.join(BASE_DIR, "server", "router.py")
@@ -118,8 +120,8 @@ CRITICAL_CONFIG_FILES = [
     "config/paths.json",
     "config/scheduler.json",
     "server/config.py",
-    "core/ai_service.py",
-    "core/scheduler.py",
+    "core/ai/ai_service.py",
+    "core/infra/scheduler.py",
     "launch_jinshuiyao.py",
 ]
 

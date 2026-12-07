@@ -171,11 +171,15 @@ def test_narrow_window_never_truncates_long_numbers():
 
 # ---------------------------------------------------------------- 避撞明细铺满
 def test_crowd_detail_cols_fills_width_but_never_squeezes():
-    """明细列数按宽度算：2048 窗口不再写死 3 列空出 700px，窄窗口自动收拢。"""
-    assert mw.crowd_detail_cols(2008) >= 4, "宽窗口还写死 3 列，右侧仍空一大片"
-    assert mw.crowd_detail_cols(1400) == 3
+    """明细列数按宽度算：2048 窗口不再写死 3 列空出 700px，窄窗口自动收拢。
+
+    JS-20261207-01：min_cell 12-03 已由 420 提到 700（JS-20261203-31，用户截图
+    「4 格挤成一行看不清」），所以 2008 现在应排 2 列而不是 4 列——测试预期同步。
+    """
+    assert mw.crowd_detail_cols(2008) == 2, "每格至少 700px，2008 宽只够 2 列"
+    assert mw.crowd_detail_cols(1400) == 2
     assert mw.crowd_detail_cols(800) == 1
-    assert mw.crowd_detail_cols(0) == 3, "控件未映射时要有兜底"
+    assert mw.crowd_detail_cols(0) == 2, "控件未映射时要有兜底"
     assert mw.crowd_detail_cols(99999) <= 6, "不许排成十几列把每格挤没"
     # 幂等
     assert mw.crowd_detail_cols(2008) == mw.crowd_detail_cols(2008)

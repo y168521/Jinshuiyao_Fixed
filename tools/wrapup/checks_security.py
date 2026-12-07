@@ -127,7 +127,10 @@ def check_gui_variable_scope():
             continue  # 不引用T.xxx，跳过
 
         # 检查是否有 T = ModernTheme 定义
-        has_t_def = bool(re.search(r"^\s*T\s*=\s*ModernTheme\s*$", body, re.MULTILINE))
+        # JS-20261207-01：原正则要求行尾无任何字符，导致
+        # `T = ModernTheme   # JS-20261203-10：…` 这类合法修复被误判成 bug（假红）。
+        # 用 \b 容忍行尾注释，但不放过 `T = ModernThemeX` 之类的错名。
+        has_t_def = bool(re.search(r"^\s*T\s*=\s*ModernTheme\b", body, re.MULTILINE))
         if not has_t_def:
             # 也检查是否在方法参数或类作用域有T定义（兼容其他写法）
             issues.append(f"{name}()引用T.{t_refs[0]}等{len(t_refs)}处但缺'T = ModernTheme'")
@@ -264,16 +267,28 @@ def check_experience_quality():
 
 
 def _compute_script_hash():
-    """计算当前 wrapup_check.py（薄入口）的 SHA256"""
+    """计算自检器**全部实现文件**的合并 SHA256。
+
+    JS-20261207-01：拆包后 wrapup_check.py 只剩 133 行调度，真正的检查逻辑
+    在 tools/wrapup/*.py；原来只哈希入口 ⇒ 把某个检查改成恒真也检测不到（假绿）。
+    现在哈希 = sha256("文件名:哈希" 按名排序的拼接)，任一实现文件变动都会变。
+    """
     import hashlib
-    # P1-5: 拆包后 __file__ 指向子模块，需定位到 tools/wrapup_check.py
     _tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    script_path = os.path.join(_tools_dir, "wrapup_check.py")
+    targets = [os.path.join(_tools_dir, "wrapup_check.py")]
+    _pkg = os.path.join(_tools_dir, "wrapup")
+    if os.path.isdir(_pkg):
+        for fn in sorted(os.listdir(_pkg)):
+            if fn.endswith(".py"):
+                targets.append(os.path.join(_pkg, fn))
+    lines = []
     try:
-        with open(script_path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
+        for p in targets:
+            with open(p, "rb") as f:
+                lines.append(f"{os.path.basename(p)}:{hashlib.sha256(f.read()).hexdigest()}")
     except Exception:
         return None
+    return hashlib.sha256("\n".join(sorted(lines)).encode("utf-8")).hexdigest()
 
 
 def check_script_integrity():
@@ -350,6 +365,7 @@ def check_file_integrity():
 
     changed_critical = []
     missing_critical = []
+    unverified_critical = []
     for rel in CRITICAL_CONFIG_FILES:
         fpath = os.path.join(BASE_DIR, rel)
         if not os.path.exists(fpath):
@@ -358,19 +374,29 @@ def check_file_integrity():
         current_h = _compute_file_hash(fpath)
         baseline_h = baseline.get(rel)
         if baseline_h is None:
-            continue  # 基线中没有（可能首次扫描后新增），跳过
+            # JS-20261207-01：原来静默 continue 并仍报「均匹配基线」——假绿。
+            unverified_critical.append(rel)
+            continue
         if current_h != baseline_h:
             changed_critical.append(rel)
 
-    if not changed_critical:
-        detail = f"{len(CRITICAL_CONFIG_FILES)}个关键配置文件哈希均匹配基线"
-        if missing_critical:
-            detail += f"（{len(missing_critical)}个文件不存在：{', '.join(missing_critical[:2])}）"
-        _report("关键文件完整性校验", True, detail)
-    else:
+    if not changed_critical and not missing_critical and not unverified_critical:
+        _report("关键文件完整性校验", True,
+                f"{len(CRITICAL_CONFIG_FILES)}个关键配置文件哈希均匹配基线")
+        return
+
+    if missing_critical:
         _report("关键文件完整性校验", False,
-                f"{len(changed_critical)}个关键文件哈希变化：{', '.join(changed_critical)}"
-                f"（如为合法修改，请跑 --update-file-hash 刷新基线并登记）")
+                f"{len(missing_critical)}个关键文件不存在：{', '.join(missing_critical[:3])}")
+        return
+    if unverified_critical:
+        _report("关键文件完整性校验", False,
+                f"基线未覆盖{len(unverified_critical)}个关键文件：{', '.join(unverified_critical[:3])}"
+                f"（请跑 --update-file-hash 建立基线）")
+        return
+    _report("关键文件完整性校验", False,
+            f"{len(changed_critical)}个关键文件哈希变化：{', '.join(changed_critical)}"
+            f"（如为合法修改，请跑 --update-file-hash 刷新基线并登记）")
 
 
 def update_file_hash_baseline():
@@ -379,6 +405,14 @@ def update_file_hash_baseline():
     if not hashmap:
         print(f"{FAIL_ICON} 未扫描到任何 .py 文件")
         return False
+    # JS-20261207-01：关键配置里有 .json（paths/scheduler），只扫 .py 会让
+    # check_file_integrity 永远"未覆盖"或假绿。这里一并纳入基线。
+    for rel in CRITICAL_CONFIG_FILES:
+        p = os.path.join(BASE_DIR, rel)
+        if os.path.isfile(p):
+            h = _compute_file_hash(p)
+            if h:
+                hashmap[rel] = h
     if _save_file_hash_baseline(hashmap):
         print(f"{PASS_ICON} 文件哈希基线已刷新: {len(hashmap)} 个文件")
         print(f"    ⚠️ 请在交接中心登记本次刷新原因")

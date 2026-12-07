@@ -10,12 +10,19 @@ def _run_git(args):
     sys_git = shutil.which("git")
     if sys_git:
         candidates.append(sys_git)
-    candidates.append(r"D:\下载\Git\bin\git.exe")
+    # JS-20261207-01：本机 git 在 E:\下载\Git（不在 PATH）；原代码只找 D 盘，
+    # 而 cwd 又是 MODEL_DIR（不是 git 仓库）⇒ L1 永久静默跳过却仍打印 L1=Y。
+    candidates.extend([
+        r"E:\下载\Git\bin\git.exe",
+        r"C:\Program Files\Git\bin\git.exe",
+        r"C:\Program Files\Git\cmd\git.exe",
+        r"D:\下载\Git\bin\git.exe",
+    ])
     for g in candidates:
         if not g or not os.path.exists(g):
             continue
         try:
-            r = subprocess.run([g] + args, cwd=MODEL_DIR, capture_output=True,
+            r = subprocess.run([g] + args, cwd=BASE_DIR, capture_output=True,
                                text=True, errors="replace", timeout=15)
             return r.returncode, r.stdout
         except Exception:
@@ -24,17 +31,21 @@ def _run_git(args):
 
 
 def _git_diff_added_routes(rel_path, is_new):
-    """提取文件新增的 /api/ 路由。is_new=True 时全部路由算新增。返回 set。"""
+    """提取文件新增的 /api/ 路由。is_new=True 时全部路由算新增。
+
+    返回 set（已检查）或 None（git 不可用，未检查）——调用方必须区分，
+    不能把「没检查」当成「没新增」。
+    """
     route_re = re.compile(r'["\'](/api/[A-Za-z0-9_/-]+)["\']')
     abs_path = os.path.join(BASE_DIR, rel_path)
     if is_new:
         return set(route_re.findall(_read_text(abs_path)))
     res = _run_git(["diff", "HEAD", "--", rel_path])
     if res is None:
-        return set()  # git 不可用，跳过（不误报）
+        return None
     rc, out = res
     if rc != 0:
-        return set()
+        return None
     added = set()
     for line in out.splitlines():
         if line.startswith("+") and not line.startswith("+++"):
@@ -101,21 +112,23 @@ def check_change_linkage(today_str, mode="NORMAL"):
     warns = []  # (detail,)
 
     # ---- L1: API 路由 ↔ 前端 ----
+    l1_checked = False
     handlers = [f for f in all_changed
                 if f.startswith("server/handlers/") or f == "server/router.py"]
     if handlers:
         added = set()
         for f in handlers:
-            added |= _git_diff_added_routes(f, f in new_set)
+            r = _git_diff_added_routes(f, f in new_set)
+            if r is None:
+                continue
+            l1_checked = True
+            added |= r
         if added:
             frontend_refs = _collect_frontend_route_refs()
             missing = sorted(r for r in added if r not in frontend_refs)
             if missing:
                 warns.append(
                     f"新增API路由前端未引用（改了API格式但前端*.js/*.html没同步）：{missing[:5]}")
-        else:
-            # 无新增路由（git不可用或处理器未加路由）→ 不误报
-            pass
 
     # ---- L2: 经验标签 ↔ 白名单 ----
     exp_rel = "金水谣数据/log/经验收集箱.md".replace("\\", "/")
@@ -128,16 +141,20 @@ def check_change_linkage(today_str, mode="NORMAL"):
     # ---- L3: domain.py ↔ scheduler.py ----
     domains = [f for f in all_changed if f.startswith("domains/") and f.endswith("domain.py")]
     if domains:
-        sched_changed = any("core/scheduler.py" in f for f in all_changed)
+        # JS-20261207-01：拆包后调度器在 core/infra/scheduler.py，旧判断字符串
+        # "core/scheduler.py" 永不命中 ⇒ 只要改 domain.py 就永久假警。
+        sched_changed = any(
+            f in ("core/infra/scheduler.py", "core/scheduler.py") for f in all_changed)
         if not sched_changed:
             names = [os.path.basename(d) for d in domains]
             warns.append(
-                f"领域文件改动({names})但 core/scheduler.py 未同步——若新增了调度应调用的方法请同步")
+                f"领域文件改动({names})但 core/infra/scheduler.py 未同步——若新增了调度应调用的方法请同步")
 
     if not warns:
+        l1_state = ("Y" if l1_checked else ("SKIP" if handlers else "N"))
         _report("改动联动检查", True,
                 f"联动一致（{len(all_changed)}个.py："
-                f"L1={'Y' if handlers else 'N'} "
+                f"L1={l1_state} "
                 f"L2={'Y' if exp_rel in [c.replace(chr(92),'/') for c in (changed_files+new_files)] else 'N'} "
                 f"L3={'Y' if domains else 'N'}）")
         return

@@ -55,15 +55,23 @@ _MAX_CONSECUTIVE_SKIP = 2
 # 改动量阈值（P1-5: 移至 base.py 共享，checks_code 也需要）
 
 def _scan_map_files():
-    """扫描核心目录下的 .py 文件，返回相对路径集合"""
+    """扫描核心目录下的 .py 文件，返回相对路径集合。
+
+    JS-20261207-01：原来 os.listdir 只扫一层，core 拆成 ai/dispatch/infra 后
+    顶层只剩 __init__.py，子包 66 个文件一个都扫不到 ⇒ 检查永远绿（与 AGENTS
+    的"新增 core 子包 .py 必须登记"正面对立）。改用 os.walk 递归。
+    """
     found = set()
     for d in _MAP_SCAN_DIRS:
         dir_path = os.path.join(BASE_DIR, d)
         if not os.path.isdir(dir_path):
             continue
-        for fname in os.listdir(dir_path):
-            if fname.endswith(".py") and fname not in _MAP_WHITELIST:
-                found.add(f"{d}/{fname}")
+        for root, dirs, files in os.walk(dir_path):
+            dirs[:] = [x for x in dirs if x not in _MAP_WHITELIST]
+            for fname in files:
+                if fname.endswith(".py") and fname not in _MAP_WHITELIST:
+                    rel = os.path.relpath(os.path.join(root, fname), BASE_DIR)
+                    found.add(rel.replace("\\", "/"))
     return found
 
 
@@ -205,11 +213,13 @@ def check_tests(skip=False, today_str=""):
     if not os.path.isdir(tests_dir):
         _report("测试全绿", False, "tests/ 目录不存在")
         return
-    print("  [..] 正在跑 pytest（约2分钟）...", flush=True)
+    print("  [..] 正在跑 pytest（全量约10~15分钟）...", flush=True)
     try:
         proc = subprocess.run(
             [python_exe, "-m", "pytest", "tests/", "-q", "--tb=no", "--no-header"],
-            cwd=BASE_DIR, capture_output=True, text=True, timeout=600,
+            # JS-20261207-01：原 timeout=600，但实测全量 729 秒（12:09）。
+            # 600 < 729 ⇒ 这一项数学上永远红，门禁永远不可能全绿，人必然绕过。
+            cwd=BASE_DIR, capture_output=True, text=True, timeout=1200,
             encoding="utf-8", errors="replace",
         )
         output = (proc.stdout or "") + (proc.stderr or "")
@@ -225,7 +235,7 @@ def check_tests(skip=False, today_str=""):
             detail = fail_m.group(1).strip() if fail_m else f"退出码 {proc.returncode}"
             _report("测试全绿", False, detail + ("（强制）" if forced else ""))
     except subprocess.TimeoutExpired:
-        _report("测试全绿", False, "pytest 超时（>10分钟）" + ("（强制）" if forced else ""))
+        _report("测试全绿", False, "pytest 超时（>20分钟）" + ("（强制）" if forced else ""))
     except Exception as e:
         _report("测试全绿", False, f"执行失败: {e}" + ("（强制）" if forced else ""))
 

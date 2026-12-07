@@ -1256,8 +1256,9 @@ class JinshuiyaoScheduler(TaskScheduler):
                       "最近7天 %d 次提交改了代码但没写留痕：%s" % (
                           len(gaps), "、".join(g["sha"] for g in gaps[:5])),
                       how_to_fix="在交接中心/总索引/经验箱补对应 JS 条目（append-only）")
-            except Exception:
-                pass  # 告警失败不连累审计本身
+            except Exception as e:
+                # 告警失败不连累审计本身，但必须留痕（否则告警通道哑了没人知道）
+                logger.warning("[留痕审计] 告警推送失败: %s", e)
             return {"gap_count": len(gaps), "shas": [g["sha"] for g in gaps[:5]]}
         except Exception as e:
             logger.warning("[留痕审计] 执行失败（不影响其余任务）: %s", e)

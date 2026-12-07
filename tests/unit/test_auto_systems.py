@@ -178,9 +178,13 @@ class TestDataMaintainer(unittest.TestCase):
             self.assertIn("checked", result)
             self.assertIn("repaired", result)
             self.assertIn("details", result)
-            self.assertEqual(result["checked"], 3)
+            # JS-20261207-01：数量类断言是快照不是事实（索引清单会随维保策略调整）。
+            # 断言结构自洽，并锁定必须纳入的两个核心索引，别再写死 ==3。
+            self.assertEqual(result["checked"], len(result["details"]))
             self.assertIsInstance(result["details"], list)
-            self.assertEqual(len(result["details"]), 3)
+            files = {d["file"] for d in result["details"]}
+            self.assertIn("brain_state.json", files)
+            self.assertIn("evolution_rules.json", files)
 
 
 # ================================================================

@@ -5,6 +5,7 @@
 要能被测试证明有效（否则闸门自己就是摆设）。
 """
 import os
+import re
 import sys
 
 import pytest
@@ -49,8 +50,11 @@ def test_real_source_is_clean():
     (lambda s: s + "\n# regression: row=idx // 3, column=idx % 3\n",
      "写死 3 列"),
     # 号码列不封顶 / 封顶过大 → 839px 巨列
-    (lambda s: s.replace("NUMS_CAP = 460", ""), "NUMS_CAP"),
-    (lambda s: s.replace("NUMS_CAP = 460", "NUMS_CAP = 900"), "800"),
+    # JS-20261207-01：原变异写死 "NUMS_CAP = 460"，产品把上限调到 780 后变异
+    # 变成空操作，测试报的是"变异没生效"而不是闸门失效。改成按模式替换，
+    # 只绑定"必须存在 NUMS_CAP 且 < 800"这条规则，不绑定具体数值。
+    (lambda s: re.sub(r"NUMS_CAP\s*=\s*\d+", "", s, count=1), "NUMS_CAP"),
+    (lambda s: re.sub(r"NUMS_CAP\s*=\s*\d+", "NUMS_CAP = 900", s, count=1), "800"),
     # 表格区也 expand → resize 把日志压成 10px
     (lambda s: s.replace(
         "table_frame.pack(fill=tk.BOTH, expand=False",

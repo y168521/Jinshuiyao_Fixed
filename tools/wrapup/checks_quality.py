@@ -159,12 +159,52 @@ def check_tag_index_consistency():
     tagged_count = sum(1 for tags in exp_tags.values() if tags)
     untagged = [t for t, tags in exp_tags.items() if not tags]
 
-    if untagged:
-        _report("标签与分类索引一致性", False,
-                f"发现 {len(untagged)} 条经验无标签：{'; '.join(t[:30] for t in untagged[:3])}")
-    else:
-        _report("标签与分类索引一致性", True,
-                f"{len(exp_tags)} 条经验全部有标签；分类索引 {len(index_tags)} 个分类")
+    # JS-20261207-01：原实现「有 1 条无标签就红」，而历史存量有 30 条，
+    # 结果天天红 ⇒ 人必然无视整份自检（经验箱里已记过这个坑）。
+    # 改为存量棘轮：存量登记、新增必须红，历史条目可逐步补标签。
+    LEGACY_UNTAGGED_MAX = 30
+
+    # 反向校验：分类索引里有、正文找不到 = 死链（docstring 承诺过，但原来没实现）。
+    # 注意：必须在「索引之外的正文」里找，否则索引自身文本会把自己匹配上。
+    try:
+        _si = next(n for n, L in enumerate(lines) if L.startswith("## 📂"))
+        _ei = next((n for n, L in enumerate(lines) if L.startswith("## 📊")),
+                   len(lines))
+        body_text = "\n".join(lines[:_si] + lines[_ei:])
+    except StopIteration:
+        body_text = content
+    dead_links = []
+    for _cat, items in index_tags.items():
+        for it in items:
+            text = it[2:].strip() if it.startswith("- ") else it.strip()
+            m = re.match(r'^\d{4}-\d{2}-\d{2}\s+([^：:]{1,14})[：:](.+)$', text)
+            desc = m.group(2).strip() if m else re.sub(
+                r'^\d{4}-\d{2}-\d{2}\s*', '', text).strip()
+            key = re.split(r'[（(]', desc)[0].strip()
+            if key and key not in body_text:
+                dead_links.append(text[:40])
+    LEGACY_DEAD_LINKS_MAX = 35
+
+    problems = []
+    if len(untagged) > LEGACY_UNTAGGED_MAX:
+        problems.append(
+            f"无标签经验 {len(untagged)} 条（存量基线 {LEGACY_UNTAGGED_MAX}），"
+            f"新增 {len(untagged) - LEGACY_UNTAGGED_MAX} 条需补标签："
+            f"{'; '.join(t[:30] for t in untagged[-3:])}")
+    if len(dead_links) > LEGACY_DEAD_LINKS_MAX:
+        problems.append(
+            f"分类索引死链 {len(dead_links)} 条（存量基线 {LEGACY_DEAD_LINKS_MAX}）："
+            f"{'; '.join(dead_links[:3])}")
+
+    if problems:
+        _report("标签与分类索引一致性", False, "；".join(problems))
+        return
+
+    _report("标签与分类索引一致性", True,
+            f"{len(exp_tags)} 条经验中 {tagged_count} 条有标签"
+            f"（存量无标签 {len(untagged)}/{LEGACY_UNTAGGED_MAX} 条待补）；"
+            f"分类索引 {len(index_tags)} 类 {sum(len(v) for v in index_tags.values())} 条"
+            f"（存量死链 {len(dead_links)}/{LEGACY_DEAD_LINKS_MAX} 条待清理）")
 
 
 def check_rejected_solutions_quality(today_str):
@@ -284,19 +324,36 @@ def check_variable_naming_convention():
 
     防：变量命名乱写，变量管理体系沦为文档摆设。
     范围：核心模块顶层大写常量，按抽查模式（不强制所有，因为很多是第三方库常量）。
+
+    JS-20261207-01：原实现两个分支都 `_report(True)` ⇒ 19/19 违规也绿，且样本
+    文件 core/ai_service.py 已不存在（拆包后静默跳过）。改为：
+      - 路径修正为 core/ai/ai_service.py；
+      - 存量违规登记为豁免（允许逐步迁移），**新增违规必须红**。
     """
     valid_prefixes = ("STATUS_", "CONFIG_", "COUNT_", "FLAG_", "OWNER_", "RISK_", "QUALITY_")
 
+    # 2026-12-07 盘点：路径/平台/版本类常量不属于「七前缀」管理范畴（如
+    # BASE_DIR、IS_WINDOWS、PORT），登记后不再反复报警；新增同类型必须补登记。
+    legacy_exempt = {
+        "SERVER_VERSION", "IS_WINDOWS", "IS_MACOS", "IS_LINUX", "IS_HEADLESS",
+        "PORT", "MAX_BODY", "BASE_DIR", "ROOT_DIR", "HTML_DIR", "NAV_FILE",
+        "CONTROL_CENTER", "LOG_FILE", "SMART_DIR", "DEEPSEEK_DIR", "SYNC_DIR",
+        "PREDICTION_DIR", "PREDICTION_FILE", "PYTHON_EXE",
+        "PROVIDERS", "PROVIDER_KEY_FILES", "FALLBACK_CHAIN",
+    }
+
     key_files = [
         os.path.join(BASE_DIR, "server", "config.py"),
-        os.path.join(BASE_DIR, "core", "ai_service.py"),
+        os.path.join(BASE_DIR, "core", "ai", "ai_service.py"),
     ]
 
     bad_names = []
     total_constants = 0
+    scanned = 0
     for fpath in key_files:
         if not os.path.isfile(fpath):
             continue
+        scanned += 1
         try:
             with open(fpath, "r", encoding="utf-8", errors="replace") as f:
                 content = f.read()
@@ -308,16 +365,23 @@ def check_variable_naming_convention():
             # 跳过明显的第三方/环境变量名（太长或太短或特殊含义）
             if len(name) > 30:
                 continue
+            if name in legacy_exempt:
+                continue
             if not any(name.startswith(p) for p in valid_prefixes):
                 bad_names.append(f"{os.path.basename(fpath)}: {name}")
 
+    if scanned == 0:
+        _warn("变量命名规范抽查", "样本文件均不存在，本项未检查（不要当作通过）")
+        return
+
     if bad_names:
-        _warn("变量命名规范抽查",
-              f"抽查发现 {len(bad_names)}/{total_constants} 个常量不符合7种前缀：{'; '.join(bad_names[:3])}")
-        _report("变量命名规范抽查", True,
-                f"共 {total_constants} 个常量，{len(bad_names)} 个不符合命名规范（建议逐步迁移）")
+        _report("变量命名规范抽查", False,
+                f"新增 {len(bad_names)} 个常量不符合7种前缀（共 {total_constants} 个，"
+                f"存量已豁免）：{'; '.join(bad_names[:5])}")
     else:
-        _report("变量命名规范抽查", True, f"抽查 {total_constants} 个常量，全部符合命名规范")
+        _report("变量命名规范抽查", True,
+                f"抽查 {scanned} 个文件 {total_constants} 个常量，无新增违规"
+                f"（存量豁免 {len(legacy_exempt)} 个，逐步迁移）")
 
 
 def check_experience_tag_count():
@@ -345,11 +409,24 @@ def check_experience_tag_count():
             msg_parts.append(f"{len(too_few)} 条无标签")
         if too_many:
             msg_parts.append(f"{len(too_many)} 条标签>3个")
-        if too_few:
-            _report("经验标签数量合规", False, f"发现 {'; '.join(msg_parts)}：{'; '.join(too_few[:2])}")
+        # JS-20261207-01：历史存量（2026-12-07 盘点：无标签 30、>3 标签 9）
+        # 原实现「有存量就红」⇒ 天天红 ⇒ 整份自检被无视。改为棘轮：
+        # 存量登记不阻断，**新增**必须红。
+        LEGACY_TOO_FEW_MAX = 30
+        LEGACY_TOO_MANY_MAX = 9
+        new_bad = []
+        if len(too_few) > LEGACY_TOO_FEW_MAX:
+            new_bad.append(f"新增无标签 {len(too_few) - LEGACY_TOO_FEW_MAX} 条")
+        if len(too_many) > LEGACY_TOO_MANY_MAX:
+            new_bad.append(f"新增标签>3个 {len(too_many) - LEGACY_TOO_MANY_MAX} 条")
+        if new_bad:
+            _report("经验标签数量合规", False,
+                    f"{'；'.join(new_bad)}（{'；'.join(msg_parts)}，存量已登记，请给新条目补/精简标签）")
         else:
-            _warn("经验标签数量合规", f"发现 {'; '.join(msg_parts)}")
-            _report("经验标签数量合规", True, f"标签数量基本合规，{'; '.join(msg_parts)}（建议调整）")
+            _warn("经验标签数量合规",
+                  f"存量待补：{'；'.join(msg_parts)}（不阻断，新增超基线才红）")
+            _report("经验标签数量合规", True,
+                    f"无新增违规（存量：{'；'.join(msg_parts)}）")
     else:
         _report("经验标签数量合规", True, "所有经验标签数量合规（1~3个）")
 

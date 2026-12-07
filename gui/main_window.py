@@ -131,23 +131,25 @@ def allocate_pred_column_widths(avail):
         for cid in stretch_ids:
             widths[cid] = mins[cid]
         return widths        # 窄窗口：横向滚动条兜底，绝不压缩内容
-    leftover = target - sum(widths.values()) - sum(mins.values())
-    wsum = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in stretch_ids)) or 1.0
+    # JS-20261207-01：剩余宽度**按内容比例**分配，不再按权重（旧做法把
+    # matched/date 撑到 292px，实际内容只需 96px，属"该压缩的不压缩"）。
+    # 内容比例的含义：谁真正需要宽（号码列）谁拿得多，短内容列只按需微增。
+    extra = target - sum(widths.values()) - sum(mins.values())
+    content_sum = float(sum(mins[cid] for cid in stretch_ids)) or 1.0
     for cid in stretch_ids:
-        widths[cid] = mins[cid] + int(leftover * PRED_COL_WEIGHT.get(cid, 1) / wsum)
-    # JS-20261203-33：号码列封顶 460（必须 ≥ PRED_COL_CONTENT["nums"]=420，
-    # 否则快乐8 的 20 个号会被截）。原 780 实测 2000 宽时会涨到 670px，
-    # 左边号码、右边一大片空；超出部分按权重分给其它长列，整行均匀变宽。
-    NUMS_CAP = 460
+        widths[cid] = mins[cid] + int(extra * mins[cid] / content_sum)
+    # 号码列仍设硬上限 780（用户明确否过 839px 巨列），超出部分按内容比例
+    # 转给其它长列，保证整行贴合可用宽度、右侧不留大片空白。
+    NUMS_CAP = 780
     if widths["nums"] > NUMS_CAP:
         over = widths["nums"] - NUMS_CAP
         widths["nums"] = NUMS_CAP
         others = [cid for cid in stretch_ids if cid != "nums"]
-        w2 = float(sum(PRED_COL_WEIGHT.get(cid, 1) for cid in others)) or 1.0
+        osum = float(sum(mins[cid] for cid in others)) or 1.0
         for cid in others:
-            widths[cid] += int(over * PRED_COL_WEIGHT.get(cid, 1) / w2)
-    # 取整误差给最后一列，保证总和贴合可用宽度（否则右侧留白）
-    widths["prize"] += target - sum(widths.values())
+            widths[cid] += int(over * mins[cid] / osum)
+    # 取整误差统一给号码列（内容最多、最不怕多几像素）
+    widths["nums"] += target - sum(widths.values())
     return widths
 
 
@@ -1076,8 +1078,9 @@ class App:
                 err_file = os.path.join(ERR_LOG_DIR, f"error_{now.strftime('%Y-%m-%d')}.log")
                 with open(err_file, 'a', encoding='utf-8') as f:
                     f.write(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] {level}: {msg}\n")
-            except Exception:
-                pass
+            except Exception as e:
+                # JS-20261207-01：错误日志落盘失败也不能无声，至少进 logging。
+                logger.warning("[GUI] 写错误日志失败: %s", e)
 
     def poll_log(self):
         """每200ms从log_queue取消息更新lb(Listbox)"""
@@ -1122,12 +1125,12 @@ class App:
                     continue
                 try:
                     btn.configure(state=state)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug("[GUI] 设置按钮状态失败: %s", e)
         try:
             self.root.after(0, _apply)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[GUI] after 调度按钮状态失败（窗口可能已关闭）: %s", e)
 
     # ------------------------------------------------------------------
     # 剪贴板操作
@@ -1159,8 +1162,8 @@ class App:
             try:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(text)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("[GUI] 剪贴板写入失败: %s", e)
 
     # ------------------------------------------------------------------
     # 表格行操作
@@ -1506,8 +1509,8 @@ class App:
             if selected:
                 lines = [self.lb.get(i) for i in selected]
                 self._safe_copy('\n'.join(lines))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[GUI] 复制选中日志失败: %s", e)
 
     def _copy_log_all(self):
         """复制全部日志内容（右键菜单/兜底用，JS-20260804-06）"""
@@ -1518,8 +1521,8 @@ class App:
             if size:
                 lines = [self.lb.get(i) for i in range(size)]
                 self._safe_copy('\n'.join(lines))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[GUI] 复制全部日志失败: %s", e)
 
     # ------------------------------------------------------------------
     # 主题切换
@@ -1777,8 +1780,8 @@ class App:
         try:
             on = (self._pred_status_var.get() or "").strip() == "中奖"
             b.configure(text="★ 只看中奖（点击取消）" if on else "只看中奖")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[GUI] 更新只看中奖按钮失败: %s", e)
 
     def _on_pred_reset(self):
         self._ensure_pred_query_vars()
@@ -1904,8 +1907,8 @@ class App:
             if kids:
                 self.tree.see(kids[0])
             self.tree.yview_moveto(0)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[GUI] 表格回滚首行失败: %s", e)
         self._update_only_win_btn()
 
     def _update_hit_stats(self):
@@ -2176,8 +2179,8 @@ class App:
             from utils.crowd_ticket_store import STORE as _crowd_store
             st = os.stat(_crowd_store)
             sig.append((_crowd_store, int(st.st_mtime), st.st_size))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("[GUI] 撞号库指纹不可用（不影响主刷新）: %s", e)
         try:
             from models.lottery_data import Data
             from datetime import datetime as _dt
@@ -2226,8 +2229,9 @@ class App:
         finally:
             try:
                 self.root.after(self.AUTO_REFRESH_MS, self._auto_refresh_all)
-            except Exception:
-                pass  # 窗口已关闭，after 自然停止
+            except Exception as e:
+                # 窗口已关闭时 after 自然停止，属预期路径，记 debug 以便排查
+                logger.debug("[GUI] 自动刷新重排失败（窗口可能已关闭）: %s", e)
 
     def _refresh_crowd_from_store(self):
         """从避撞独立库读今天的记录，转成面板 rows 格式渲染（不重新生成）。"""
@@ -4916,8 +4920,8 @@ class App:
                         else:
                             self.log("📒 选号档案：本期已存 %d 批（开奖后自动对照，无需手动保存）"
                                      % (_batch_no - 1))
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning("[选号档案] 批次对照失败（不影响选号）: %s", e)
                 for play_type in ("单注", "复式", "胆拖", "直选推荐"):
                     for nums in tickets.get(play_type, []):
                         if not nums:
@@ -5169,7 +5173,8 @@ if __name__ == '__main__':
                         "src_mtime": os.path.getmtime(_src),
                         "started": _time.strftime("%Y-%m-%d %H:%M:%S")},
                        _f, ensure_ascii=False)
-    except Exception:
-        pass
+    except Exception as e:
+        # 启动信息只用于"旧代码检测"，写失败不该拦住启动，但必须可查
+        print("[GUI] 写 gui_boot.json 失败: %s" % e)
     app = App()
     app.mainloop()

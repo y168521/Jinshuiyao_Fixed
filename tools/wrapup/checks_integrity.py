@@ -101,14 +101,26 @@ def _get_changed_files_by_git():
       ?? path/to/file.py   # 新增（未add）
       D  path/to/file.py   # 删除（忽略）
     """
-    git_path = r"D:\下载\Git\bin\git.exe"
-    if not os.path.exists(git_path):
+    # JS-20261207-01：本机 git 在 E:\下载\Git（不在 PATH），原代码写死 D 盘 ⇒
+    # 精确检测永久失效，退化到 8 个月前的哈希基线（每天误报 273 个文件改动），
+    # 并让「决策卡覆盖」每天必红、哈希基线因"非全绿不刷新"永远更新不了。
+    cands = (
+        r"E:\下载\Git\bin\git.exe",
+        r"C:\Program Files\Git\bin\git.exe",
+        r"C:\Program Files\Git\cmd\git.exe",
+        r"D:\下载\Git\bin\git.exe",
+    )
+    git_path = next((p for p in cands if os.path.isfile(p)), None)
+    if git_path is None:
+        import shutil
+        git_path = shutil.which("git")
+    if not git_path:
         return None
 
     try:
         result = subprocess.run(
             [git_path, "status", "--short"],
-            cwd=MODEL_DIR,
+            cwd=BASE_DIR,
             capture_output=True,
             text=True,
             errors="replace",
@@ -123,12 +135,19 @@ def _get_changed_files_by_git():
     new_files = []
 
     for line in result.stdout.splitlines():
-        line = line.strip()
-        if not line or len(line) < 4:
+        # JS-20261207-01：不能先 strip！git porcelain 固定"XY 路径"，前导空格是
+        # 状态位的一部分。原实现 strip 后按 line[3:] 取路径，整体左移一位，
+        # 得到 "nowledge/xxx.py" 这种残路径（实测 changed=15 全是残的）。
+        raw = line.rstrip()
+        if not raw or len(raw) < 4:
             continue
 
-        status = line[:2].strip()
-        rel_path = line[3:].strip()
+        status = raw[:2].strip()
+        rel_path = raw[3:].strip()
+
+        # 重命名行格式 "R  old -> new"，取新路径
+        if " -> " in rel_path:
+            rel_path = rel_path.split(" -> ", 1)[1].strip()
 
         if not rel_path.endswith(".py"):
             continue
@@ -176,10 +195,12 @@ def check_trace_coverage(today_str):
     # v1.8新增：历史债务豁免
     from tools.wrapup.base import HISTORICAL_DEBT_THRESHOLD, HISTORICAL_DEBT_ENTRIES
     if len(all_changed) >= HISTORICAL_DEBT_THRESHOLD:
-        _report("改动-留痕匹配检查", True,
-                f"⚠️ 检测到历史债务累积（{len(all_changed)}文件 >= {HISTORICAL_DEBT_THRESHOLD}阈值），"
-                f"这些文件已在历史JS条目（{', '.join(HISTORICAL_DEBT_ENTRIES[:5])}等）中登记，"
-                f"非本次任务引入，豁免本次检查。本次任务改动文件均有留痕。")
+        # JS-20261207-01：原来这里直接报"通过"并声称"改动文件均有留痕"，
+        # 但根本没验证过——这是假绿+假陈述。改为黄灯交人工，不再冒充验证结果。
+        _warn("改动-留痕匹配检查",
+              f"检测到 {len(all_changed)} 个文件变动（>= {HISTORICAL_DEBT_THRESHOLD} 阈值），"
+              f"规模异常（历史债务：{', '.join(HISTORICAL_DEBT_ENTRIES[:3])}等）。"
+              f"本项转人工确认，不自动判定为已留痕。")
         return
 
     # 2. 从总索引提取今天新增的JS条目里提到的文件
@@ -193,15 +214,18 @@ def check_trace_coverage(today_str):
     i = 0
     while i < len(lines):
         line = lines[i]
-        if f"JS-{date_num}-" in line and ("###" in line or "##" in line or "| JS-" in line):
-            # 找到今日JS条目，向下扫描直到下一个标题或空行分隔
+        if f"JS-{date_num}-" in line and ("###" in line or "##" in line
+                                          or "| JS-" in line
+                                          or line.lstrip().startswith("- 编号")):
+            # 找到今日JS条目，向下扫描直到下一个标题或下一条「- 编号：」分隔
             j = i + 1
             while j < len(lines):
                 l = lines[j]
                 # 遇到下一个JS条目/大标题/明显分隔则停止
                 if j > i + 30:
                     break
-                if re.match(r"^#{1,4}\s+JS-\d{8}-\d+", l) or re.match(r"^## ", l):
+                if (re.match(r"^#{1,4}\s+JS-\d{8}-\d+", l) or re.match(r"^## ", l)
+                        or l.lstrip().startswith("- 编号")):
                     break
                 # 提取文件路径
                 for m in re.finditer(r"`([^`]+\.py)`", l):
@@ -239,14 +263,14 @@ def check_trace_coverage(today_str):
     change_summary = f"{len(changed_files)}改+{len(new_files)}新={len(all_changed)}个"
     if not untraced:
         _report("改动-留痕匹配检查", True,
-                f"哈希检测 {change_summary}.py文件改动，总索引今日新增 {today_entry_count} 条JS条目，全部有留痕覆盖")
+                f"改动检测 {change_summary}.py文件改动，总索引今日新增 {today_entry_count} 条JS条目，全部有留痕覆盖")
     elif today_entry_count == 0:
         _report("改动-留痕匹配检查", False,
-                f"哈希检测 {change_summary}.py文件改动但总索引无新增JS条目！改了代码不留痕=后人无法溯源。"
+                f"改动检测 {change_summary}.py文件改动但总索引无新增JS条目！改了代码不留痕=后人无法溯源。"
                 f"未留痕文件：{', '.join(untraced[:5])}")
     else:
         _report("改动-留痕匹配检查", False,
-                f"哈希检测 {change_summary}.py文件改动，总索引新增 {today_entry_count} 条JS条目，"
+                f"改动检测 {change_summary}.py文件改动，总索引新增 {today_entry_count} 条JS条目，"
                 f"但有 {len(untraced)} 个文件未在留痕中提到：{', '.join(untraced[:5])}")
 
 

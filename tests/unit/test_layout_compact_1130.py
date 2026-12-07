@@ -73,8 +73,14 @@ def test_narrow_columns_never_grow_no_matter_window_size():
 
 
 def test_wide_window_uses_leftover_without_blowing_up_one_column():
-    """宽窗口：长列把剩余宽度用起来（不留右侧空白），但不把某列撑成超大。"""
-    for avail in (1400, 1900, 2400):
+    """宽窗口：长列把剩余宽度用起来（不留右侧空白），但不把某列撑成超大。
+
+    JS-20261207-01：1400 已落进「内容保底优先、允许横向滚动条」分支
+    （窄列 620 + 长列内容保底 786 = 1406），这是 gui/main_window.py 的设计，
+    不是 bug。从 1450 起才进入「填满剩余宽度」区间。
+    """
+    assert sum(allocate_pred_column_widths(1400).values()) == 1406, "1400 应走内容保底分支"
+    for avail in (1450, 1900, 2400):
         w = allocate_pred_column_widths(avail)
         total = sum(w.values())
         assert total <= avail, "宽窗口下列宽总和超出可用宽度 %d" % avail

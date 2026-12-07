@@ -47,14 +47,36 @@ def test_tag_jaccard_now_works():
     assert sim > 0.2, "相同 tag 却算不出相似度：%s" % sim
 
 
-def test_real_two_libraries_produce_links():
-    """真实两库必须能发现至少一条链接（本次事故的核心断言）。"""
-    c = CrossLinker()
-    result = c.discover(save=False)
+def test_real_two_libraries_produce_links(tmp_path, monkeypatch):
+    """真实两库必须能发现至少一条链接（本次事故的核心断言）。
+
+    JS-20261207-01：原测试直读线上 crosslinks.json。链接一旦攒下，
+    discover 就是幂等的（0 条新增）⇒ 测试永久变红，同时让
+    「本轮 0 条 ⇒ 信号失真」的假警每轮都响。改为隔离到临时文件：
+    首次必须产出链接，第二次必须 0 新增且不告警。
+    """
+    import knowledge.cross_linker as cl
+    monkeypatch.setattr(cl, "CROSSLINKS_PATH",
+                        str(tmp_path / "crosslinks.json"))
+
+    c = cl.CrossLinker()
+    result = c.discover(save=True)
     assert result["mirofish_count"] > 0 and result["user_kb_count"] > 0
     assert result["new_links"], (
         "两库有 %d/%d 张卡却一条链接都发现不了" % (
             result["mirofish_count"], result["user_kb_count"]))
+
+    # 幂等：再跑一次不应新增，也不应误报告警
+    seen = []
+    orig = cl.logger.warning
+    cl.logger.warning = lambda msg, *a: seen.append(str(msg))
+    try:
+        again = c.discover(save=True)
+    finally:
+        cl.logger.warning = orig
+    assert again["new_links"] == [], "同一批卡片第二次仍产出新链接"
+    assert again["total_links"] > 0, "已有链接被丢了"
+    assert not seen, "已有链接时不应告警（否则每轮假警）：%s" % seen
 
 
 def test_unrelated_cards_still_not_linked():

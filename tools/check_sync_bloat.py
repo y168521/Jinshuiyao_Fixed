@@ -59,9 +59,12 @@ BAD_EXT = (".pyc", ".pyo", ".tmp", ".swp")
 TRAIL_EXT = (".log", ".log.1", ".log.2", ".log.3", ".log.4", ".log.5", ".jsonl")
 TRAIL_NAME_PREFIX = (".kb_last_processed_line", ".expbox_hash", ".ai_decisions_hash",
                      ".distill_seen", ".triple_retry_cooldown", ".kb_lint_state")
-# 缓存/虚拟环境目录（出现即报）
-BAD_DIR_NAMES = ("__pycache__", ".pytest_cache", ".ruff_cache",
-                 "node_modules", ".venv", "venv", "venv_314")
+# 真正会撑爆同步树的目录（第三方依赖/虚拟环境，出现即报）
+BAD_DIR_NAMES = ("node_modules", ".venv", "venv", "venv_314")
+# JS-20261207-01：__pycache__ / .pytest_cache / .ruff_cache 会在**每次跑 Python**
+# 后自动再生，且都在 .gitignore 内，属可随时清理的缓存，不是同步膨胀风险。
+# 原来把它们算进 bad_dirs ⇒ 这台机器上永远 exit 1（假红），没人会再运行这个脚本。
+CACHE_DIR_NAMES = ("__pycache__", ".pytest_cache", ".ruff_cache")
 
 
 def find_project_root():
@@ -84,6 +87,9 @@ def scan(root, big_mb=BIG_MB, log_soft_mb=LOG_SOFT_MB):
         for d in list(dirnames):
             if d in BAD_DIR_NAMES:
                 bad_dirs.append(os.path.join(dirpath, d))
+            elif d in CACHE_DIR_NAMES:
+                # 缓存目录不阻断，但也不必深入扫描（里面的 .pyc 不算垃圾）
+                dirnames.remove(d)
         for f in filenames:
             p = os.path.join(dirpath, f)
             if in_whitelist(p):

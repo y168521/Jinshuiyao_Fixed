@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-04 03:52:57",
+  "updated": "2026-12-06 12:55:26",
   "rule": {
     "min_eval_periods": 50,
     "min_retire_periods": 100,
@@ -21,15 +21,15 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "七乐彩|智能融合": {
-      "periods": 6,
+      "periods": 7,
       "high_tier": 0,
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "七乐彩|默认方案": {
       "periods": 59,
@@ -37,7 +37,7 @@
       "status": "active",
       "reason": "出现过高档奖（1 次），继续观察",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "七星彩|参考方案": {
       "periods": 4,
@@ -45,7 +45,7 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "七星彩|智能融合": {
       "periods": 6,
@@ -53,15 +53,15 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "七星彩|默认方案": {
-      "periods": 52,
+      "periods": 53,
       "high_tier": 0,
       "status": "no_high_tier",
-      "reason": "52 期零高档奖——**不等于无效**：彩票本身极难中（3D 直选 1/1000，该样本量下随机期望往往也就 1 次左右），须与同彩种随机基准对照后才可判定",
+      "reason": "53 期零高档奖——**不等于无效**：彩票本身极难中（3D 直选 1/1000，该样本量下随机期望往往也就 1 次左右），须与同彩种随机基准对照后才可判定",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "双色球|参考方案": {
       "periods": 9,
@@ -69,7 +69,7 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "双色球|智能融合": {
       "periods": 9,
@@ -77,7 +77,7 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "双色球|默认方案": {
       "periods": 57,
@@ -85,7 +85,7 @@
       "status": "active",
       "reason": "出现过高档奖（1 次），继续观察",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "大乐透|参考方案": {
       "periods": 7,
@@ -93,7 +93,7 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "大乐透|智能融合": {
       "periods": 6,
@@ -101,15 +101,15 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "大乐透|默认方案": {
-      "periods": 56,
+      "periods": 57,
       "high_tier": 1,
       "status": "active",
       "reason": "出现过高档奖（1 次），继续观察",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "快乐8|参考方案": {
       "periods": 17,
@@ -117,7 +117,7 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "快乐8|智能融合": {
       "periods": 18,
@@ -125,23 +125,23 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "快乐8|默认方案": {
-      "periods": 129,
+      "periods": 131,
       "high_tier": 0,
       "status": "no_high_tier",
-      "reason": "129 期零高档奖——**不等于无效**：彩票本身极难中（3D 直选 1/1000，该样本量下随机期望往往也就 1 次左右），须与同彩种随机基准对照后才可判定",
+      "reason": "131 期零高档奖——**不等于无效**：彩票本身极难中（3D 直选 1/1000，该样本量下随机期望往往也就 1 次左右），须与同彩种随机基准对照后才可判定",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "排列三|参考方案": {
-      "periods": 18,
+      "periods": 20,
       "high_tier": 0,
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "排列三|智能融合": {
       "periods": 18,
@@ -149,7 +149,7 @@
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "排列三|默认方案": {
       "periods": 130,
@@ -157,23 +157,23 @@
       "status": "no_high_tier",
       "reason": "130 期零高档奖——**不等于无效**：彩票本身极难中（3D 直选 1/1000，该样本量下随机期望往往也就 1 次左右），须与同彩种随机基准对照后才可判定",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "福彩3D|参考方案": {
-      "periods": 17,
+      "periods": 18,
       "high_tier": 0,
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "福彩3D|智能融合": {
-      "periods": 19,
+      "periods": 20,
       "high_tier": 0,
       "status": "insufficient",
       "reason": "数据不足（<50 期），不做评价",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     },
     "福彩3D|默认方案": {
       "periods": 128,
@@ -181,7 +181,7 @@
       "status": "no_high_tier",
       "reason": "128 期零高档奖——**不等于无效**：彩票本身极难中（3D 直选 1/1000，该样本量下随机期望往往也就 1 次左右），须与同彩种随机基准对照后才可判定",
       "first_seen": "2026-12-04 02:49:38",
-      "last_updated": "2026-12-04 03:52:57"
+      "last_updated": "2026-12-06 12:55:26"
     }
   }
 }

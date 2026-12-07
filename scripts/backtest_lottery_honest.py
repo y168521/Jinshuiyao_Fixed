@@ -21,6 +21,9 @@ import json
 import time
 import random
 import contextlib
+import logging
+
+logger = logging.getLogger(__name__)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -162,8 +165,8 @@ def honest_backtest(lot, window=WINDOW):
                     if _is_high_tier(rj.get("tier")):
                         _rh += 1
                 rand_high_expect += _rh / RAND_REPS_HIGH
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("[回测] 随机高档奖基准计算失败（该期跳过）: %s", e)
             # 随机基准：同规格随机注单对同一开奖跑 RAND_REPS 次求命中期望
             rh = 0
             for _ in range(RAND_REPS):

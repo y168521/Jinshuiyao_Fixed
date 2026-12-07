@@ -48,8 +48,9 @@ def _kill_pid_soft(pid):
             ctypes.windll.kernel32.TerminateProcess(h, 1)
             ctypes.windll.kernel32.CloseHandle(h)
             return True
-    except Exception:
-        pass
+    except Exception as e:
+        # JS-20261207-01：结束进程失败要留痕（否则"重启了但没生效"无从排查）
+        print("[server] 结束进程 %s 失败: %s" % (pid, e))
     return False
 
 from .config import (
@@ -97,12 +98,13 @@ def _launch_gui_via_explorer(full_path: str) -> bool:
             f.write('\ufeff' + body)
         subprocess.Popen(['explorer.exe', vbs])
         return True
-    except Exception:
+    except Exception as e:
         try:
             if os.path.isfile(vbs):
                 os.remove(vbs)
-        except Exception:
-            pass
+        except OSError as rm_err:
+            print("[server] 清理临时 vbs 失败: %s" % rm_err)
+        print("[server] 通过 explorer 启动 GUI 失败: %s" % e)
         return False
 
 
@@ -165,8 +167,9 @@ def log(msg):
     print(line)
     try:
         _get_logger().info(msg)
-    except Exception:
-        pass
+    except Exception as e:
+        # 已在上一行 print，这里再写 stderr 说明"落盘日志失败"，避免无声降级
+        print("[server] 写日志失败: %s" % e, file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------

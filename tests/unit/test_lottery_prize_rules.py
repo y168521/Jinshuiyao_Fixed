@@ -129,9 +129,19 @@ class TestOfficialPrizeJudge(unittest.TestCase):
         self.assertEqual(tier3["prize"], 5000)
         self.assertEqual(tier3["prize_high_pool"], 6666)
 
-    def test_qlc_one_hit_is_seventh_prize(self):
-        """七乐彩最低奖：中 1 个基本号即七等奖（开奖数据不含特别号，后区恒 0）"""
+    def test_qlc_one_hit_is_lose(self):
+        """官方七乐彩最低奖是 4+0；中 1 个不中奖。
+
+        JS-20261207-01：旧实现「中 1 个即七等奖」造过 286 条假中奖
+        （rules JSON 的 note 有记录），测试却把这个错误当预期，必须纠正。
+        """
         r = judge_prize("七乐彩", "04,06,07,08,12,16,25", "06,11,13,14,15,17,18")
+        self.assertEqual(r["status"], STATUS_LOSE)
+        self.assertFalse(r["is_win"])
+
+    def test_qlc_four_hits_is_seventh_prize(self):
+        """七乐彩最低奖档：4 个基本号（4+0）= 七等奖。"""
+        r = judge_prize("七乐彩", "04,06,07,08,12,16,25", "06,07,08,12,20,21,22")
         self.assertEqual(r["tier"], "七等奖")
 
     def test_3d_straight(self):
@@ -174,11 +184,13 @@ class TestOfficialPrizeJudge(unittest.TestCase):
         self.assertEqual(r["status"], STATUS_LOSE)
         self.assertFalse(r["is_win"])
 
-    def test_keno_complex_bet_not_applicable(self):
+    def test_keno_complex_bet_judged_by_best_ticket(self):
+        """JS-20261203-22：快乐8复式按「最佳一注」判档——11 码全中必含一注选十中十。"""
         pred = ",".join("%02d" % i for i in range(1, 12))  # 11 码复式
         act = ",".join("%02d" % i for i in range(1, 21))
         r = judge_prize("快乐8", pred, act)
-        self.assertEqual(r["status"], STATUS_NOT_APPLICABLE)
+        self.assertEqual(r["tier"], "选十中十")
+        self.assertTrue(r["is_win"])
 
     def test_qxc_consecutive(self):
         r = judge_prize("七星彩", "01,07,01,07,05,08,07", "01,07,01,07,05,08,07")

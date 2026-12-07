@@ -511,8 +511,9 @@ class PredictionService:
                                 from utils.skeptic_audit import format_challenges
                                 for line in format_challenges(lot, budget, self.brain.history):
                                     self.log(line)
-                            except Exception:
-                                pass  # 质检失败不影响生成（反方只说话，不拦路）
+                            except Exception as e:
+                                # 质检失败不影响生成（反方只说话，不拦路），但要看得到
+                                logger.warning("[%s] 反方质检失败(不影响生成): %s", lot, e)
                 except Exception as e:
                     # JS-20260921-03：策略权重失败 → 沿用默认权重（策略漂移不被察觉）
                     logger.debug("[%s] 大脑策略权重读取失败(降级默认权重): %s", lot, e)

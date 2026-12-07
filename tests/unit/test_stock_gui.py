@@ -12,6 +12,18 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch, PropertyMock
 
+# JS-20261207-01：先把真 tkinter 的「原对象」按住，恢复时原样放回。
+# 原实现是 pop 掉再 importlib.import_module —— 会造出「第二个 tkinter 模块」，
+# 它和 gui/main_window 早先捕获的类对象不是同一个 ⇒ isinstance 永远 False。
+# 症状：单跑绿、全量红（test_z_model_board 认不出自己刚建的 Toplevel）。
+_REAL_TK = _REAL_TTK = _REAL_MB = None
+try:
+    import tkinter as _REAL_TK
+    import tkinter.ttk as _REAL_TTK
+    import tkinter.messagebox as _REAL_MB
+except Exception:
+    _REAL_TK = _REAL_TTK = _REAL_MB = None
+
 # 在导入任何其他模块之前，先把tkinter和matplotlib注入sys.modules
 # 注意：Python 3.8 中 tkinter 可能已存在于 sys.modules，必须用 = 强制覆盖
 class _MockWidget:
@@ -128,16 +140,14 @@ from domains.stock.stock_gui import (
 # 假 tkinter —— 此刻把真 tkinter 放回去，两边互不影响。matplotlib 本机确实没有、
 # 仍需保留 mock，故不动。
 def _restore_real_tkinter():
-    import importlib
-    for _name in ("tkinter.messagebox", "tkinter.ttk", "tkinter"):
-        sys.modules.pop(_name, None)
-    try:
-        sys.modules["tkinter"] = importlib.import_module("tkinter")
-        import tkinter.ttk as _ttk_mod
-        sys.modules["tkinter.ttk"] = _ttk_mod
-        import tkinter.messagebox as _msg_mod
-        sys.modules["tkinter.messagebox"] = _msg_mod
-    except Exception:
+    # JS-20261207-01：放回「原对象」，不要再 import 一次（会造成双模块身份分裂）。
+    if _REAL_TK is not None:
+        sys.modules["tkinter"] = _REAL_TK
+        if _REAL_TTK is not None:
+            sys.modules["tkinter.ttk"] = _REAL_TTK
+        if _REAL_MB is not None:
+            sys.modules["tkinter.messagebox"] = _REAL_MB
+    else:
         # 真 tkinter 不可用（无 GUI 的 CI）：恢复成 mock，保持本文件可跑
         sys.modules["tkinter"] = _mock_tk
         sys.modules["tkinter.ttk"] = _mock_tk.ttk

@@ -40,8 +40,8 @@
 > 🔴 **自动化拦截（JS-20260924-16 已落地）**：pre-commit hook 第6步会强制检查——若本次提交包含源码/文档改动，但交接中心/总索引/经验箱三者中任意一个没有当日登记，**直接阻断提交**。自动同步脚本同样会在 commit 前预检，缺留痕则跳过本次提交（等下周期）。所以**不写留痕 = 代码提交不进去**。紧急跳过：`SKIP_TRAIL_CHECK=1 git commit`（仅限自动同步自身配置变更等极少数场景）。
 >
 > 🛠️ **多 AI 协作工具链（JS-20260924-13 已落地）**：
-> - **编号分配**：`py -3 tools/next_js_number.py` 输出今天下一个可用 JS 编号（如 `JS-20260924-13`），取号后立即使用，避免撞号。`--dry-run` 查看已用编号。
-> - **安全追加**：写留痕前用 `py -3 tools/safe_append.py --file <文件> --content <内容>`，脚本会先 `git pull --rebase` 拉取最新再追加，减少多 AI 并发覆盖。**留痕三件套只追加不修改已有行**。
+> - **编号分配**：`E:\Python314\python.exe tools/next_js_number.py` 输出今天下一个可用 JS 编号（如 `JS-20260924-13`），取号后立即使用，避免撞号。`--dry-run` 查看已用编号。
+> - **安全追加**：写留痕前用 `E:\Python314\python.exe tools/safe_append.py --file <文件> --content <内容>`，脚本会先 `git pull --rebase` 拉取最新再追加，减少多 AI 并发覆盖。**留痕三件套只追加不修改已有行**。
 > - **日期容错**：留痕检查支持 `2026-09-24` / `2026/9/24` / `9月24日` / `JS-20260924-NN` 等多种日期格式，不会因格式不同误判。
 
 ---
@@ -64,7 +64,7 @@
 2. **读纲**: `模型/金水谣_纲.md` — 五铁律、审查Pipeline
 3. **读契**: `模型/金水谣_契.md` — 编码规范、模块边界
 4. **读录**: `模型/金水谣_录.md` — 接手SOP、质量保障
-5. **跑开工令**: `py -3.14 tools/ops.py --start` — 自动体检 + 显示最近工作
+5. **跑开工令**: `E:\Python314\python.exe tools/ops.py --start` — 自动体检 + 显示最近工作
 6. **读懂议程**: `tools/agenda.md` — 关注点指引
 7. **查总索引**: `模型/工作留痕总索引.md` — 历史变更溯源
 
@@ -109,15 +109,15 @@
 
 **浏览器看板**: `http://localhost:18888/audit-dashboard` — 全中文，无需懂代码/英语
 
-**合规督察**: `py -3.14 tools/compliance.py --out` — 报告自动追加到交接中心
+**合规督察**: `E:\Python314\python.exe tools/compliance.py --out` — 报告自动追加到交接中心
 
 ## 收工强制动作
 
 1. 更新 `AI协作交接中心.md` 已完成的优化表格
 2. 追加 `金水谣数据/log/经验收集箱.md`
-3. 跑 `py -3.14 tools/gate.py --check`（全绿=完成）
+3. 跑 `E:\Python314\python.exe tools/gate.py --check`（全绿=完成）
 4. `工作留痕总索引.md` 登记一条
-5. 跑 `py -3.14 tools/ops.py --close`（自动记录收工 + 今日回放）
+5. 跑 `E:\Python314\python.exe tools/ops.py --close`（自动记录收工 + 今日回放）
 6. `git commit` 入库（pre-commit 自动记录 + 门禁检查）
 
 ## 环境（2026-12-04 校准，本机三套 Python 别再写错）
@@ -171,6 +171,10 @@
 | `engines/lottery_stats.py` | 彩票统计分析引擎：omission_table/trend_classification/number_follow_up 纯计算支撑 4 死链 API（W63补71 / JS-20260812-07，债务-013 复用） |
 | `engines/sync_network.py` | 离线优先同步管理器子模块：NetworkDetector 轻量网络状态检测（JS-20260810-10 拆分） |
 | `engines/sync_queue.py` | 离线优先同步管理器子模块：OfflineQueue 离线请求队列（本地 JSONL 持久化，联网后回放，JS-20260810-10 拆分） |
+| `engines/crowd_avoid.py` | 撞号风险检查：单独组一注 + 极端形态规避（不提高中奖率，只降低分奖风险，JS-20261127-01） |
+| `engines/group6_utils.py` | 排列三/福彩3D 组选六复式展开与校验单一真源（C(n,3) 可断言，替代注释里的空口公式） |
+| `engines/lottery_probability.py` | 大乐透中奖概率数学真源：命中分布/期望/方差/随机性检验，只描述不预测（JS-20261002-14） |
+| `engines/self_iteration.py` | 智能大脑自迭代闭环守卫：感知→推理→决策三段链路失配检测，防空转 |
 
 > ⚠️ 本表是「新增文件强制登记」清单，**不是** core/ 全量模块地图（core/ 拆为 ai/dispatch/infra 三子包，共约 59 个 .py，本表仅登记重点项）。完整模块导航请以 `知识网关索引.md` 或代码搜索为准（JS-20260806-10 校正，2026-09-24 拆包更新路径）。
 > 新增 core/ai、core/dispatch、core/infra、engines 下的 .py 文件后，必须在本表登记（tools/wrapup/checks_infra.py 基线检查会拦）。

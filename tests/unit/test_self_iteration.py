@@ -70,6 +70,32 @@ class TestDigitAdjustmentReuse(_Base):
                              "学习到的偏差 %s 未被决策阶段复用" % k)
 
 
+class TestCumulativeDigitBias(_Base):
+    """JS-20261207-01：样本量必须累计，否则学习通道空转（真缺陷回归）。"""
+
+    def test_bias_learns_after_enough_cumulative_samples(self):
+        brain = _mk_brain(self._tmp)
+        _seed_preds(brain.pred_file, 25, hits=1)
+        brain.history = brain._load_history()
+        actual = [1, 2, 3, 4, 5, 6, 7]
+        for _ in range(25):
+            brain.learn_from_review(
+                "大乐透", [{"nums": "01", "hits": 1}], actual)
+        stat = brain.state["digit_bias_stat"]["大乐透"]["1"]
+        self.assertGreaterEqual(stat[0], 20, "累计样本数没累加（仍是单期计数）")
+        bias = brain.state["digit_bias"]["大乐透"]["1"]
+        self.assertGreater(bias, 1.0,
+                           "命中率显著高于期望，学到的偏差应 >1.0（旧实现会擦回 1.0）")
+
+    def test_single_batch_does_not_move_bias(self):
+        brain = _mk_brain(self._tmp)
+        _seed_preds(brain.pred_file, 25, hits=1)
+        brain.history = brain._load_history()
+        brain.learn_from_review("大乐透", [{"nums": "01", "hits": 1}], [1, 2, 3, 4, 5, 6, 7])
+        # 只有 1 个累计样本 → 只缓慢回归 1.0，不得当规律
+        self.assertLess(abs(brain.state["digit_bias"]["大乐透"]["1"] - 1.0), 0.05)
+
+
 class TestEnsureFresh(_Base):
     def test_ensure_fresh_reloads_history_after_pred_file_change(self):
         brain = _mk_brain(self._tmp)

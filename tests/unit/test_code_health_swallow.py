@@ -82,12 +82,18 @@ class TestNoSwallowWorsened(unittest.TestCase):
 
 
 class TestStockFilesBackToBaseline(unittest.TestCase):
-    """存量文件：回到基线值即可（不新增，也不越权清存量）。"""
+    """存量文件：不得比基线更差；清理存量是允许且鼓励的（"存量按年收敛"）。
+
+    JS-20261207-01：原断言是 assertEqual（必须恰好等于 8），等于**禁止清理
+    存量**，与本文档开头"存量按年收敛"自相矛盾。改为 <=：只禁止新增。
+    """
 
     def test_swallow_equals_baseline(self):
         for rel, expected in BASELINE_SWALLOW.items():
-            self.assertEqual(_swallow_of(rel), expected,
-                             "%s 的静默吞异常数应回到基线 %d" % (rel, expected))
+            actual = _swallow_of(rel)
+            self.assertLessEqual(
+                actual, expected,
+                "%s 的静默吞异常数 %d 超过基线 %d" % (rel, actual, expected))
 
 
 class TestNewFilesZeroSwallow(unittest.TestCase):

@@ -90,8 +90,11 @@ def test_draw_and_prize_are_integrated_not_duplicated():
     assert "def _on_draw_select_for_prize" in src
     assert "self.draw_tree.bind('<<TreeviewSelect>>', self._on_draw_select_for_prize)" in src
     # 结果区不许再把开奖号码显示一遍（左表已有）
+    # JS-20261207-01：JS-20261203-30 已把奖级搬进表格、结果区清空；
+    # 原断言绑死一句文案 "startswith(奖级对照)"，实现一改就假红。改为验意图：
     query = src[src.index("def _pq_query"):src.index("def _pq_judge")]
-    assert "startswith(\"奖级对照\")" in query, "结果只显示奖级对照，不重复号码"
+    assert "_pq_fill_tiers(rules, lot)" in query, "奖级对照必须写入表格（唯一呈现处）"
+    assert 'text=""' in query, "结果区必须清空，不再重复显示开奖号码/奖级"
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

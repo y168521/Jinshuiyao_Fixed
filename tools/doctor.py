@@ -335,8 +335,8 @@ def check_files(report):
         ("config.py", "全局配置"),
         (os.path.join("server", "__init__.py"), "服务器包"),
         (os.path.join("server", "router.py"), "路由"),
-        (os.path.join("core", "ai_service.py"), "AI服务"),
-        (os.path.join("core", "scheduler.py"), "定时调度"),
+        (os.path.join("core", "ai", "ai_service.py"), "AI服务"),
+        (os.path.join("core", "infra", "scheduler.py"), "定时调度"),
         (os.path.join("utils", "safe_json.py"), "安全JSON"),
         (os.path.join("config", "logging_config.py"), "日志配置"),
         # 以下为"已知删除/可选"，不再计入缺失（避免恒定假红）：

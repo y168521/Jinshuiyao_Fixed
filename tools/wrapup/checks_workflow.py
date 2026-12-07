@@ -138,10 +138,25 @@ def _extract_today_trace_entries(text, today_str):
 
 
 def _is_js_in_table(text, js_id):
-    """检查某个JS编号是否在表格行中（格式：| JS-XXXXXXX-XX |）"""
-    # 匹配表格行：| JS-20260722-01 | ... |
+    """检查某个JS编号是否在**主汇总表**行中（表头须含 关键改动/验证/成熟度）。
+
+    JS-20261207-01：原实现只匹配 `| JS-xxx |` 任意表格行，于是「在别的表里
+    提一句编号」也会被当成主表覆盖，5 个必填字段里 3 个直接免检（假绿）。
+    现在要求该行属于主汇总表（沿行向上找到的表头必须含这三列）。
+    """
     pattern = rf"\|\s*{re.escape(js_id)}\s*\|"
-    return bool(re.search(pattern, text))
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        if not re.search(pattern, line):
+            continue
+        # 向上找最近的表头行
+        for j in range(idx - 1, max(-1, idx - 80), -1):
+            head = lines[j].strip()
+            if not head.startswith("|"):
+                break
+            if "编号" in head and "验证" in head and "成熟度" in head:
+                return True
+    return False
 
 
 def _check_trace_supplement_block(text, js_id):
@@ -211,10 +226,14 @@ def _check_trace_supplement_block(text, js_id):
 
 
 def _extract_js_entry_block(text, js_id):
-    """提取含某 JS 编号的整段（### 标题行 + 直到下一个 ###/## 标题前的内容）。
+    """提取含某 JS 编号的整段（标题行 + 直到下一个条目/标题前的内容）。
 
-    兼容项目 §二 模板格式：条目以 `### JS-YYYYMMDD-NN | ...` 标题开头，
-    其下用 `- **改动文件**：` 等要点子弹记录字段；成熟度常置于标题末管道值。
+    兼容两种真实格式：
+      1. `### JS-YYYYMMDD-NN | ...` 标题 + 其下要点；
+      2. 本项目总索引实际使用的 `- 编号：JS-YYYYMMDD-NN` 子弹块（直到下一条
+         「- 编号：」）。
+    JS-20261207-01：原实现只认 ### 标题，而总索引 1200+ 条全是第 2 种格式
+    ⇒ 明细块的字段永远抽不到，检查对真实条目恒红/恒空。
     """
     lines = text.splitlines()
     start = None
@@ -223,10 +242,17 @@ def _extract_js_entry_block(text, js_id):
             start = i
             break
     if start is None:
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("- 编号") and js_id in line:
+                start = i
+                break
+    if start is None:
         return ""
     block = [lines[start]]  # 含标题行（末管道含成熟度）
     for line in lines[start + 1:]:
         if line.startswith("###") or line.startswith("##"):
+            break
+        if line.lstrip().startswith("- 编号"):
             break
         block.append(line)
     return "\n".join(block)

@@ -448,13 +448,19 @@ class SmartBrain:
         # 优先复用复盘学到的精确偏差（基于真实开奖号，跨实例可见且最准）
         persisted = self.state.get("digit_bias", {}).get(lot)
         if persisted and len(lot_reviews) >= 20:
-            # JS-20261203-17：旧数据可能已被小样本噪声推到 0.5/1.5 两端，
-            # 读取时先向 1.0 收缩一半，再叠加冷号奖励——避免噪声继续放大。
-            adjustments = {d: 1.0 + (float(persisted.get(str(d), 1.0)) - 1.0) * 0.5
-                           for d in all_digits}
+            # JS-20261207-01：不再对持久偏差打五折。写侧已用累计样本+窄夹取
+            # (0.85~1.15) 控噪，再打五折等于学习成果到决策只剩一半，属双重惩罚。
+            # 冷号奖励只作用于"没有学习信号"的号，避免把两条信号混在一格里。
+            adjustments = {d: float(persisted.get(str(d), 1.0)) for d in all_digits}
             cold_bonus = self._get_cold_breakthrough(lot, all_digits)
+            lot_stat = self.state.get("digit_bias_stat", {}).get(lot, {})
             for d, bonus in cold_bonus.items():
-                adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
+                # 只给"还没有学习样本、偏差仍是 1.0"的号加冷号奖励；
+                # 已有学习信号的号不能被冷号奖励覆盖/混淆（两条信号分开计量）。
+                if lot_stat.get(str(d)):
+                    continue
+                if abs(adjustments.get(d, 1.0) - 1.0) < 1e-9:
+                    adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
             logger.info("[%s] 号码修正(复用学习偏差): 升权TOP3=%s, 降权TOP3=%s",
                         lot,
                         sorted(adjustments.items(), key=lambda x: -x[1])[:3],
@@ -669,6 +675,11 @@ class SmartBrain:
 
         # 记录偏差
         lot_bias = self.state.setdefault("digit_bias", {}).setdefault(lot, {})
+        # JS-20261207-01：样本量必须用**累计**，不能用"本次这一批里同号出现几次"。
+        # 旧口径 pred 是单期计数（大乐透单期最多 10 次），门槛 pred>=10 几乎不可达，
+        # 于是每期都走"旧值×0.9+1.0×0.1"，把学到的偏差一路擦回 1.0——实测大乐透
+        # 28 个 key、快乐8 68 个 key 全部 1.000，整条学习通道空转。
+        lot_stat = self.state.setdefault("digit_bias_stat", {}).setdefault(lot, {})
         for d in set(list(pred_all_digits.keys()) + list(actual_nums)):
             pred = pred_all_digits.get(d, 0)
             hit = pred_hit_digits.get(d, 0)
@@ -677,8 +688,12 @@ class SmartBrain:
             # 偏差 = 预测命中率 vs 是否中奖
             # 用滑动平均更新
             old_bias = float(lot_bias.get(str(d), 1.0))
-            if pred > 0:
-                actual_rate = hit / pred
+            _prev = lot_stat.get(str(d)) or [0, 0]
+            _total_pred = int(_prev[0]) + pred
+            _total_hit = int(_prev[1]) + hit
+            lot_stat[str(d)] = [_total_pred, _total_hit]
+            if _total_pred > 0:
+                actual_rate = _total_hit / _total_pred
             else:
                 actual_rate = 0.5  # 没预测过
 
@@ -702,12 +717,12 @@ class SmartBrain:
             # 命中率 40% 看着"高于期望 18%"，其实全是小样本噪声，却会把 bias 顶到
             # 1.5 / 压到 0.5 两端——实测双色球 13 个号顶格 1.5、5 个压到 0.5，
             # 等于用随机噪声系统性偏向某几个号（1~6 号全 1.5、7~11 号全 0.5）。
-            # 样本 < 10 只缓慢回归 1.0；夹取范围也收窄，不让它极化。
-            if pred >= 10:
+            # 样本 < 20（累计）只缓慢回归 1.0；夹取范围收窄，不让它极化。
+            if _total_pred >= 20:
                 new_bias = old_bias * 0.8 + (actual_rate / max(0.01, expected)) * 0.2
             else:
                 new_bias = old_bias * 0.9 + 1.0 * 0.1
-            new_bias = max(0.75, min(1.35, new_bias))
+            new_bias = max(0.85, min(1.15, new_bias))
 
             lot_bias[str(d)] = round(new_bias, 3)
 

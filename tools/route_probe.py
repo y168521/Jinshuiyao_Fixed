@@ -66,10 +66,11 @@ def _lottery_with_data():
             try:
                 if len(Data.load(cand)) > 30:
                     return cand
-            except Exception:
+            except Exception as e:
+                print("[探路] %s 历史数据读取失败: %s" % (cand, e))
                 continue
-    except Exception:
-        pass
+    except Exception as e:
+        print("[探路] 无法导入/读取彩票数据: %s" % e)
     return None
 
 
@@ -544,15 +545,22 @@ def _print_table(payload):
 
 def main():
     import argparse
+    # JS-20261207-01：Windows 控制台默认 GBK，打印 ✓/✕ 会抛 UnicodeEncodeError。
+    # 必须在打印前兜住编码，否则整支探路器在「写 JSON 之前」就崩了，
+    # /api/chain-map 随之 500（本函数原顺序：先打印、后导出）。
+    # 不用 try/except pass——那是项目明令禁止的静默吞异常。
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="金水谣智能探路引擎")
     ap.add_argument("--json", metavar="PATH", help="把探路结果导出 JSON(仍打印终端表格)")
     args = ap.parse_args()
     payload = run_probe()
-    _print_table(payload)
+    # JS-20261207-01：先导出、后打印。打印失败也不能弄丢结果。
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
         print(f"\n已导出地图 JSON → {args.json}")
+    _print_table(payload)
     sys.exit(0 if payload["summary"]["broken"] == 0 else 1)
 
 
