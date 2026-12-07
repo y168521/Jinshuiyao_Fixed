@@ -17,7 +17,7 @@
 
 ## 系统要求
 
-- **Python**：3.14（项目使用 `%LOCALAPPDATA%\Jinshuiyao\venv` 独立 venv，首次启动自动创建）
+- **Python**：3.14（项目 venv 在 `E:\Project_Env\jinshuiyao_env`；缺失时启动器 `ensure_runtime()` 会在 `%LOCALAPPDATA%\Jinshuiyao\venv` 自动建）
 - **操作系统**：Windows（主要）、macOS/Linux（部分功能受限）
 - **内存**：4GB+
 - **网络**：在线模式需要网络（调用 DeepSeek API），离线模式无需网络
@@ -75,14 +75,16 @@ set TIANSHU_PRELOAD=1 && python launch_jinshuiyao.py
 ### 5. 运行测试
 
 ```bash
-# 必须使用项目 venv（否则依赖不全）
-%LOCALAPPDATA%\Jinshuiyao\venv\Scripts\python.exe -m pytest tests/ -q
+# 必须使用项目 venv 或本机 Python 3.14（否则依赖不全）
+E:\Project_Env\jinshuiyao_env\Scripts\python.exe -m pytest tests/ -q
+# 或
+E:\Python314\python.exe -m pytest tests/ -q
 
 # 或通过工具脚本
 python tools/run_tests.py
 ```
 
-测试规模约 900 项（以实际 pytest 输出为准），覆盖单元/集成/子系统隔离。
+测试规模约 2480 项（以实际 pytest 输出为准），覆盖单元/集成/子系统隔离。
 
 ## 目录结构
 

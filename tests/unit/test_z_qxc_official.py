@@ -95,6 +95,43 @@ def test_split_digits_keeps_two_digit_numbers():
     assert _split_digits("696225+06") == [6, 9, 6, 2, 2, 5, 6]  # 七星彩连写+特别号
 
 
+def test_split_digits_keeps_last_primary_number_before_plus():
+    """'29+16' 不能整段丢掉，否则每次开奖都漏掉最后一个主区号（JS-20261207-04）。
+
+    旧实现逗号分支用 `part.isdigit()` 判断，'29+16' 为 False 被跳过 →
+    双色球 29、大乐透 25、七乐彩 30 从未被算作命中，命中率系统性偏低。
+    """
+    from engines.smart_brain import _split_digits
+    assert _split_digits("05,11,21,23,24,29+16") == [5, 11, 21, 23, 24, 29]
+    assert _split_digits("04,11,12,13,25+04,08") == [4, 11, 12, 13, 25]
+    assert _split_digits("02,05,15,17,23,25,30+16") == [2, 5, 15, 17, 23, 25, 30]
+    assert _split_digits("00,01,00,08,02,02,03+01") == [0, 1, 0, 8, 2, 2, 3]
+
+
+def test_split_zone_digits_excludes_secondary_zone():
+    """蓝球/后区/特别号不能混进主区号码级统计（JS-20261207-04）。"""
+    from engines.smart_brain import _split_zone_digits
+    # 双色球：蓝球 16 与红球池 1~33 重叠，不能算红球命中
+    assert _split_zone_digits("05,11,21,23,24,29+16", "双色球") == [5, 11, 21, 23, 24, 29]
+    # 大乐透：后区 04,08 不能算前区命中
+    assert _split_zone_digits("01,06,15,26,31+05,12", "大乐透") == [1, 6, 15, 26, 31]
+    # 非分区彩种不受影响
+    assert _split_zone_digits("02,02,00", "福彩3D") == [2, 2, 0]
+
+
+def test_expected_hit_rate_positional_lotteries():
+    """逐位开奖不能用 pick_size/pool_size，否则偏差被系统性压低（JS-20261207-04）。"""
+    from engines.smart_brain import _expected_hit_rate
+    # 七星彩 7 位 0~9：某个数字至少出现一次 ≈ 1-(9/10)^7 ≈ 0.522
+    qxc = _expected_hit_rate("七星彩", 10, 7)
+    assert abs(qxc - (1 - 0.9 ** 7)) < 1e-9
+    assert qxc < 0.6, "用 7/10=0.7 会把所有偏差压到 0.75、再被下限夹平"
+    # 3D/排列三 3 位 0~9 ≈ 0.271
+    assert abs(_expected_hit_rate("福彩3D", 10, 3) - (1 - 0.9 ** 3)) < 1e-9
+    # 组合型照旧：双色球 6/33
+    assert abs(_expected_hit_rate("双色球", 33, 6) - 6 / 33) < 1e-9
+
+
 def test_qxc_random_expectation_is_position_based():
     """七星彩按位随机期望 = 6×1/10 + 1/15 ≈ 0.67（JS-20261203-15）。"""
     from engines.prediction_service import _PLAY_EXPECTED

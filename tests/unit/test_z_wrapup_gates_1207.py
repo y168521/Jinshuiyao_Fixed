@@ -92,7 +92,8 @@ def test_mindmap_ids_ignore_model_names(tmp_path):
     trace = tmp_path / "trace.md"
     trace.write_text(
         "| JS-1 | 用了 GLM-4-32B-0414 和 GLM-Z1-9B 两个模型 |\n"
-        "| JS-2 | M-架构-001 对应节点存在 |\n",
+        "| JS-2 | M-架构-001 对应节点存在 |\n"
+        "| JS-3 | 叙述句：M-编号检查把模型名（GLM-4-32B-0414）当编号，已修 |\n",
         encoding="utf-8")
     with patch.object(checks_quality, "TRACE_FILE", str(trace)):
         base._results.clear()

@@ -27,6 +27,14 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# JS-20261207-04：单号学习的最小累计样本量。写侧、读侧、重算侧必须用同一把尺子，
+# 否则会出现"写侧控噪、读侧照用老噪声"的半修状态（实测双色球 32 个号非 1.0）。
+_MIN_LEARN_SAMPLES = 20
+
+# 偏差收缩强度：n/(n+K)。K 越大越保守。取 200 是因为组合型彩票单号中位样本
+# 只有 50~100，K=200 时 50 个样本只信 20%，不会把噪声当规律。
+_SHRINK_K = 200.0
+
 
 def _dynamic_enabled():
     """灵动升级总开关；config 缺失或异常时默认关闭，保持旧行为不添乱。"""
@@ -62,6 +70,17 @@ def _split_digits(nums_str):
         out = []
         for part in s.split(','):
             part = part.strip()
+            # JS-20261207-04：'29+16' 这种「主区号+特别号」不能整段丢掉。
+            # 旧实现 `part.isdigit()` 对 '29+16' 为 False 直接跳过，导致双色球/
+            # 大乐透/七乐彩**每次开奖都漏掉最后一个主区号**（实测双色球 29、
+            # 大乐透 25 从未被算作命中）。
+            # '+' 是主区/副区的分隔符：取 '+' 前的主区号，'+' 之后（含后续
+            # 逗号项，如 '25+04,08' 的 08）都属于副区，一律不计入主区统计。
+            if '+' in part:
+                main = part.split('+', 1)[0].strip()
+                if main.isdigit():
+                    out.append(int(main))
+                break
             if part.isdigit():
                 out.append(int(part))
         return out
@@ -72,6 +91,34 @@ def _split_digits(nums_str):
             out.append(int(back.strip()))
         return out
     return [int(ch) for ch in s if ch.isdigit()]
+
+
+# 主区号码池彩种：'+' 之后是另一套号码区（蓝球/后区/特别号），不能混进主区
+# 号码级统计，否则等于给另一套池子的小号系统性加分（双色球蓝球 1~16 与红球
+# 1~33 重叠、大乐透后区 1~12 与前区 1~35 重叠）。
+_ZONE_LOTS = ("双色球", "大乐透", "七乐彩")
+
+
+def _split_zone_digits(nums_str, lot):
+    """只取主区号码；有 '+' 分区的彩种先截断，再做稳健拆号。"""
+    s = str(nums_str or "")
+    if lot in _ZONE_LOTS:
+        s = s.split('+', 1)[0]
+    return _split_digits(s)
+
+
+def _expected_hit_rate(lot, pool_size, pick_size):
+    """单个号码在开奖中出现的真实概率。
+
+    JS-20261207-04：有放回逐位开奖（3D/排列三/七星彩）不能用
+    pick_size/pool_size——七星彩 7 位每位 0~9，某个数字至少出现一次的概率是
+    1-(9/10)^7≈0.522，而 7/10=0.7 会把所有偏差压到 0.75、再被 0.85 下限夹平，
+    整类学习等于失效。这里按开奖方式分开算，写侧/重算侧共用同一把尺子。
+    """
+    positional = {"福彩3D": 3, "排列三": 3, "七星彩": 7}
+    if lot in positional:
+        return 1.0 - (9.0 / 10.0) ** positional[lot]
+    return min(1.0, pick_size / max(1, pool_size))
 
 class SmartBrain:
     """智能大脑 - 越跑越稳的自适应预测引擎"""
@@ -451,21 +498,27 @@ class SmartBrain:
             # JS-20261207-01：不再对持久偏差打五折。写侧已用累计样本+窄夹取
             # (0.85~1.15) 控噪，再打五折等于学习成果到决策只剩一半，属双重惩罚。
             # 冷号奖励只作用于"没有学习信号"的号，避免把两条信号混在一格里。
-            adjustments = {d: float(persisted.get(str(d), 1.0)) for d in all_digits}
-            cold_bonus = self._get_cold_breakthrough(lot, all_digits)
+            # JS-20261207-04：读侧必须和写侧用同一把尺子——**单号**累计预测
+            # ≥ _MIN_LEARN_SAMPLES 才允许套用学习偏差。旧实现只看"本彩种复盘
+            # ≥20 条"，于是老代码留下的噪声偏差（双色球实测 32 个号非 1.0、
+            # 5 个顶格 1.15）照样进选号，等于"样本不足不许当规律"只写了一半。
             lot_stat = self.state.get("digit_bias_stat", {}).get(lot, {})
+            adjustments = {}
+            learned_digits = set()
+            for d in all_digits:
+                _st = lot_stat.get(str(d)) or [0, 0]
+                if int(_st[0]) >= _MIN_LEARN_SAMPLES:
+                    learned_digits.add(d)
+                    adjustments[d] = float(persisted.get(str(d), 1.0))
+                else:
+                    adjustments[d] = 1.0
+            cold_bonus = self._get_cold_breakthrough(lot, all_digits)
             for d, bonus in cold_bonus.items():
-                # 只给"还没有学习样本、偏差仍是 1.0"的号加冷号奖励；
-                # 已有学习信号的号不能被冷号奖励覆盖/混淆（两条信号分开计量）。
-                # ⚠️ 判据必须是「累计预测数 > 0」，不能只看 key 是否存在：
-                # _update_digit_bias 会给每个开奖号写 [0, 0]（预测 0 次也建条目），
-                # 用 `if lot_stat.get(...)` 会把 [0,0] 当成"有样本"，冷号奖励
-                # 等于被永久跳过（实测修完第一版就是这样，冷号信号全灭）。
-                _prev_stat = lot_stat.get(str(d)) or [0, 0]
-                if int(_prev_stat[0]) > 0:
+                # 只给"还没有足够学习样本"的号加冷号奖励；已有学习信号的号
+                # 不能被冷号奖励覆盖/混淆（两条信号分开计量）。
+                if d in learned_digits:
                     continue
-                if abs(adjustments.get(d, 1.0) - 1.0) < 1e-9:
-                    adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
+                adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
             logger.info("[%s] 号码修正(复用学习偏差): 升权TOP3=%s, 降权TOP3=%s",
                         lot,
                         sorted(adjustments.items(), key=lambda x: -x[1])[:3],
@@ -480,7 +533,7 @@ class SmartBrain:
         digit_hit_count = defaultdict(int)    # 真实命中次数
 
         for p in lot_reviews:
-            pred_digits = set(d for d in _split_digits(p.get('nums', '')) if rmin <= d <= rmax)
+            pred_digits = set(d for d in _split_zone_digits(p.get('nums', ''), lot) if rmin <= d <= rmax)
             for d in pred_digits:
                 digit_pred_count[d] += 1
 
@@ -488,7 +541,7 @@ class SmartBrain:
             # 只有真正开出的号码才算命中；连写在首位的号没开出就不该被升权。
             actual = p.get('actual')
             if actual:
-                actual_digits = set(d for d in _split_digits(actual) if rmin <= d <= rmax)
+                actual_digits = set(d for d in _split_zone_digits(actual, lot) if rmin <= d <= rmax)
                 for d in pred_digits & actual_digits:
                     digit_hit_count[d] += 1
             elif _dynamic_enabled():
@@ -497,22 +550,27 @@ class SmartBrain:
 
         # 计算偏差
         adjustments = {}
+        learned_digits = set()
         for d in all_digits:
             pred_count = digit_pred_count.get(d, 0)
             hit_count = digit_hit_count.get(d, 0)
 
             # JS-20261203-17：样本不足一律不调。某号只被预测几次时的命中率
             # （如 2/5=40%）全是噪声，却会把权重顶到 1.5，造成系统性偏向。
-            if pred_count < 10:
+            # JS-20261207-04：阈值统一到 _MIN_LEARN_SAMPLES（原来这里是 10、
+            # 写侧是 20，同一件事两把尺子）。
+            if pred_count < _MIN_LEARN_SAMPLES:
                 adjustments[d] = 1.0
                 continue
+            learned_digits.add(d)
             hit_rate = hit_count / pred_count
             # JS-20261203-17：单号被开出的真实概率 = 每期选出的号数 / 号码池大小。
             # 原来写死 3（或 3/池），对 3D 是 0.25（实际 3/10=0.3）、对双色球是 3/33
             # （实际 6/33），基准偏低 → bias 系统性偏高（实测 3D 全部 10 个号都 >1.0）。
             pick_sizes = {"福彩3D": 3, "排列三": 3, "双色球": 6, "大乐透": 5,
                           "七乐彩": 7, "快乐8": 20, "七星彩": 7}
-            expected_rate = pick_sizes.get(lot, 3) / max(1, (rmax - rmin + 1))
+            expected_rate = _expected_hit_rate(
+                lot, rmax - rmin + 1, pick_sizes.get(lot, 3))
             if expected_rate == 0:
                 expected_rate = 0.05
             bias = hit_rate / max(0.01, expected_rate)
@@ -523,13 +581,18 @@ class SmartBrain:
             adj = 1.0 + (bias - 1.0) * 0.35
             adjustments[d] = max(0.8, min(1.25, adj))
 
-        # 冷号突破修正：遗漏很久的号码额外加权
+        # 冷号突破修正：只给"没有足够学习样本"的号加权，避免两条信号叠加
         cold_bonus = self._get_cold_breakthrough(lot, all_digits)
         for d, bonus in cold_bonus.items():
+            if d in learned_digits:
+                continue
             adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
 
-        # 缓存
+        # 缓存；同时写 digit_bias_stat，供下次读侧按单号样本量过滤
         self.state.setdefault("digit_bias", {})[lot] = {str(k): round(v, 3) for k, v in adjustments.items()}
+        stat = self.state.setdefault("digit_bias_stat", {}).setdefault(lot, {})
+        for d in all_digits:
+            stat[str(d)] = [digit_pred_count.get(d, 0), digit_hit_count.get(d, 0)]
 
         logger.info("[%s] 号码修正: 升权TOP3=%s, 降权TOP3=%s",
                     lot,
@@ -562,7 +625,7 @@ class SmartBrain:
             actual = p.get('actual')
             if not actual:
                 continue
-            for d in set(_split_digits(actual)):
+            for d in set(_split_zone_digits(actual, lot)):
                 if d in all_digits:
                     last_seen[d] = idx  # 最近一次出现的位置
 
@@ -608,7 +671,7 @@ class SmartBrain:
             done = 0
             for p in pending:
                 lot = p.get('lot', '')
-                actual = _split_digits(p.get('actual', ''))
+                actual = _split_zone_digits(p.get('actual', ''), lot)
                 if not actual:
                     continue
                 self._update_digit_bias(lot, [p], actual)
@@ -622,6 +685,44 @@ class SmartBrain:
             self._state_loaded_at = self._mtime(self.STATE_FILE)
             logger.info("欠账补学完成：消化 %d 条，计数对齐 %d", done, total)
             return {"lag": 0, "learned": done, "skipped": False, "reason": "补学完成"}
+
+    def rebuild_digit_bias(self, save=True):
+        """按当前公式从历史复盘重建号码偏差（口径变更/脏数据修复专用）。
+
+        为什么需要它：`digit_bias_stat` 是后加的字段，历史学习成果没有样本计数，
+        读侧无法判断"这条偏差可不可信"。而 `_split_digits` 又修过两次（两位数
+        被拆成个位、'+' 主区号被漏掉），旧偏差是用错口径算出来的。唯一可靠的
+        做法是从历史复盘按当前公式重放一遍，让偏差和样本计数同源。
+
+        Args:
+            save: 是否落盘（False 用于预览）。
+
+        Returns:
+            dict: {"replayed": 重放条数, "lots": {彩种: 条数}}
+        """
+        with self._state_lock:
+            self.refresh_history()
+            self.state["digit_bias"] = {}
+            self.state["digit_bias_stat"] = {}
+            replayed = 0
+            lots = {}
+            for p in self.history:
+                if not p.get("reviewed"):
+                    continue
+                lot = p.get("lot", "")
+                actual = _split_zone_digits(p.get("actual", ""), lot)
+                if not actual:
+                    continue
+                self._update_digit_bias(lot, [p], actual)
+                replayed += 1
+                lots[lot] = lots.get(lot, 0) + 1
+            self.state["learned_review_count"] = len(self.history)
+            self.state["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if save:
+                self._save_state()
+                self._state_loaded_at = self._mtime(self.STATE_FILE)
+            logger.info("号码偏差重建完成：重放 %d 条，彩种分布 %s", replayed, lots)
+            return {"replayed": replayed, "lots": lots}
 
     # ================================================================
     # 学习更新（复盘后调用）
@@ -672,7 +773,7 @@ class SmartBrain:
 
         for p in predictions:
             nums_str = p.get('nums', '')
-            digits = [d for d in _split_digits(nums_str) if rmin <= d <= rmax]
+            digits = [d for d in _split_zone_digits(nums_str, lot) if rmin <= d <= rmax]
             for d in digits:
                 pred_all_digits[d] += 1
                 if d in actual_set:
@@ -688,19 +789,11 @@ class SmartBrain:
         for d in set(list(pred_all_digits.keys()) + list(actual_nums)):
             pred = pred_all_digits.get(d, 0)
             hit = pred_hit_digits.get(d, 0)
-            was_in_actual = 1 if d in actual_set else 0
 
-            # 偏差 = 预测命中率 vs 是否中奖
-            # 用滑动平均更新
-            old_bias = float(lot_bias.get(str(d), 1.0))
             _prev = lot_stat.get(str(d)) or [0, 0]
             _total_pred = int(_prev[0]) + pred
             _total_hit = int(_prev[1]) + hit
             lot_stat[str(d)] = [_total_pred, _total_hit]
-            if _total_pred > 0:
-                actual_rate = _total_hit / _total_pred
-            else:
-                actual_rate = 0.5  # 没预测过
 
             # 期望中奖率
             rmin, rmax = 0, 9
@@ -716,17 +809,19 @@ class SmartBrain:
 
             pool_size = rmax - rmin + 1
             pick_size = len(actual_nums) if actual_nums else 3
-            expected = min(1.0, pick_size / max(1, pool_size))
+            expected = _expected_hit_rate(lot, pool_size, pick_size)
 
-            # JS-20261203-17：样本不足时不许把噪声当规律。某号只被预测过几次，
-            # 命中率 40% 看着"高于期望 18%"，其实全是小样本噪声，却会把 bias 顶到
-            # 1.5 / 压到 0.5 两端——实测双色球 13 个号顶格 1.5、5 个压到 0.5，
-            # 等于用随机噪声系统性偏向某几个号（1~6 号全 1.5、7~11 号全 0.5）。
-            # 样本 < 20（累计）只缓慢回归 1.0；夹取范围收窄，不让它极化。
-            if _total_pred >= 20:
-                new_bias = old_bias * 0.8 + (actual_rate / max(0.01, expected)) * 0.2
+            # JS-20261207-04：固定学习率（old*0.8+ratio*0.2）在样本很少时也会
+            # 快速追着噪声跑——大乐透每号中位样本仅 52，命中率标准误约 0.05，
+            # 折算成偏差噪声约 ±0.34，远大于 ±15% 的夹取范围，等于把噪声当规律。
+            # 改为「按样本量收缩」：1 + (ratio-1) * n/(n+K)，n 越小越贴近 1.0，
+            # 只有证据足够多才相信实测偏差。公式只用累计计数，重放幂等。
+            if _total_pred <= 0:
+                new_bias = 1.0
             else:
-                new_bias = old_bias * 0.9 + 1.0 * 0.1
+                ratio = (_total_hit / _total_pred) / max(0.01, expected)
+                weight = _total_pred / (_total_pred + _SHRINK_K)
+                new_bias = 1.0 + (ratio - 1.0) * weight
             new_bias = max(0.85, min(1.15, new_bias))
 
             lot_bias[str(d)] = round(new_bias, 3)

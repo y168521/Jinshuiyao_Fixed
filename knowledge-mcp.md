@@ -5,7 +5,7 @@
 ## 服务是什么
 
 - 实现：`tools/knowledge_mcp.py`（纯标准库 stdio JSON-RPC 2.0，零第三方依赖）
-- 运行时：`D:\Project_Env\jinshuiyao_env\Scripts\python.exe`
+- 运行时：`E:\Project_Env\jinshuiyao_env\Scripts\python.exe`（本机实际路径；也可用 `E:\Python314\python.exe`）
 - 工作目录：`C:\Users\Administrator\Nutstore\1\我的坚果云\模型\Jinshuiyao_Fixed`
 - 数据全部本地离线，不联网，不依赖服务器 18888 是否启动
 
@@ -23,7 +23,7 @@
 ### Claude Code
 
 ```
-claude mcp add --scope project jinshuiyao-knowledge -- "D:\Project_Env\jinshuiyao_env\Scripts\python.exe" "C:\Users\Administrator\Nutstore\1\我的坚果云\模型\Jinshuiyao_Fixed\tools\knowledge_mcp.py"
+claude mcp add --scope project jinshuiyao-knowledge -- "E:\Project_Env\jinshuiyao_env\Scripts\python.exe" "C:\Users\Administrator\Nutstore\1\我的坚果云\模型\Jinshuiyao_Fixed\tools\knowledge_mcp.py"
 ```
 
 ### Cursor
@@ -34,7 +34,7 @@ claude mcp add --scope project jinshuiyao-knowledge -- "D:\Project_Env\jinshuiya
 {
   "mcpServers": {
     "jinshuiyao-knowledge": {
-      "command": "D:\\Project_Env\\jinshuiyao_env\\Scripts\\python.exe",
+      "command": "E:\\Project_Env\\jinshuiyao_env\\Scripts\\python.exe",
       "args": ["C:\\Users\\Administrator\\Nutstore\\1\\我的坚果云\\模型\\Jinshuiyao_Fixed\\tools\\knowledge_mcp.py"]
     }
   }
@@ -44,7 +44,7 @@ claude mcp add --scope project jinshuiyao-knowledge -- "D:\Project_Env\jinshuiya
 ### 手动冒烟测试
 
 ```
-echo {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}} | "D:\Project_Env\jinshuiyao_env\Scripts\python.exe" tools\knowledge_mcp.py
+echo {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}} | "E:\Project_Env\jinshuiyao_env\Scripts\python.exe" tools\knowledge_mcp.py
 ```
 
 ## 使用建议
