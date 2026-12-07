@@ -23,7 +23,9 @@ from engines import brain_daily
 
 def _fake_predictions(tmp_path):
     rows = []
-    for i in range(40):
+    # JS-20261207-11：日报加显著性样本门槛(>=60期)，假数据须给够样本，
+    # 否则"正常玩法维持"的验证意图会被"样本不足"新结论挡掉。
+    for i in range(70):
         rows.append({
             "lot": "福彩3D", "period": 2026000 + i, "nums": "04,15,26",
             "type": "单注", "scheme": "默认方案", "hits": 1 if i % 3 else 0,

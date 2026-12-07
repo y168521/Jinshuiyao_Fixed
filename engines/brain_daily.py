@@ -15,6 +15,7 @@
 import io
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -252,6 +253,63 @@ def ensure_daily_brief(lot, arr=None):
 
 
 # ============================================================ 2. AI 复盘总结
+def verdict_for_play(st, play_type="", num_tests=1):
+    """给日报单个玩法判 (效果, 结论) —— JS-20261207-11 加显著性闸门。
+
+    原逻辑 ratio>=1.4 就写"良好/自动加注"，30 期小样本的正常波动也能触发
+    （实测排列三直选 0.53 vs 期望 0.30, ratio 1.77 被误标"良好"）——把噪声
+    当规律。这里改成：均值 vs 理论期望的单样本 t 检验 + 多重比较校正。
+
+    st: {n, avg, exp, ratio, 可选 _values=每期命中列表}
+    num_tests: 本次日报同时评估的玩法总数（Bonferroni 用），调用方传入。
+    返回 (eff, verdict)：只影响显示的标签文字，不写回选号、不动钱。
+    """
+    n = int(st.get("n") or 0)
+    avg = st.get("avg")
+    exp = st.get("exp")
+    ratio = st.get("ratio")
+    if ratio is None or not exp or exp <= 0:
+        return "-", "数据不足"
+
+    # 胆拖是已实测全禁的玩法（JS-20261204 七彩种验证），无论样本多少都停用。
+    if play_type == "胆拖":
+        return ("偏低" if ratio < 1.0 else "正常", "已停用")
+    # 样本太少连方差都估不了：不判。
+    MIN_N = 10
+    if n < MIN_N:
+        return "-", "样本不足·仅供参考"
+
+    # 差的玩法照旧保守停用（安全方向不等显著性）
+    if ratio < 0.6:
+        return "亏损", "已自动停用"
+    # 普通波动（0.6~1.4）：维持原样，不需要显著性检验
+    if ratio < 1.4:
+        return ("正常" if ratio >= 1.0 else "偏弱"), "维持"
+
+    # ===== 只有 ratio>=1.4 想"自动加注"时，才必须过显著性闸门 =====
+    # 单样本检验：样本均值 vs 理论期望。命中是计数，无原始值用泊松近似 var≈exp。
+    vals = st.get("_values")
+    if vals and len(vals) == n:
+        mean = sum(vals) / n
+        var = sum((v - mean) ** 2 for v in vals) / (n - 1) if n > 1 else 0.0
+    else:
+        mean = avg
+        var = exp
+    se = math.sqrt(var / n) if n else 0.0
+    if se <= 0:
+        return "正常", "维持"
+    t_stat = (mean - exp) / se
+    # Bonferroni 双侧阈值：日报一次评多个玩法，检验越多阈值越高。
+    # 实测排列三直选 n=30 ratio=1.44 时 t=2.30，单检验显著但 35 检验阈值 3.19
+    # → 不显著 = 噪声，正是本项目 significance_gate 抓假规律的核心逻辑。
+    from statistics import NormalDist
+    z_crit = NormalDist().inv_cdf(1 - (0.05 / max(1, num_tests)) / 2)
+    if t_stat >= z_crit:
+        return "良好", "自动加注"
+    # 没过硬闸门：中性词，绝不出现"良好/加注"误导
+    return "偏高", "波动范围·仅供参考"
+
+
 def _stats_by_play(lot=None, window=30):
     """统计 (lot,type) 近N期: {lot: {type: {n, avg, exp, ratio}}}"""
     stats = {}
@@ -351,28 +409,11 @@ def gen_daily_report(date=None):
             lines.append("")
             lines.append("| 玩法 | 近30期 | 平均命中 | 随机期望 | 效果 | 结论 |")
             lines.append("|------|-------|---------|---------|------|------|")
+            # JS-20261207-11：日报总评估数作为 Bonferroni 多重校正的检验数。
+            num_tests = sum(len(v) for v in stats.values())
             for t, st in sorted(stats[lot].items(), key=lambda x: -(x[1]["ratio"] if x[1]["ratio"] is not None else 1)):
                 ratio = st["ratio"]
-                if ratio is None:
-                    eff = "-"
-                elif ratio >= 1.4:
-                    eff = "良好"
-                elif ratio >= 1.0:
-                    eff = "正常"
-                elif ratio >= 0.6:
-                    eff = "偏弱"
-                else:
-                    eff = "亏损"
-                if ratio is None:
-                    verdict = "数据不足"
-                elif ratio < 0.6:
-                    verdict = "已自动停用" if t != "胆拖" else "已停用"
-                elif ratio >= 1.4:
-                    verdict = "自动加注"
-                elif t == "胆拖":
-                    verdict = "已停用"
-                else:
-                    verdict = "维持"
+                eff, verdict = verdict_for_play(st, t, num_tests=num_tests)
                 exp_txt = "%.2f" % st["exp"] if st["exp"] else "-"
                 ratio_txt = "%.0f%%" % (ratio * 100) if ratio is not None else "-"
                 lines.append("| %s | %d | %.2f | %s | %s | %s |" % (t, st["n"], st["avg"], exp_txt, eff, verdict))
