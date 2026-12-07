@@ -468,22 +468,25 @@ class Fetcher:
             except Exception as e:
                 logger.debug("_parse_500_qxc: 单条解析失败跳过: %s", e)
                 continue
-            # 找td中包含的长数字串（彩票号码拼接串，如26545672）
-            # 七星彩号码是7位拼接：前6位每位0-9，第7位可能0-14（占1-2位），总共7-8位数字
-            num_match = re.search(r'<td[^>]*>\s*(\d{7,8})\s*</td>', row)
-            if not num_match:
-                continue
-            nums_raw = num_match.group(1)
-            # 拆分号码：7位=每位0-9，8位=前7位+额外数字
-            if len(nums_raw) == 7:
-                reds = list(nums_raw[:6])
-                blue = nums_raw[6]
-            elif len(nums_raw) == 8:
-                # 取前7位作为号码（第8位是页面额外列如和值尾数）
-                reds = list(nums_raw[:6])
-                blue = nums_raw[6]
+            # JS-20261207-14：500.com 七星彩号码 td 是"3 0 6 2 0 1 1"（每位带空格），
+            # 旧正则 `<td>(\d{7,8})</td>` 匹配不到带空格的号，反而匹配到后面的销售额
+            # 8位纯数字（如 13184950）→ 拆成 1,3,1,8,4,9+5 假号，污染复盘/大脑学习。
+            # 修法：先用 td 内"7个数字（可空格分隔）"定位号码串，只接受拆出恰好7位；
+            # 8位纯数字（销售额）不再当作号码。兼容旧紧凑格式 3062011。
+            digits = None
+            spaced = re.search(r'<td[^>]*>\s*((?:\d\s+){6}\d)', row)
+            if spaced:
+                digits = re.sub(r'\s+', '', spaced.group(1))
             else:
+                compact = re.search(r'<td[^>]*>\s*(\d{7})(?!\d)', row)
+                if compact:
+                    digits = compact.group(1)
+            if not digits or len(digits) != 7:
                 continue
+            nums_raw = digits
+            # 7位：前6位每位0-9，第7位（特别号）0-9
+            reds = list(nums_raw[:6])
+            blue = nums_raw[6]
             # 前6位必须都是0-9
             if not all(c.isdigit() and 0 <= int(c) <= 9 for c in reds):
                 continue
