@@ -344,26 +344,33 @@ def check_server_import():
 # 检查 10：页面路由完整
 # ---------------------------------------------------------------------------
 def check_page_routes():
-    """检查13个HTML页面全部有路由注册"""
-    guide_dir = os.path.join(BASE_DIR, "jinshuiyao-guide")
-    if not os.path.isdir(guide_dir):
-        _report("页面路由完整", False, "jinshuiyao-guide 目录不存在")
+    """页面路由完整性 —— 复用收工门禁的单一真源，别自己再写一套尺子。
+
+    JS-20261207-06：本函数原来只查 `server/handlers/static.py`，而收工门禁
+    （tools/wrapup/checks_infra.check_page_routes）还查 `server/router.py`。
+    实测 aiclip.html / crowd-ticket.html / review-dashboard.html 三个页面
+    路由在 router.py 里，静态检查表根本没登记——于是冒烟测试天天报红，
+    门禁天天报绿。同一件事两把尺子，必然一个假红一个假绿。
+    现在只留一份实现：直接调用门禁的检查器，把结果搬进冒烟报告。
+    """
+    try:
+        from tools.wrapup import base as _wbase, checks_infra as _wci
+    except Exception as e:
+        _report("页面路由完整", False, f"无法加载门禁检查器: {type(e).__name__}: {e}")
         return
 
-    html_files = [f for f in os.listdir(guide_dir) if f.endswith(".html")]
-    static_py = os.path.join(BASE_DIR, "server", "handlers", "static.py")
-    static_text = _read_text(static_py)
-
-    missing = []
-    for f in html_files:
-        if f not in static_text:
-            missing.append(f)
-
-    if missing:
-        _report("页面路由完整", False,
-                f"{len(missing)} 个页面未注册路由: {', '.join(missing[:3])}")
-    else:
-        _report("页面路由完整", True, f"{len(html_files)} 个页面全部有路由")
+    before = len(_wbase._results)
+    try:
+        _wci.check_page_routes()
+    except Exception as e:
+        _report("页面路由完整", False, f"检查器异常: {type(e).__name__}: {e}")
+        return
+    new = _wbase._results[before:]
+    if not new:
+        _report("页面路由完整", False, "检查器没有产出结果")
+        return
+    _name, passed, detail = new[-1]
+    _report("页面路由完整", passed, detail)
 
 
 # ---------------------------------------------------------------------------
@@ -467,11 +474,17 @@ def check_wrapup_script():
         )
         output = result.stdout + result.stderr
         if result.returncode == 0:
-            # 检查是否有"全绿"字样
-            if "全绿" in output:
-                _report("自检脚本可运行", True, "wrapup_check.py --skip-tests 全绿")
+            # JS-20261207-06：跳过测试时不再自称"全绿"（那是假绿），
+            # 改为明确提示"未跑测试，不能据此收工"。这里只验证脚本能跑通
+            # 且如实标注，不要求出现"全绿"字样。
+            if "条记录通过" in output:
+                if "未跑测试" in output:
+                    _report("自检脚本可运行", True,
+                            "wrapup_check.py --skip-tests 跑通，并如实标注「未跑测试」")
+                else:
+                    _report("自检脚本可运行", True, "wrapup_check.py --skip-tests 全绿")
             else:
-                _warn("自检脚本可运行", "returncode=0 但输出无'全绿'字样")
+                _warn("自检脚本可运行", "returncode=0 但输出无汇总行")
                 _report("自检脚本可运行", True, "自检返回0（可能有警告）")
         else:
             # 提取红灯项

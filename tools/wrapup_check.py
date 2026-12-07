@@ -19,7 +19,8 @@ if sys.platform == "win32":
         pass
 
 from tools.wrapup import *  # noqa: F403,F401
-from tools.wrapup.base import _results, BASE_DIR, MODEL_DIR, FAIL_ICON  # 显式导入
+from tools.wrapup.base import (  # 显式导入
+    _results, BASE_DIR, MODEL_DIR, FAIL_ICON, _tests_were_executed)
 
 def main():
     import argparse
@@ -100,33 +101,56 @@ def main():
     # 汇总
     print()
     print("-" * 60)
-    total = len(_results)
-    passed = sum(1 for _, p, _ in _results if p)
-    failed = total - passed
-
-    if failed == 0:
-        print(f"  结果: {passed}/{total} 项通过 —— 全绿，可以收工！")
+    plan = _summary_plan(_results, _tests_were_executed())
+    for line in plan["lines"]:
+        print(line)
+    if plan["refresh"]:
         # 全绿后自动刷新文件哈希基线（自检通过=改动已留痕=可纳入新基线）
         # 这样下次自检只检测"本次基线之后"的新改动，不会重复检测已留痕的改动
         # （update_file_hash_baseline 为公开 API，等价私有 _save_file_hash_baseline(_scan_py_files_hashmap(...))）
         update_file_hash_baseline()
-        print("-" * 60)
-        return 0
-    else:
-        print(f"  结果: {passed}/{total} 项通过，{failed} 项红灯 —— 禁止收工！")
-        print()
-        print("  红灯项（必须修复后重跑）:")
-        for name, p, detail in _results:
-            if not p:
-                print(f"    {FAIL_ICON} {name}: {detail}")
-        print()
-        print("  提示: 修完红灯项后重新运行本脚本，全绿才能说「完成」。")
-        print("-" * 60)
-        return 1
+    print("-" * 60)
+    return plan["rc"]
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def _summary_plan(results, tests_ran):
+    """把汇总口径抽成纯函数，便于用单测锁住"跳过测试 ≠ 全绿"。
+
+    JS-20261207-06：原来 --skip-tests 也打印"全绿，可以收工"，还顺手刷新
+    文件哈希基线——等于让没跑测试的自检把未验证改动吸进基线，真门禁以后
+    再也看不见它们。假绿比假红更危险，所以这里把规则写成可断言的形式：
+
+      - 有红灯 → rc=1，不刷新基线；
+      - 无红灯且真跑过测试 → rc=0，刷新基线（原行为）；
+      - 无红灯但测试被跳过 → rc=0（不阻断刚跑过测试的人），
+        但文案必须说"未跑测试、不能据此收工"，且**不刷新基线**。
+
+    另外"N/N 项通过"里的 N 其实是记录条数（_warn 也占一条），同一项检查
+    可能占两条，数字会随跑法在 37/38 之间跳。这里同时给出"项检查"数。
+    """
+    total = len(results)
+    passed = sum(1 for _, p, _ in results if p)
+    failed = total - passed
+    distinct = len({name for name, _, _ in results})
+    head = f"{passed}/{total} 条记录通过（{distinct} 项检查）"
+
+    if failed:
+        lines = [f"  结果: {head}，{failed} 条红灯 —— 禁止收工！", "",
+                 "  红灯项（必须修复后重跑）:"]
+        lines += [f"    {FAIL_ICON} {name}: {detail}"
+                  for name, p, detail in results if not p]
+        lines += ["", "  提示: 修完红灯项后重新运行本脚本，全绿才能说「完成」。"]
+        return {"lines": lines, "rc": 1, "refresh": False}
+
+    if not tests_ran:
+        return {"lines": [
+            f"  结果: {head}，但**本次未跑测试** —— 不能据此收工！",
+            "  提示: 只有刚跑过全量 pytest 才可跳过；否则去掉 --skip-tests 重跑。",
+            "  （未跑测试时不刷新文件哈希基线，避免未验证改动被吸收）",
+        ], "rc": 0, "refresh": False}
+
+    return {"lines": [f"  结果: {head} —— 全绿，可以收工！"],
+            "rc": 0, "refresh": True}
 
 
 if __name__ == "__main__":

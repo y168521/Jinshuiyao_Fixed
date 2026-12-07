@@ -228,17 +228,21 @@ def _check_trace_supplement_block(text, js_id):
 def _extract_js_entry_block(text, js_id):
     """提取含某 JS 编号的整段（标题行 + 直到下一个条目/标题前的内容）。
 
-    兼容两种真实格式：
+    兼容三种真实格式：
       1. `### JS-YYYYMMDD-NN | ...` 标题 + 其下要点；
-      2. 本项目总索引实际使用的 `- 编号：JS-YYYYMMDD-NN` 子弹块（直到下一条
+      2. `## JS-YYYYMMDD-NN 标题` 标题 + 其下要点（多 AI 协作时会出现）；
+      3. 本项目总索引实际使用的 `- 编号：JS-YYYYMMDD-NN` 子弹块（直到下一条
          「- 编号：」）。
     JS-20261207-01：原实现只认 ### 标题，而总索引 1200+ 条全是第 2 种格式
     ⇒ 明细块的字段永远抽不到，检查对真实条目恒红/恒空。
+    JS-20261207-06：补上 `##` 二级标题——另一条工作线用 `## JS-… 标题` 写了
+    字段齐全的条目，检查却抽不到块，报"缺 改动文件/验证/被否决方案…"，
+    是纯假红。
     """
     lines = text.splitlines()
     start = None
     for i, line in enumerate(lines):
-        if line.startswith("###") and js_id in line:
+        if line.startswith("#") and js_id in line:
             start = i
             break
     if start is None:
@@ -250,7 +254,7 @@ def _extract_js_entry_block(text, js_id):
         return ""
     block = [lines[start]]  # 含标题行（末管道含成熟度）
     for line in lines[start + 1:]:
-        if line.startswith("###") or line.startswith("##"):
+        if line.startswith("#"):
             break
         if line.lstrip().startswith("- 编号"):
             break
@@ -270,8 +274,16 @@ def check_trace_field_completeness(today_str):
 
     date_num = today_str.replace("-", "")
     pattern = rf"JS-{date_num}-\d+"
-    # 去重，获取唯一编号列表
-    js_ids = sorted(set(re.findall(pattern, text)))
+    # JS-20261207-06：只把"条目标题行"里的编号当作条目。
+    # 旧写法对全文正则，任何"关联：JS-xxx"的引用也会被当成一个条目，
+    # 然后抽不到块 ⇒ 报"缺 改动文件/验证/…"，纯假红（实测 8 条里混进引用）。
+    js_ids = set()
+    for line in text.splitlines():
+        if pattern_m := re.search(pattern, line):
+            stripped = line.lstrip()
+            if line.startswith("#") or stripped.startswith("- 编号"):
+                js_ids.add(pattern_m.group(0))
+    js_ids = sorted(js_ids)
     if not js_ids:
         _report("总索引字段完整性校验", True, "今日暂无编号，跳过字段检查")
         return

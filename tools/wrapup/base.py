@@ -134,6 +134,22 @@ WARN_ICON = "[??]"
 
 _results = []  # (name, passed, detail)
 
+# JS-20261207-06：本轮是否真的跑过全量 pytest。
+# 原来 --skip-tests 也会走"全绿，可以收工"分支，并且顺手刷新文件哈希基线——
+# 等于"没跑测试的一次自检"可以把未验证的改动吸进基线，下次真门禁就再也看不见它们。
+# 这是最典型的假绿：报告是绿的，保护是空的。
+_tests_executed = False
+
+
+def _mark_tests_executed():
+    """真正执行了全量 pytest 时调用（跳过/强制跳过都不算）。"""
+    global _tests_executed
+    _tests_executed = True
+
+
+def _tests_were_executed():
+    return _tests_executed
+
 
 def _report(name, passed, detail=""):
     icon = PASS_ICON if passed else FAIL_ICON

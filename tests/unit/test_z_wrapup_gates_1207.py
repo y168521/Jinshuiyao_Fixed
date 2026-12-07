@@ -128,5 +128,102 @@ def test_file_integrity_red_on_hash_mismatch():
     assert "哈希变化" in detail
 
 
+# ---------------------------------------------------------------------------
+# JS-20261207-06：--skip-tests 不许自称"全绿"，也不许刷新文件哈希基线
+# ---------------------------------------------------------------------------
+def _all_green_results():
+    return [("甲检查", True, "ok"), ("乙检查", True, "ok")]
+
+
+def test_skip_tests_is_not_reported_as_green():
+    """没跑测试却报"全绿，可以收工"= 假绿，必须改成如实提示且不刷基线。"""
+    from tools import wrapup_check
+
+    plan = wrapup_check._summary_plan(_all_green_results(), tests_ran=False)
+    text = "\n".join(plan["lines"])
+    assert plan["rc"] == 0, "跳过测试不该阻断（刚跑过全量的人要能用）"
+    assert plan["refresh"] is False, "未跑测试时刷新基线=把未验证改动吸进基线"
+    assert "未跑测试" in text, "必须明说本次没跑测试"
+    assert "全绿" not in text, "没跑测试还敢说全绿，就是假绿"
+    assert "不能据此收工" in text
+
+
+def test_tests_ran_and_green_refreshes_baseline():
+    """真跑过测试且全绿 → 才是真的全绿，允许刷新基线。"""
+    from tools import wrapup_check
+
+    plan = wrapup_check._summary_plan(_all_green_results(), tests_ran=True)
+    text = "\n".join(plan["lines"])
+    assert plan["rc"] == 0
+    assert plan["refresh"] is True
+    assert "全绿" in text
+    assert "未跑测试" not in text
+
+
+def test_red_still_blocks_even_if_tests_ran():
+    """有红灯时永远是红灯，不能因为跑过测试就放行。"""
+    from tools import wrapup_check
+
+    results = _all_green_results() + [("丙检查", False, "坏了")]
+    plan = wrapup_check._summary_plan(results, tests_ran=True)
+    assert plan["rc"] == 1
+    assert plan["refresh"] is False
+    assert any("丙检查" in l for l in plan["lines"])
+
+
+def test_summary_counts_checks_not_records():
+    """同一项检查的"警告+结论"两条记录只能算一项，否则数字会随跑法漂移。"""
+    from tools import wrapup_check
+
+    results = [("同一项", True, "(警告) x"), ("同一项", True, "ok"),
+               ("另一项", True, "ok")]
+    plan = wrapup_check._summary_plan(results, tests_ran=True)
+    text = "\n".join(plan["lines"])
+    assert "3/3 条记录通过" in text
+    assert "2 项检查" in text, "项数必须按去重后的检查名统计"
+
+
+# ---------------------------------------------------------------------------
+# JS-20261207-06：总索引条目的 `## JS-xxx 标题` 格式必须能被抽到字段
+# ---------------------------------------------------------------------------
+def test_trace_entry_with_h2_heading_is_recognized(tmp_path):
+    """`## JS-xxx 标题` 写的条目字段齐全，不能被判成"缺字段"（纯假红）。"""
+    from tools.wrapup import checks_workflow
+
+    trace = tmp_path / "trace.md"
+    trace.write_text(
+        "## JS-20261207-99 某条目\n"
+        "- 改动文件：engines/x.py\n"
+        "- 验证：3 项全绿\n"
+        "- 被否决方案：另一种写法会让红灯变绿\n"
+        "- 人工介入触发：偏差均值 <0.9 时停下查公式\n"
+        "- 成熟度：verified\n"
+        "- 关联：JS-20261207-06\n",
+        encoding="utf-8")
+    with patch.object(checks_workflow, "TRACE_FILE", str(trace)):
+        base._results.clear()
+        checks_workflow.check_trace_field_completeness("2026-12-07")
+    _, passed, detail = _last_result()
+    assert passed is True, detail
+
+
+def test_trace_entry_missing_field_is_still_red(tmp_path):
+    """字段真缺时必须红（防止把抽块改太松导致漏检）。"""
+    from tools.wrapup import checks_workflow
+
+    trace = tmp_path / "trace.md"
+    trace.write_text(
+        "## JS-20261207-98 缺字段的条目\n"
+        "- 改动文件：engines/x.py\n"
+        "- 验证：3 项全绿\n",
+        encoding="utf-8")
+    with patch.object(checks_workflow, "TRACE_FILE", str(trace)):
+        base._results.clear()
+        checks_workflow.check_trace_field_completeness("2026-12-07")
+    _, passed, detail = _last_result()
+    assert passed is False, "字段真缺却报绿，等于字段检查形同虚设"
+    assert "JS-20261207-98" in detail
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

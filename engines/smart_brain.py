@@ -716,6 +716,10 @@ class SmartBrain:
                 self._update_digit_bias(lot, [p], actual)
                 replayed += 1
                 lots[lot] = lots.get(lot, 0) + 1
+            # 口径：已学习数 = 已复盘记录数（history 只含 reviewed 且带 hits 的记录）。
+            # 这里必须用 len(self.history) 而不是 replayed：个别复盘记录开奖号解析
+            # 不出来时不会被重放，但它们"已经处理过了"，若不计入就会让
+            # probe_linkage 永远报"学习滞后 N 条"——那是新的假红。
             self.state["learned_review_count"] = len(self.history)
             self.state["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             if save:
@@ -738,16 +742,25 @@ class SmartBrain:
         """
         with self._state_lock:
             self.state["total_reviews"] = self.state.get("total_reviews", 0) + 1
-            self.state["learned_review_count"] = self.state.get("learned_review_count", 0) + len(predictions)
             self.state["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             # 更新号码偏差
             self._update_digit_bias(lot, predictions, actual_nums)
 
-            # 每次复盘都保存状态（确保重启不丢失学习成果）
-            self._save_state()
             # 关键修复：学习后立即刷新内存历史，使同一实例的后续决策即时用上新数据
             self.refresh_history()
+
+            # JS-20261207-06：计数必须对齐"真实复盘总数"，不能只做累加。
+            # 桌面复盘与定时任务会各学一次同一批，旧写法 += len(predictions)
+            # 每次都加，台账被顶到真实值之上（实测 5084 > 真实 5069）；
+            # 而 probe_linkage 算的是 total_reviewed - learned，一旦 learned 超前，
+            # 学习滞后就永远算 0 —— 大脑停学也报"健康"，这是最隐蔽的假绿。
+            _prev_learned = int(self.state.get("learned_review_count", 0) or 0)
+            self.state["learned_review_count"] = min(
+                _prev_learned + len(predictions), len(self.history))
+
+            # 每次复盘都保存状态（确保重启不丢失学习成果）
+            self._save_state()
             logger.info("智能大脑学习状态已保存 (累计%d次复盘)", self.state["total_reviews"])
 
     def _update_digit_bias(self, lot, predictions, actual_nums):

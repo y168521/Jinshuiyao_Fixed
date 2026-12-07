@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """wrapup_check 子模块: checks_infra"""
 from tools.wrapup.base import *  # noqa: F403,F401
-from tools.wrapup.base import _results, _report, _warn, _read_text  # 显式导入
+from tools.wrapup.base import (  # 显式导入
+    _results, _report, _warn, _read_text, _mark_tests_executed)
 
 def check_scheduler_sync():
     import json
@@ -214,6 +215,7 @@ def check_tests(skip=False, today_str=""):
         _report("测试全绿", False, "tests/ 目录不存在")
         return
     print("  [..] 正在跑 pytest（全量约10~15分钟）...", flush=True)
+    _mark_tests_executed()
     try:
         proc = subprocess.run(
             [python_exe, "-m", "pytest", "tests/", "-q", "--tb=no", "--no-header"],

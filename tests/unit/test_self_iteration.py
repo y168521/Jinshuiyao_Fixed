@@ -173,6 +173,77 @@ class TestRebuildDigitBias(_Base):
         brain.rebuild_digit_bias(save=False)
         self.assertEqual(snap, json.dumps(brain.state["digit_bias"], sort_keys=True))
 
+    def test_rebuild_learned_count_aligns_to_reviewed_total(self):
+        """JS-20261207-06：重建后"已学习数"必须等于真实复盘总数。
+
+        注意不能用"重放条数"：个别复盘记录开奖号解析不出来时不会被重放，
+        若按重放数计，probe_linkage 会永远报"学习滞后 N 条"（新的假红）。
+        """
+        brain = _mk_brain(self._tmp)
+        preds = []
+        for i in range(10):
+            preds.append({
+                "lot": "双色球", "period": 26000 + i,
+                "nums": "01,02,03,04,05,06+07",
+                "reviewed": True, "hits": 1,
+                "actual": "01,02,03,04,05,06+07",
+            })
+        # 未开奖占位：不是复盘，不该被算进"已学习"
+        for i in range(12):
+            preds.append({
+                "lot": "双色球", "period": 27000 + i,
+                "nums": "11,12,13,14,15,16+08",
+                "reviewed": False,
+            })
+        with open(brain.pred_file, "w", encoding="utf-8") as f:
+            json.dump(preds, f, ensure_ascii=False)
+        brain.refresh_history()
+
+        result = brain.rebuild_digit_bias(save=False)
+        self.assertEqual(result["replayed"], 10)
+        self.assertEqual(brain.state["learned_review_count"], 10,
+                         "已学习数必须等于真实复盘数，不能含未开奖占位")
+
+
+class TestLearnedCountAlignment(_Base):
+    """JS-20261207-06：桌面复盘与定时任务会各学一次同一批，计数不能累加超真实值。"""
+
+    def _seed(self, brain, n=3):
+        preds = [{
+            "lot": "双色球", "period": 26001,
+            "nums": "01,02,03,04,05,06+07",
+            "reviewed": True, "hits": 1,
+            "actual": "01,02,03,04,05,06+07",
+        } for _ in range(n)]
+        with open(brain.pred_file, "w", encoding="utf-8") as f:
+            json.dump(preds, f, ensure_ascii=False)
+        brain.refresh_history()
+        return preds
+
+    def test_double_learning_same_batch_does_not_inflate_counter(self):
+        brain = _mk_brain(self._tmp)
+        self._seed(brain, 3)
+        brain.state["learned_review_count"] = 3  # 这一批已经学过了
+        batch = [{"nums": "01", "hits": 1}]
+        brain.learn_from_review("双色球", batch, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(brain.state["learned_review_count"], 3,
+                         "同一批重复学习不能把台账顶到真实复盘数之上")
+        brain.learn_from_review("双色球", batch, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(brain.state["learned_review_count"], 3)
+
+    def test_counter_ahead_of_reality_is_pulled_back(self):
+        """台账已经超前的脏状态，下一次学习必须把它拉回真实值。
+
+        实测真实数据 learned=5084 而真实复盘 5069：超前 15 条后，
+        probe_linkage 的学习滞后永远算 0，"大脑停学"也报健康。
+        """
+        brain = _mk_brain(self._tmp)
+        self._seed(brain, 3)
+        brain.state["learned_review_count"] = 9
+        brain.learn_from_review("双色球", [{"nums": "01", "hits": 1}],
+                               [1, 2, 3, 4, 5, 6])
+        self.assertEqual(brain.state["learned_review_count"], 3)
+
 
 class TestEnsureFresh(_Base):
     def test_ensure_fresh_reloads_history_after_pred_file_change(self):
