@@ -148,8 +148,9 @@ def allocate_pred_column_widths(avail):
         osum = float(sum(mins[cid] for cid in others)) or 1.0
         for cid in others:
             widths[cid] += int(over * mins[cid] / osum)
-    # 取整误差统一给号码列（内容最多、最不怕多几像素）
-    widths["nums"] += target - sum(widths.values())
+    # 取整误差统一给最后一列（Primer 数据表惯例），避免号码列因余数
+    # 超出 780 硬上限（实测 2400 宽会被余数顶到 784）。
+    widths["prize"] += target - sum(widths.values())
     return widths
 
 

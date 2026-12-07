@@ -457,7 +457,12 @@ class SmartBrain:
             for d, bonus in cold_bonus.items():
                 # 只给"还没有学习样本、偏差仍是 1.0"的号加冷号奖励；
                 # 已有学习信号的号不能被冷号奖励覆盖/混淆（两条信号分开计量）。
-                if lot_stat.get(str(d)):
+                # ⚠️ 判据必须是「累计预测数 > 0」，不能只看 key 是否存在：
+                # _update_digit_bias 会给每个开奖号写 [0, 0]（预测 0 次也建条目），
+                # 用 `if lot_stat.get(...)` 会把 [0,0] 当成"有样本"，冷号奖励
+                # 等于被永久跳过（实测修完第一版就是这样，冷号信号全灭）。
+                _prev_stat = lot_stat.get(str(d)) or [0, 0]
+                if int(_prev_stat[0]) > 0:
                     continue
                 if abs(adjustments.get(d, 1.0) - 1.0) < 1e-9:
                     adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)

@@ -14,6 +14,7 @@ import sys
 import json
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if ROOT not in sys.path:
@@ -47,27 +48,38 @@ class _Base(unittest.TestCase):
 
 class TestDigitAdjustmentReuse(_Base):
     def test_get_digit_adjustments_prefers_persisted_bias(self):
-        """决策阶段应复用复盘学到的精确偏差，而非重算后覆盖（修复空转）。"""
+        """决策阶段应复用复盘学到的精确偏差，而非重算后覆盖（修复空转）。
+
+        JS-20261207-04：冷号奖励与学习偏差是两条独立信号。原断言要求
+        "所有 persisted key 都原样等于 adj"，但从未预测过的号也会被写入
+        [0,0] 条目（persisted=1.0），它们本就该拿冷号奖励，等值断言
+        等于要求"冷号奖励永远不许生效"。改为：有学习样本（累计预测>0）
+        的号必须原样复用；无样本的号只允许被冷号奖励抬高。
+        """
         brain = _mk_brain(self._tmp)
         _seed_preds(brain.pred_file, 25, hits=1)
         brain.history = brain._load_history()
 
-        # 学一次：用真实开奖号，得到精确偏差
+        # 只预测 01，开奖 1~7：2~7 会留下 [0,0] 的"无学习样本"条目
         actual = [1, 2, 3, 4, 5, 6, 7]
-        brain.learn_from_review(
-            "大乐透",
-            [{"nums": "01,02,03,04,05+06,07", "hits": 2}],
-            actual,
-        )
+        brain.learn_from_review("大乐透", [{"nums": "01", "hits": 1}], actual)
         persisted = {int(k): float(v)
                      for k, v in brain.state["digit_bias"]["大乐透"].items()}
+        stat = brain.state["digit_bias_stat"]["大乐透"]
 
-        # 决策阶段再取修正：应复用学习到的偏差
-        adj = brain.get_digit_adjustments("大乐透")
+        # 人为指定 7 号拿到冷号奖励（不依赖全局配置/历史排序）
+        with mock.patch.object(
+                brain, "_get_cold_breakthrough",
+                lambda lot, ds: {d: (0.2 if d == 7 else 0.0) for d in ds}):
+            adj = brain.get_digit_adjustments("大乐透")
+
         self.assertEqual(len(adj), 35)  # 大乐透 1..35 全覆盖
         for k, v in persisted.items():
-            self.assertEqual(adj.get(k), v,
-                             "学习到的偏差 %s 未被决策阶段复用" % k)
+            if int((stat.get(str(k)) or [0, 0])[0]) > 0:
+                self.assertEqual(adj.get(k), v,
+                                 "学习到的偏差 %s 未被决策阶段复用" % k)
+        self.assertGreater(adj[7], persisted[7],
+                           "从未预测过的 7 号应拿到冷号奖励（[0,0] 不算学习信号）")
 
 
 class TestCumulativeDigitBias(_Base):

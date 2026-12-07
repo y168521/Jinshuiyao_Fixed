@@ -15,6 +15,7 @@ import tempfile  # noqa: E402
 
 import gui.main_window as mw  # noqa: E402
 from utils import model_guard  # noqa: E402
+from tests.unit._tk_safe import tk_root_or_skip  # noqa: E402
 
 
 def test_board_method_exists():
@@ -31,8 +32,7 @@ def test_button_is_bound():
 def test_board_window_builds_without_crash():
     """真建窗口：能开、有标题、update 后存活（防绑了钩子却崩）。"""
     import tkinter as tk
-    root = tk.Tk()
-    root.withdraw()
+    root = tk_root_or_skip()
     app = mw.App.__new__(mw.App)
     app.root = root
     app.log = lambda *a, **k: None
@@ -73,8 +73,7 @@ def test_startup_staleness_warns_when_stale(tmp_path):
     old_warn = mb.showwarning
     mb.showwarning = lambda title, msg, **k: shown.append((title, msg))
     mw.messagebox.showwarning = mb.showwarning
-    root = tk.Tk()
-    root.withdraw()
+    root = tk_root_or_skip()
     app = mw.App.__new__(mw.App)
     app.root = root
     logs = []
@@ -113,8 +112,7 @@ def test_gate_switch_is_real(tmp_path, monkeypatch):
 def test_board_has_problem_section():
     """看板必须有"当前问题"板块（用户核心诉求：哪里有问题要能看到）。"""
     import tkinter as tk
-    root = tk.Tk()
-    root.withdraw()
+    root = tk_root_or_skip()
     app = mw.App.__new__(mw.App)
     app.root = root
     app.log = lambda *a, **k: None

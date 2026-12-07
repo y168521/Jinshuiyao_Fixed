@@ -85,8 +85,12 @@ def check_mindmap_ids(today_str):
     with open(TRACE_FILE, "r", encoding="utf-8", errors="replace") as f:
         trace_content = f.read()
 
-    valid_domains = {"架构", "后端", "前端", "测试", "协作", "运维", "安全", "踩坑", "最佳实践", "知识", "流程", "4-9B", "4"}
-    m_pattern = re.compile(r'M-([^\s/|]+)-(\d+)')
+    valid_domains = {"架构", "后端", "前端", "测试", "协作", "运维", "安全", "踩坑", "最佳实践", "知识", "流程"}
+    # JS-20261207-04：M- 前面若是字母/数字，说明它是模型名的一部分
+    # （GLM-4-32B-0414 / GLM-Z1-9B），不是脑图编号。旧正则会把它们
+    # 当成 `M-4-32B-0414`、`M-Z1-9` 去校验，白名单被迫塞 "4"/"4-9B"
+    # 来凑绿——那两条根本对不上，等于假绿。负向后视一步到位排除。
+    m_pattern = re.compile(r'(?<![A-Za-z0-9])M-([^\s/|]+)-(\d+)')
     bad_format = []
     bad_domain = []
 

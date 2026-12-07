@@ -40,7 +40,9 @@ except Exception as e:  # pragma: no cover
 BASELINE_SWALLOW = {
     "launch_jinshuiyao.py": 14,
     "engines/risk_controller.py": 2,
-    "gui/main_window.py": 8,
+    # JS-20261207-04：本轮已从 8 清到 3（剩余 3 处为"窗口已关闭"类预期路径），
+    # 基线跟着收紧，防止以后再悄悄加回 5 个静默吞异常。
+    "gui/main_window.py": 3,
 }
 
 # 基线之后新建的文件 —— 全部 swallow 必须为 0（新增一律告警）

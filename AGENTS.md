@@ -18,7 +18,7 @@
 
 **最易犯的 5 条**（改码前对照）：
 1. **A1/A2**：提交前必看 `git status`，gitignore 对已跟踪文件无效（要 `git rm --cached`）
-2. **B2**：改完代码必跑全量 pytest（约 900 项，以实际输出为准） + GUI 手动验证
+2. **B2**：改完代码必跑全量 pytest（约 2480 项，以实际输出为准） + GUI 手动验证
 3. **C1/C3**：tkinter 事件 `break` 会连 class 默认行为一起关；同类交互一处改全处同步改
 4. **E1/E4**：活文档提交后拷回根目录+校准 mtime；判断历史泄漏先实测内容
 5. **D1/D2**：后台任务必须真写盘；"待复盘 0"先分未开奖占位 vs 真实没中
@@ -128,7 +128,7 @@
 - ❌ **本机没有 py 启动器**：`py -3.14` / `py -3` 一律会失败，别再写进命令（历史叙述保留原样，但照着执行必踩坑）
 - ❌ `%LOCALAPPDATA%\Jinshuiyao\venv\Scripts\python.exe` **已不存在**（2026-09-19 系统重装后失效），见到即改
 - 启动: 双击 `启动金水谣助手.bat`（端口18888）
-- 测试: `E:\Python314\python.exe -m pytest tests/ -q`（全量约 2013 项收集，约 10 分钟，以实际输出为准； WorkBuddy 沙箱内跑会多出假红，**用干净环境**）
+- 测试: `E:\Python314\python.exe -m pytest tests/ -q`（全量约 2480 项收集，约 13 分钟，以实际输出为准； WorkBuddy 沙箱内跑会多出假红，**用干净环境**）
 - 收工: `E:\Python314\python.exe tools/gate.py --check`
 
 ## 知识网关（2026-08-02 加入）

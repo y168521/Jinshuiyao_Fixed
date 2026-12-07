@@ -18,7 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from tools.wrapup import base, checks_infra, checks_security, checks_workflow  # noqa: E402
+from tools.wrapup import (  # noqa: E402
+    base, checks_infra, checks_quality, checks_security, checks_workflow)
 
 
 def _last_result():
@@ -80,6 +81,36 @@ def test_extract_block_supports_bullet_number_format():
     block = checks_workflow._extract_js_entry_block(text, "JS-20261207-97")
     assert "a.py" in block and "成熟度" in block
     assert "b.py" not in block, "块边界识别错误，会把下一条也吞进来"
+
+
+def test_mindmap_ids_ignore_model_names(tmp_path):
+    """GLM-4-32B-0414 / GLM-Z1-9B 是模型名，不是脑图编号，不能报黄。
+
+    旧正则 `M-([^\\s/|]+)-(\\d+)` 会把模型名切成 `M-4-32B-0414`、`M-Z1-9`
+    当编号校验，白名单被迫塞 "4"/"4-9B" 来凑绿（且对不上，等于假绿）。
+    """
+    trace = tmp_path / "trace.md"
+    trace.write_text(
+        "| JS-1 | 用了 GLM-4-32B-0414 和 GLM-Z1-9B 两个模型 |\n"
+        "| JS-2 | M-架构-001 对应节点存在 |\n",
+        encoding="utf-8")
+    with patch.object(checks_quality, "TRACE_FILE", str(trace)):
+        base._results.clear()
+        checks_quality.check_mindmap_ids("2026-12-07")
+    _, passed, detail = _last_result()
+    assert passed is True
+    assert "所有M-编号格式正确" in detail, "模型名被误当成 M-编号报黄"
+
+
+def test_mindmap_ids_still_flag_real_bad_domain(tmp_path):
+    """真乱写领域必须报黄（防止把正则改太松导致漏检）。"""
+    trace = tmp_path / "trace.md"
+    trace.write_text("| JS-1 | M-瞎写-001 |\n", encoding="utf-8")
+    with patch.object(checks_quality, "TRACE_FILE", str(trace)):
+        base._results.clear()
+        checks_quality.check_mindmap_ids("2026-12-07")
+    _, passed, detail = _last_result()
+    assert "待确认" in detail, "真正的乱写领域必须报黄"
 
 
 def test_file_integrity_red_on_hash_mismatch():

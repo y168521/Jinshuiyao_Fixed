@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(
     "tools"))
 import sync_free_models as sfm  # noqa: E402
 from core.ai import free_model_pool as fmp  # noqa: E402
+from tests.unit._tk_safe import tk_root_or_skip  # noqa: E402
 
 
 def test_free_judgement_accepts_missing_output_price(monkeypatch):
@@ -68,8 +69,7 @@ def test_board_has_pool_section():
     """看板必须有「免费模型池」板块（用户要求可随时刷新）。"""
     import tkinter as tk
     import gui.main_window as mw
-    root = tk.Tk()
-    root.withdraw()
+    root = tk_root_or_skip()
     app = mw.App.__new__(mw.App)
     app.root = root
     app.log = lambda *a, **k: None

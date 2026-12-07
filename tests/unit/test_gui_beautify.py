@@ -8,6 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 
 from gui import main_window as mw  # noqa: E402
+from tests.unit._tk_safe import tk_root_or_skip  # noqa: E402
 
 
 def test_row_height_is_readable():
@@ -50,7 +51,7 @@ def test_status_filter_text_unchanged():
 def test_button_factory_runs():
     """无头构建样式+按钮工厂，确保不是纸面正确。"""
     import tkinter as tk
-    root = tk.Tk()
+    root = tk_root_or_skip()
     root.geometry("1x1")
     try:
         app = mw.App.__new__(mw.App)
