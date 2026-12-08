@@ -128,13 +128,51 @@ def _split(s):
 
 
 def _digits3(s):
-    """把 3D/排三 的号码串归一化成 3 位；不是 3 位玩法返回 None"""
+    """把 3D/排三 的号码串归一化成 3 个整数；不是 3 位玩法返回 None。
+
+    JS-20261209-01：统一按整数归一化。原来直接返回字符串，`01,02,03` 与
+    `1,2,3` 会被当成两组不同号码 → 明明中了却判「没中」。生产数据目前是
+    补零写法，这属于口径漂移的隐患，不是现网脏数。
+    """
     parts = _split(s)
-    if len(parts) == 3:
-        return parts
     if len(parts) == 1 and len(parts[0]) == 3 and parts[0].isdigit():
-        return list(parts[0])
-    return None
+        parts = list(parts[0])
+    if len(parts) != 3:
+        return None
+    out = []
+    for x in parts:
+        if not str(x).isdigit():
+            return None
+        v = int(x)
+        if not 0 <= v <= 9:
+            return None
+        out.append(v)
+    return out
+
+
+def _is_group6_pool(pred_type, pred_str):
+    """3D/排三 号码串是否是「组选六复式」码池（可判）。
+
+    两种来源：
+    1. 新记录显式标注 `组六复式` / `组六复式(5码)`。
+    2. 老记录只有 `复式`：产品本身（`gui/ticket_utils.detect_3d_type`）就把
+       「复式 + ≥4 个互异数字」解释为组六复式(N码)，这里沿用同一口径，
+       不是另起一套猜测。直选复式是分位写法（含 `/`），一律判不了。
+    """
+    t = str(pred_type or "").strip()
+    if "组六复式" in t:
+        return True
+    if t != "复式":
+        return False
+    s = str(pred_str or "")
+    if "/" in s or "+" in s:
+        return False
+    nums = [x for x in _split(s) if x]
+    if len(nums) < 4 or len(nums) > 10 or len(set(nums)) != len(nums):
+        return False
+    if not all(x.isdigit() and 0 <= int(x) <= 9 for x in nums):
+        return False
+    return True
 
 
 def _longest_run(seq):
@@ -242,17 +280,22 @@ def judge_prize(lot, pred_str, actual_str, rules=None, pred_type=None):
             if not a:
                 return _ret(None, STATUS_NOT_APPLICABLE)
             p = _digits3(pred_str)
+            _ptype = str(pred_type or "").strip()
+            if p is not None and _ptype == "复式":
+                # 只有 3 个号的「复式」区分不出单注/组三复式，判不了，绝不猜
+                # （JS-20261209-01）
+                return _ret(None, STATUS_NOT_APPLICABLE)
             if p is None:
                 # JS-20261203-14：组六复式（N 码，N≥4）——从 N 个号里选 3 个不重复组合，
                 # 开奖为组六（3 位全不同）且 3 个数字都在集合内 → 中 1 注组六（173 元）；
                 # 开奖为组三/豹子或含集合外的号 → 不中（这是可判的，不该标"判不了"）。
-                # 其它复式（直选复式）与胆拖仍判不了，保持 not_applicable，绝不猜。
-                if pred_type and "组六复式" in str(pred_type):
-                    nums = [x for x in _split(pred_str) if x]
-                    if len(nums) >= 4 and len(set(nums)) == len(nums):
-                        if len(set(a)) == 3 and set(a) <= set(nums):
-                            return _ret("组六", STATUS_WIN, _prize_of(spec, "组六"))
-                        return _ret(None, STATUS_LOSE)
+                # JS-20261209-01：老记录只写「复式」也按产品同一口径判（见 _is_group6_pool）；
+                # 直选复式（分位写法）与胆拖仍判不了，保持 not_applicable。
+                if _is_group6_pool(_ptype, pred_str):
+                    nums = {int(x) for x in _split(pred_str) if str(x).isdigit()}
+                    if len(set(a)) == 3 and set(a) <= nums:
+                        return _ret("组六", STATUS_WIN, _prize_of(spec, "组六"))
+                    return _ret(None, STATUS_LOSE)
                 return _ret(None, STATUS_NOT_APPLICABLE)
             if p == a:
                 return _ret("直选", STATUS_WIN, _prize_of(spec, "直选"))
