@@ -213,6 +213,27 @@ def _gain_verdict(gain, total):
 
 
 def main():
+    # JS-20261208-01：不带全量回测，只重建健康报告里的「真实数据快照」两段。
+    # 场景：健康报告日期天天新、内容却停在几个月前——需要一条低成本的刷新入口，
+    # 否则任何人想更新都得跑十分钟 walk-forward 回测。
+    if "--refresh-health" in sys.argv:
+        hp_path = os.path.join(ROOT, "金水谣数据", "lottery_health_report.json")
+        try:
+            with open(hp_path, "r", encoding="utf-8") as f:
+                hp = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            raise SystemExit("无法读取健康报告: %s" % e)
+        _refresh_lot_data_health(hp)
+        hp["generated"] = time.strftime("%Y-%m-%d")
+        with open(hp_path, "w", encoding="utf-8") as f:
+            json.dump(hp, f, ensure_ascii=False, indent=2)
+        print("已按真实数据刷新健康报告: %s" % hp_path)
+        for lot, v in hp["lot_data_health"].items():
+            print("  %s: %s 条, 最新 %s, %s" % (lot, v.get("count"), v.get("last_date"),
+                                             v.get("status")))
+        print("新鲜度门禁 all_pass=%s" % hp["freshness_gate"]["all_pass"])
+        return None
+
     # 动态检测数据新鲜度（替代旧硬编码白名单）—— JS-20260724-03
     lots = [l for l in LOT_ALL if Data.is_fresh(l, threshold_min=FRESH_THRESHOLD_MIN)]
     stale = [l for l in LOT_ALL if l not in lots]
@@ -240,11 +261,65 @@ def main():
     return out
 
 
-def _sync_health_report(out, source_file):
-    """把随机基准 gain 合并回 lottery_health_report.json 的 backtest_latest。
+def _refresh_lot_data_health(hp):
+    """按当前真实数据刷新 lot_data_health / freshness_gate。
 
-    仅更新本轮实际回测到的彩种，保留 freshness_gate/lot_data_health 等其他字段。
+    JS-20261208-01：这两个字段原来只在 2026-07 写过一次，之后
+    `_sync_health_report` 只更新 backtest_latest 和 generated ——
+    报告顶部日期天天是新的，里面的「各彩种条数/最新日期」却停在 4 个月前。
+    任何读这份报告的人（界面、巡检、AI）都会把旧数据当现状，典型的假绿。
     """
+    from config import LOTTERY_RULES
+    from models.lottery_data import Data, suggest_fresh_threshold
+
+    now = time.time()
+    health = {}
+    fresh = {}
+    for lot in LOTTERY_RULES:
+        arr = Data.load(lot)
+        if not arr:
+            health[lot] = {"count": 0, "status": "NO_DATA",
+                           "last_date": "", "number_count_set": []}
+            fresh[lot] = {"is_fresh": False, "freshness_minutes": None}
+            continue
+        periods = [int(x["period"]) for x in arr
+                   if str(x.get("period", "")).isdigit()]
+        dates = sorted(str(x.get("time"))[:10] for x in arr if x.get("time"))
+        counts = set()
+        for x in arr:
+            main = str(x.get("nums", "")).split("+", 1)[0]
+            counts.add(len([t for t in main.replace(" ", ",").split(",") if t]))
+        fm = Data.freshness_minutes(lot, now=now)
+        threshold = suggest_fresh_threshold(lot)
+        ok = Data.is_fresh(lot, threshold_min=threshold, now=now)
+        health[lot] = {
+            "count": len(arr),
+            "min_period": min(periods) if periods else None,
+            "max_period": max(periods) if periods else None,
+            "first_date": dates[0] if dates else "",
+            "last_date": dates[-1] if dates else "",
+            "freshness_days": round((fm or 0) / 1440, 2),
+            "number_count_set": sorted(counts),
+            "status": "OK" if ok else "STALE",
+        }
+        fresh[lot] = {
+            "is_fresh": ok,
+            "freshness_minutes": None if fm is None else round(fm, 1),
+            "threshold_minutes": threshold,
+        }
+    hp["lot_data_health"] = health
+    hp["freshness_gate"] = {
+        "method": ("Data.is_fresh()：阈值按彩种开奖节奏动态计算"
+                   "（相邻开奖日最大间隔×1440 + 720 分钟缓冲）；"
+                   "不新鲜则预测入口拒绝出号。"),
+        "checked_at": time.strftime("%Y-%m-%d %H:%M"),
+        "results": fresh,
+        "all_pass": all(v["is_fresh"] for v in fresh.values()),
+    }
+
+
+def _sync_health_report(out, source_file):
+    """把随机基准 gain 合并回 lottery_health_report.json 的 backtest_latest。"""
     hp_path = os.path.join(ROOT, "金水谣数据", "lottery_health_report.json")
     try:
         with open(hp_path, "r", encoding="utf-8") as f:
@@ -273,6 +348,8 @@ def _sync_health_report(out, source_file):
         latest[lot] = node
     hp["backtest_latest"] = latest
     hp["generated"] = time.strftime("%Y-%m-%d")
+    # JS-20261208-01：把「日期新、内容旧」的另外两段一起刷新
+    _refresh_lot_data_health(hp)
     cal = hp.setdefault("backtest_caliber", {})
     cal["honest_baseline_source"] = source_file
     cal["random_baseline_method"] = (

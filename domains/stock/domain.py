@@ -590,13 +590,41 @@ class StockDomain(DomainBase):
         }
 
     def _save_cache(self):
-        """保存数据缓存到本地"""
+        """保存缓存元数据：以磁盘上真实的缓存文件为准。
+
+        JS-20261208-03：旧实现写 `self._data_cache`（本次会话内存），进程刚起
+        还没取数就 teardown，会把 cache_meta.json 覆盖成 `symbols: [], count: 0`，
+        而磁盘上明明有 26 个缓存文件 —— 元数据和事实相反，对外等于宣称"没有缓存"。
+        现改为扫描真实缓存目录，并记录超 24 小时的文件数（与巡检口径一致）。
+        """
         try:
+            from domains.stock.fetcher import get_stock_cache_dir
+            cache_dir = get_stock_cache_dir()
+            symbols, files, stale = set(), 0, 0
+            now = datetime.now()
+            try:
+                for name in os.listdir(cache_dir):
+                    if not name.endswith(".json"):
+                        continue
+                    files += 1
+                    symbols.add(name.split("_")[0])
+                    try:
+                        age_h = (now - datetime.fromtimestamp(os.path.getmtime(
+                            os.path.join(cache_dir, name)))).total_seconds() / 3600
+                        if age_h > 24:
+                            stale += 1
+                    except OSError as e:
+                        logger.warning("读取缓存文件时间失败，跳过计时: %s (%s)", name, e)
+            except OSError as e:
+                logger.warning("扫描股票缓存目录失败（元数据将记 0）: %s", e)
             cache_file = os.path.join(self.data_dir, "cache_meta.json")
             meta = {
                 "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "symbols": list(self._data_cache.keys()),
-                "count": len(self._data_cache),
+                "cache_dir": cache_dir,
+                "symbols": sorted(symbols),
+                "count": files,
+                "stale_over_24h": stale,
+                "session_symbols": sorted(self._data_cache.keys()),
             }
             safe_write_json(cache_file, meta)
         except Exception as e:

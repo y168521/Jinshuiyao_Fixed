@@ -85,8 +85,21 @@ def test_uniformity_detects_anomaly():
     assert uni["ok"] is False, f"非均匀数据未被识别（chi/df={uni['chi_per_df']:.2f}）"
 
 
+def test_shape_mismatch_skips_pairs(monkeypatch):
+    """数据位数与 SPEC 不符时必须跳过，不许产出"显著对"（JS-20261207-06）。
+
+    用合成数据锁死，不依赖真实七星彩文件将来是否被修好。
+    """
+    rows = [(i, "x", [1, 2, 3, 4, 5], [7]) for i in range(60)]
+    monkeypatch.setattr(M, "load_draws", lambda name: rows if name == "七星彩" else [])
+    r = M.run_one("七星彩")
+    assert r["pairs"] == [], "形状不符还产出共现结论 = 假结论"
+    assert r["summary"]["front"]["shape_ok"] is False
+    assert "形状" in r["summary"]["front"]["skipped_reason"]
+
+
 def test_real_data_no_significant():
-    # 锁死诚实结论：真实全彩种有效家族显著数 = 0（七星彩 已因数据异常排除）
+    # 锁死诚实结论：真实全彩种有效家族显著数 = 0
     all_valid = []
     for name in M.SPEC.keys():
         r = M.run_one(name)
@@ -98,6 +111,15 @@ def test_real_data_no_significant():
     bonf = 0.05 / T
     sig = [x for x in all_valid if x["p"] < bonf]
     assert len(sig) == 0, f"真实数据出现 {len(sig)} 对显著共现（应=0）"
-    # 同时确认七星彩被排除（数据异常）
+    # JS-20261207-06：七星彩原来被判"数据异常"，真实原因是 **SPEC 写错位数**——
+    # 官方是「前 6 位各 0-9 + 后区 0-14」，SPEC 却按 7 位独立数字建模：每对共现
+    # 期望按 0.2531 算而实际是 0.1956，894 期下 55 对里 51 对被判"显著偏少"，
+    # 是纯形状伪影（边际其实很均匀，chi2/df=0.28）。修 SPEC 为 6 位后，
+    # 七星彩应当正常纳入检验，且同样不出现显著对。
     qxc = M.run_one("七星彩")
-    assert all(not s["uniformity"]["ok"] for s in qxc["summary"].values()), "七星彩 未被标记数据异常"
+    assert all(s.get("shape_ok") is True for s in qxc["summary"].values()), \
+        "七星彩 主区应为 6 位（官方前 6 位 + 后区 0-14）"
+    assert qxc["pairs"], "七星彩 修好位数后应正常参与共现检验"
+    qxc_bonf = 0.05 / len(qxc["pairs"])
+    assert [x for x in qxc["pairs"] if x["p"] < qxc_bonf] == [], \
+        "七星彩 主区 6 位建模后仍出现显著共现，需重新核查"

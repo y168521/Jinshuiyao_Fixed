@@ -44,6 +44,33 @@ def log(msg):
     print("[{0}] {1}".format(time.strftime("%H:%M:%S"), msg))
 
 
+def honest_report_age_days(report, now=None):
+    """诚实基准报告距今多少天；判不出来返回 None。
+
+    JS-20261208-01：报告里写的是 `generated`（'YYYY-MM-DD'），旧代码只认
+    `generated_at` 时间戳 → 永远返回 None，「已 N 天未刷新」的告警永远不触发，
+    一份四个月前的报告被当新报告展示。两个字段都认，判不出才返回 None。
+    """
+    if now is None:
+        now = time.time()
+    if not isinstance(report, dict):
+        return None
+    age_ts = report.get("generated_at")
+    if isinstance(age_ts, (int, float)):
+        return int((now - age_ts) / 86400)
+    # 兼容毫秒时间戳
+    if isinstance(age_ts, str) and age_ts.isdigit() and len(age_ts) >= 12:
+        return int((now - int(age_ts) / 1000) / 86400)
+    gen = report.get("generated")
+    if gen:
+        try:
+            gd = time.strptime(str(gen)[:10], "%Y-%m-%d")
+            return int((now - time.mktime(gd)) / 86400)
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
 def probe():
     """探活数据源健康端点；返回 dict 或 None。"""
     try:
@@ -175,8 +202,7 @@ def main():
     if os.path.exists(HONEST_REPORT):
         try:
             honest = json.load(open(HONEST_REPORT, encoding="utf-8"))
-            if honest.get("generated_at"):
-                honest_age_days = int((now - honest["generated_at"]) / 86400)
+            honest_age_days = honest_report_age_days(honest, now=now)
         except Exception:
             honest = None
 

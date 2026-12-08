@@ -174,6 +174,21 @@ def matched_parts(p):
         af, ab = parse_nums(actual, lot)
     except Exception:
         return [], []
+    # JS-20261208-05：七星彩复式（每位多候选，用 / 分隔）按位高亮。
+    # 开奖号落在该位候选集合里，才把该位候选标为中号；不能退回下面的
+    # 「数字交集」——位置型彩票里"号出现过但位置不对"不算中，集合口径会虚标。
+    try:
+        if lot == "七星彩" and "/" in str(p.get("nums", "")).split("+")[0]:
+            from utils.number_utils import qxc_groups
+            ppos, pback = qxc_groups(p.get("nums"))
+            apos, aback = qxc_groups(actual)
+            front = [x for i, g in enumerate(ppos[:6])
+                     if i < len(apos) and apos[i]
+                     for x in sorted(g & apos[i])]
+            back = sorted(pback & aback) if (pback and aback) else []
+            return front, back
+    except Exception as e:
+        logger.warning("七星彩复式中号高亮失败，退回通用口径: %s", e)
     # JS-20261130-13：数字型彩种(3D/排列三/七星彩)必须**按位对应**才算中——
     # 与官方直选判定同口径。此前用集合交集，把「一个位都没中」的号列成中号
     # （254 vs 056 显示 05、七星彩整串列出），用户看到"未中奖"旁边却一串

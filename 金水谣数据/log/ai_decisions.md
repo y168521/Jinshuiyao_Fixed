@@ -1953,3 +1953,31 @@
 - 关联总索引：JS-20261207-01、JS-20261207-02
 - 反事实对照：若只把测试超时调大到刚好过、或直接刷新哈希基线，第二天会以同样方式复发；若把 66 个子包文件硬塞进 AGENTS"重点登记"表，会把文档撑成目录，违背它自己写的"非全量地图"。
 - 置信度：高 —— 每项都有实测输出（绿/红双向）与文件行号定位，未依赖观感。
+
+
+### 2026-12-08 七星彩复式被压平 + 三处守卫口径错配
+
+- **[opencode] 2026-12-08 七星彩复式被压平 + 三处"守卫口径 vs 真实数据"错配**
+- 属主：opencode（会话 2026-12-08，七域深挖第五轮）
+- 做了什么：①`utils/number_utils.py` 新增 `qxc_groups()/qxc_position_hits()`，`normalize_ticket(keep_structure=True)` 保留七星彩 `a/b` 复式结构，`count_match` 与 `utils/lottery_prize.py` 改按位解析，`gui/main_window.py` 中号列按位高亮，`tools/check_expectation_drift.py` 期望值按票面形状算；②`core/infra/data_truth_guard.py` 基金缓存来源分类改按来源名识别、足球文案限定"仅回测素材"、彩票新鲜度按最新开奖日期；③`domains/stock/{domain,fetcher}.py` 缓存元数据改扫磁盘并记 `stale_over_24h`；④`scripts/lottery_datasource_health.py` 新增 `honest_report_age_days()` 兼容 `generated`/`generated_at`/毫秒时间戳；⑤新建 `tools/audit_official_draws.py` 官方逐期对账（默认只读），修 `fetchers/fetcher.py` 七乐彩特别号/七星彩后区保留与 `_parse_500_qxc` 销售额误当号码。
+- 为什么根因：三处守卫都只认"一个字面值"——基金只认 `real`（写入端写的是来源名）、健康日报只认 `generated_at`（写入端写 `generated`）、股票只写内存会话（磁盘才是事实）；七星彩复式则是"参数名说保留结构、实现根本没读它"，静默改号。
+- 验证：全量 pytest 2559 passed / 6 skipped / 0 failed；一致性 30 项全绿；七星彩全库 296 条已复盘 hits 重算 0 条不一致（全彩种 5112 条 0 条不一致）；官方对账 7 彩种主区+特别号全部一致；新增回归测试 46 条（复式结构 13、中号高亮 2、官方对账 9、分区格式 10、健康报告刷新 4、股票缓存 3、数据源新鲜度 7 等）。
+- 坑：`test_today_crowd_bar` 有一条旧断言靠 `'07' != '7'` 字符串比较才"绿"——号码补零差异被当成了业务差异，已按"测试假设可证明错误"换成真正的二等奖场景并加"补零/不补零同奖级"断言。另一坑：`check_trace_coverage` 读的是**根目录镜像**的总索引，只改仓库版会一直红。
+- 有效方法：先打开一个真实文件看"写入端到底写什么"再定判据；先喂真实样本让新测试先红，再改口径转绿；改完用全库实跑复核 hits，而不是只看单测。
+- 关联文件：utils/number_utils.py、utils/lottery_prize.py、gui/main_window.py、tools/check_expectation_drift.py、core/infra/data_truth_guard.py、domains/stock/domain.py、domains/stock/fetcher.py、scripts/lottery_datasource_health.py、tools/audit_official_draws.py、fetchers/fetcher.py、tools/backfill_lottery_history.py、scripts/backfill_prediction_actual.py、scripts/backtest_lottery_honest.py、tools/lottery_cooccurrence_review.py。
+- 关联总索引：JS-20261208-01、JS-20261208-02、JS-20261208-03、JS-20261208-04、JS-20261208-05、JS-20261208-06、JS-20261208-07。
+- 反事实对照：若只把期望常量 1.33 改成 0.67，门禁会变绿但"复式根本没按复式生成"这一事实被永久掩盖，后续所有复式命中/奖级继续算错；若按 mtime 判断报告新旧，坚果云改写 mtime 会天天误报。
+- 置信度：高——有全库实跑对账（5112 条 0 不一致）+ 官方逐期对账 + 先红后绿回归测试三重证据，不是单测自证。
+
+### 2026-12-08 七乐彩特别号被每小时抹掉：写入端"降级覆盖"缺陷
+
+- 属主：opencode（会话 2026-12-08，收工前数据对账）
+- 做了什么：发现官方已回填的 894 期七乐彩特别号再次全缺；定位为运行中旧实例每小时 `data_refresh` 重存整表时把特别号抹掉；在 `fetchers/fetcher.py::_save` 增加"副区不许降级"守卫，并从 `bak.1` 恢复 894 期特别号。
+- 为什么根因：`_save` 合并老记录时逐条按旧逻辑归一化（七乐彩只留 7 个基本号），新记录整条替换老记录；且运行中的实例是修复前代码，内存里没有新逻辑，等于每小时主动复写一次缺号版本。
+- 验证：新增 2 条测试（关守卫必红、开回全绿）；恢复后官方逐期对账 7 彩种主区/特别号 0 不一致、0 缺失、0 官方多。
+- 坑：只改函数不等于修好——正在跑的进程不会热更新；用条数/存在性判断"数据没问题"会把"值被抹掉"漏掉。
+- 有效方法：用 `.bak.0/1/2` 备份链做时间取证；恢复前另存当前文件；恢复后用官方逐期对账验证值而非仅验证条数。
+- 关联文件：fetchers/fetcher.py、tests/unit/test_fetcher_zone_format.py、金水谣数据/lot_data/七乐彩.json。
+- 关联总索引：JS-20261208-08、JS-20261208-01、JS-20261207-14。
+- 反事实对照：若只把 894 期再手工回填一次而不加守卫、不重启实例，一小时内会再次全缺，且下次仍会以为"已经修过"。
+- 置信度：高——有备份链对照、有"关守卫必红"双向验证、有官方逐期对账三重证据；唯一未闭环项是运行实例需重启，已在交接中心写明。

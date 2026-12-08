@@ -5,7 +5,10 @@ import sys
 import json
 import csv
 import tempfile
+import time
 import unittest
+from datetime import datetime
+from unittest import mock
 
 # 确保项目路径
 _this_dir = os.path.dirname(os.path.abspath(__file__))
@@ -16,7 +19,8 @@ if _project_dir not in sys.path:
 from core.infra.data_truth_guard import (
     DataTruthGuard, SOURCE_REAL_API, SOURCE_CACHE, SOURCE_FALLBACK,
     SOURCE_HARDCODED, SOURCE_UNKNOWN, SOURCE_LABELS,
-    get_guard, run_truth_check, format_truth_report,
+    get_guard, run_truth_check, format_truth_report, _dtg_check_lottery,
+    _dtg_check_history_freshness, _dtg_check_fund_cache,
 )
 
 
@@ -217,33 +221,54 @@ class TestCheckAkshare(unittest.TestCase):
 
 
 class TestCheckStockCache(unittest.TestCase):
-    """股票缓存时效性检测测试"""
+    """股票缓存时效性检测测试
+
+    ⚠️ 2026-12-08：这两个用例原先假设「传个临时 _jinshuiyao_dir 就能隔离」，
+    但 JS-20261120 起缓存路径改走 `config.path_resolver.get_local_runtime_dir()`
+    （本机运行目录），参数 `_jinshuiyao_dir` 不再影响缓存定位 —— 测试实际
+    一直在读本机真实缓存（26 个、23 个超 24h），所以恒红。
+    这是「测试假设可证明错误」，改为显式注入缓存目录，断言口径不变。
+    """
 
     def setUp(self):
         self.guard = DataTruthGuard.__new__(DataTruthGuard)
         self.guard._report_items = []
 
+    def _check(self, cache_dir):
+        self.guard._jinshuiyao_dir = tempfile.mkdtemp()
+        with mock.patch("config.path_resolver.get_local_runtime_dir",
+                        return_value=cache_dir):
+            return self.guard._check_stock_cache()
+
     def test_no_cache_passes(self):
         """无缓存目录通过"""
-        # 用临时路径测试（不存在cache子目录）
-        self.guard._jinshuiyao_dir = tempfile.mkdtemp()
-        status, detail, action = self.guard._check_stock_cache()
+        tmpdir = tempfile.mkdtemp()
+        status, detail, action = self._check(os.path.join(tmpdir, "cache", "stock"))
         self.assertEqual(status, "pass")
 
     def test_fresh_cache_passes(self):
         """新鲜缓存通过"""
         tmpdir = tempfile.mkdtemp()
-        # 模拟 _check_stock_cache 的路径计算逻辑
-        cache_dir = os.path.normpath(os.path.join(tmpdir, "..", "domains", "stock", "cache"))
-        os.makedirs(cache_dir, exist_ok=True)
-        # 创建一个"新鲜"的缓存文件
+        cache_dir = os.path.join(tmpdir, "cache", "stock")
+        os.makedirs(cache_dir)
         with open(os.path.join(cache_dir, "sh000001.json"), "w") as f:
             f.write("{}")
-        self.guard._jinshuiyao_dir = tmpdir
-        status, detail, action = self.guard._check_stock_cache()
+        status, detail, action = self._check(cache_dir)
         self.assertEqual(status, "pass")
-        # 清理
-        os.unlink(os.path.join(cache_dir, "sh000001.json"))
+
+    def test_stale_cache_warns(self):
+        """超 24 小时的缓存必须 warn（喂坏样本不能绿）"""
+        tmpdir = tempfile.mkdtemp()
+        cache_dir = os.path.join(tmpdir, "cache", "stock")
+        os.makedirs(cache_dir)
+        path = os.path.join(cache_dir, "sh000001.json")
+        with open(path, "w") as f:
+            f.write("{}")
+        old = time.time() - 30 * 3600
+        os.utime(path, (old, old))
+        status, detail, action = self._check(cache_dir)
+        self.assertEqual(status, "warn")
+        self.assertIn("超24小时", detail)
 
 
 class TestCheckPredictionsFile(unittest.TestCase):
@@ -335,6 +360,166 @@ class TestRunFullCheck(unittest.TestCase):
                 self.assertIn("status", chk)
                 self.assertIn("source", chk)
                 self.assertIn("detail", chk)
+
+
+class TestCheckLotteryFreshness(unittest.TestCase):
+    """彩票数据新鲜度必须按「最新开奖日期」判，不能按文件 mtime。
+
+    JS-20261208-01：这里原来用 mtime，抓取器失败但仍重写文件时 mtime 会刷新，
+    巡检就把陈旧数据报成新鲜（假绿）。反向也要成立：日期是新的、文件 mtime 很旧，
+    不能误报红。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.lot_dir = os.path.join(self.tmp, "金水谣数据", "lot_data")
+        os.makedirs(self.lot_dir)
+        self.jinshuiyao_dir = os.path.join(self.tmp, "sub")
+        os.makedirs(self.jinshuiyao_dir)
+
+    def tearDown(self):
+        for root, _dirs, files in os.walk(self.tmp, topdown=False):
+            for n in files:
+                os.remove(os.path.join(root, n))
+            os.rmdir(root)
+
+    def _write(self, name, time_str):
+        path = os.path.join(self.lot_dir, name)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump([{"period": 2026001, "nums": "01,02,03+04",
+                        "time": time_str}], f, ensure_ascii=False)
+        return path
+
+    def test_old_dates_must_warn_even_if_file_rewritten(self):
+        """喂 200 天前的开奖日期 + 刚写的文件：必须 warn（mtime 不能洗白）。"""
+        self._write("双色球.json", "2025-01-01")
+        res = _dtg_check_lottery(self.jinshuiyao_dir)
+        chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
+        self.assertEqual(chk["status"], "warn", chk)
+        self.assertIn("未更新", chk["detail"])
+
+    def test_fresh_dates_pass_even_if_mtime_old(self):
+        """喂今天开奖日期 + 旧 mtime：必须 pass（不能拿 mtime 误报红）。"""
+        path = self._write("双色球.json", datetime.now().strftime("%Y-%m-%d"))
+        old = time.time() - 200 * 86400
+        os.utime(path, (old, old))
+        res = _dtg_check_lottery(self.jinshuiyao_dir)
+        chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
+        self.assertEqual(chk["status"], "pass", chk)
+
+    def test_no_files_warns(self):
+        res = _dtg_check_lottery(self.jinshuiyao_dir)
+        chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
+        self.assertEqual(chk["status"], "warn")
+        self.assertEqual(chk["count"], 0)
+
+
+class TestCheckHistoryFreshness(unittest.TestCase):
+    """足球历史赛果「回测素材」新鲜度：旧素材必须 warn/fail，不能报绿。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        for n in os.listdir(self.tmp):
+            os.remove(os.path.join(self.tmp, n))
+        os.rmdir(self.tmp)
+
+    def _write(self, days_ago):
+        from datetime import timedelta
+        d = (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+        path = os.path.join(self.tmp, "matches_real.csv")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["match_id", "home", "away", "league", "match_time",
+                        "result", "score", "collected_at", "source"])
+            w.writerow(["1", "利物浦", "伯恩茅斯", "英超", d,
+                        "主胜", "4-2", "2026-08-01", "test"])
+        return path
+
+    def test_fresh_passes(self):
+        status, detail, action = _dtg_check_history_freshness(self._write(1))
+        self.assertEqual(status, "pass", detail)
+
+    def test_stale_warns(self):
+        status, detail, action = _dtg_check_history_freshness(self._write(99))
+        self.assertEqual(status, "warn", detail)
+        self.assertIn("回测素材", detail)
+        self.assertIn("不受影响", detail)
+
+    def test_very_stale_fails(self):
+        status, detail, action = _dtg_check_history_freshness(self._write(200))
+        self.assertEqual(status, "fail", detail)
+
+    def test_missing_file_warns(self):
+        status, detail, action = _dtg_check_history_freshness(
+            os.path.join(self.tmp, "nope.csv"))
+        self.assertEqual(status, "warn")
+
+
+class TestFundCacheSourceKind(unittest.TestCase):
+    """基金缓存来源分类：真实来源名不能被当成「无标记」假红。
+
+    JS-20261208-04：真实缓存写的是 "天天基金(fundf10.eastmoney.com)"，
+    旧判据只认字面 "real"，24 个真实缓存全被判成不可信。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cache_dir = os.path.join(self.tmp, "cache", "fund")
+        os.makedirs(self.cache_dir)
+        self.jinshuiyao_dir = os.path.join(self.tmp, "sub")
+        os.makedirs(self.jinshuiyao_dir)
+
+    def tearDown(self):
+        for root, _dirs, files in os.walk(self.tmp, topdown=False):
+            for n in files:
+                os.remove(os.path.join(root, n))
+            os.rmdir(root)
+
+    def _write(self, name, source, age_hours=0):
+        path = os.path.join(self.cache_dir, name)
+        payload = {"code": "000001", "fetched_at": "2026-12-08 10:00:00",
+                   "rows": [], "ok": True}
+        if source is not None:
+            payload["source"] = source
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        if age_hours:
+            old = time.time() - age_hours * 3600
+            os.utime(path, (old, old))
+
+    def _check(self):
+        with mock.patch("config.path_resolver.get_local_runtime_dir",
+                        return_value=self.cache_dir):
+            return _dtg_check_fund_cache(self.jinshuiyao_dir)
+
+    def test_descriptive_source_is_trusted(self):
+        self._write("profile_limit_000001.json", "天天基金(fundf10.eastmoney.com)")
+        status, detail, action = self._check()
+        self.assertEqual(status, "pass", detail)
+
+    def test_real_tag_is_trusted(self):
+        self._write("info_000001.json", "real")
+        status, detail, action = self._check()
+        self.assertEqual(status, "pass", detail)
+
+    def test_mock_source_fails(self):
+        self._write("info_000001.json", "mock")
+        status, detail, action = self._check()
+        self.assertEqual(status, "fail", detail)
+
+    def test_missing_source_warns(self):
+        self._write("info_000001.json", None)
+        status, detail, action = self._check()
+        self.assertEqual(status, "warn", detail)
+        self.assertIn("无来源标记", detail)
+
+    def test_stale_real_cache_warns(self):
+        self._write("info_000001.json", "real", age_hours=30)
+        status, detail, action = self._check()
+        self.assertEqual(status, "warn", detail)
+        self.assertIn("超24小时", detail)
 
 
 if __name__ == "__main__":

@@ -177,12 +177,22 @@ def analyze(limit_samples=15):
 # 写盘（仅 --apply 时执行）
 # ---------------------------------------------------------------------------
 def apply_changes():
-    """真正写盘：备份 → 重算 → 原子写。返回统计。幂等。"""
+    """真正写盘：备份 → 重算 → 原子写。返回统计。幂等。
+
+    JS-20261208-02：旧实现只改 `actual` 和 `hits`，不动奖级。实测发现七星彩
+    292 条 `actual` 存的是**别的期号的开奖号**（例：2026067 存成
+    `01,08,02,07,00,09,04`，官方是 `3,6,5,7,1,4+3`），于是这些记录的
+    `prize_tier`/`prize_status` 全部是按错号判出来的，改完 actual 反而会
+    留下「新号码 + 旧奖级」的自相矛盾数据。
+    现改为走 `stamp_review` 单一真源重写复盘字段：actual / hits / 奖级 /
+    奖金口径一起按真实开奖号重算，不再只修一半。
+    """
     preds = _load_json(PRED_FILE, [])
     if not isinstance(preds, list):
         raise SystemExit("predictions.json 不是列表，已中止（不写盘）")
 
     from utils.number_utils import count_match
+    from utils.review_writeback import REVIEW_FIELDS, stamp_review
     from utils.safe_json import safe_write_json
 
     idx, _ = build_actual_index()
@@ -195,7 +205,7 @@ def apply_changes():
     except Exception as e:
         raise SystemExit("[backfill] 备份失败，已中止（不写盘）: %s" % e)
 
-    filled = changed = skipped = 0
+    filled = changed = skipped = prize_fixed = 0
     for p in preds:
         if not isinstance(p, dict):
             continue
@@ -203,22 +213,34 @@ def apply_changes():
         if not actual:
             skipped += 1
             continue
-        if not p.get("actual"):
-            p["actual"] = actual
-            filled += 1
+        # 只校正「已复盘」的历史记录；未复盘的占位记录交给正常复盘流程，
+        # 本脚本不替它改 reviewed（那会动 GUI 的【待复盘】计数）。
+        if not p.get("reviewed"):
+            skipped += 1
+            continue
         try:
             match_count, _is_hit = count_match(p.get("lot"), p.get("nums", ""), actual)
         except Exception:
             skipped += 1
             continue
-        if p.get("hits") != match_count:
-            p["hits"] = match_count
-            changed += 1
+        before = tuple(p.get(k) for k in REVIEW_FIELDS)
+        had_actual = bool(p.get("actual"))
+        stamp_review(p, actual=actual, draw_date=p.get("draw_date"), hits=match_count)
+        after = tuple(p.get(k) for k in REVIEW_FIELDS)
+        if before == after:
+            continue
+        changed += 1
+        if not had_actual:
+            filled += 1
+        if before[REVIEW_FIELDS.index("prize_tier")] != after[REVIEW_FIELDS.index("prize_tier")] \
+                or before[REVIEW_FIELDS.index("prize_status")] != after[REVIEW_FIELDS.index("prize_status")]:
+            prize_fixed += 1
 
     ok = safe_write_json(PRED_FILE, preds)
     if not ok:
         raise SystemExit("[backfill] 原子写失败！请从备份恢复: %s" % BACKUP_FILE)
-    return {"filled": filled, "changed": changed, "skipped": skipped}
+    return {"filled": filled, "changed": changed, "skipped": skipped,
+            "prize_fixed": prize_fixed}
 
 
 # ---------------------------------------------------------------------------

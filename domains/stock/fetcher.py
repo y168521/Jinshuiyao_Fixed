@@ -13,6 +13,20 @@ from datetime import datetime, timedelta
 logger = logging.getLogger(__name__)
 
 
+def get_stock_cache_dir():
+    """股票缓存的唯一路径真源：本机运行目录优先，旧同步树兜底。
+
+    JS-20261208-03：元数据（金水谣数据/stock/cache_meta.json）和真实缓存
+    长期不在同一处——元数据只写内存会话，缓存文件却在本机运行目录。
+    路径抽成函数，写入端和统计端共用，避免两边各算一套。
+    """
+    try:
+        from config.path_resolver import get_local_runtime_dir
+        return get_local_runtime_dir(os.path.join("cache", "stock"))
+    except Exception:
+        return os.path.join("金水谣数据", "stock", "cache")
+
+
 class StockFetcher:
     """A股数据获取器
 
@@ -25,11 +39,7 @@ class StockFetcher:
     def __init__(self, cache_dir=None):
         if cache_dir is None:
             # JS-20261120：缓存写到本机运行目录，不进坚果云同步树
-            try:
-                from config.path_resolver import get_local_runtime_dir
-                cache_dir = get_local_runtime_dir(os.path.join("cache", "stock"))
-            except Exception:
-                cache_dir = os.path.join("金水谣数据", "stock", "cache")
+            cache_dir = get_stock_cache_dir()
         self.cache_dir = cache_dir
         os.makedirs(self.cache_dir, exist_ok=True)
         self._ak = None

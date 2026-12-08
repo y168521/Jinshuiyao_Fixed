@@ -473,32 +473,30 @@ class Fetcher:
             # 8位纯数字（如 13184950）→ 拆成 1,3,1,8,4,9+5 假号，污染复盘/大脑学习。
             # 修法：先用 td 内"7个数字（可空格分隔）"定位号码串，只接受拆出恰好7位；
             # 8位纯数字（销售额）不再当作号码。兼容旧紧凑格式 3062011。
-            digits = None
-            spaced = re.search(r'<td[^>]*>\s*((?:\d\s+){6}\d)', row)
-            if spaced:
-                digits = re.sub(r'\s+', '', spaced.group(1))
+            # JS-20261208-01：优先取 cfont2 号码单元格，按 token 拆成
+            # 「6 个主区单号 + 1 个特别号」。特别号 0-14 可能是两位数
+            # （页面上是 '… 6 12'），旧正则 `(?:\d\s+){6}\d` 只吃一位，
+            # 于是 12 被截成 1 —— 错号比缺号更危险，会污染复盘和大脑学习。
+            cell = re.search(r'<td[^>]*class="[^"]*cfont2[^"]*"[^>]*>(.*?)</td>',
+                             row, re.DOTALL)
+            cell_text = re.sub(r'<[^>]+>', ' ', cell.group(1)) if cell else ''
+            tokens = re.findall(r'\d+', cell_text)
+            if len(tokens) == 7:
+                reds, blue = tokens[:6], tokens[6]
+            elif len(tokens) == 1 and len(tokens[0]) in (7, 8):
+                # 兼容连写：7 位=特别号 0-9；8 位=特别号 10-14
+                joined = tokens[0]
+                reds, blue = list(joined[:6]), joined[6:]
             else:
-                compact = re.search(r'<td[^>]*>\s*(\d{7})(?!\d)', row)
-                if compact:
-                    digits = compact.group(1)
-            if not digits or len(digits) != 7:
                 continue
-            nums_raw = digits
-            # 7位：前6位每位0-9，第7位（特别号）0-9
-            reds = list(nums_raw[:6])
-            blue = nums_raw[6]
-            # 前6位必须都是0-9
-            if not all(c.isdigit() and 0 <= int(c) <= 9 for c in reds):
+            # 前 6 位必须都是 0-9；特别号 0-14
+            if len(reds) != 6 or any(
+                    len(x) != 1 or not x.isdigit() or not (0 <= int(x) <= 9)
+                    for x in reds):
                 continue
-            # 第7位0-14
-            try:
-                blue_int = int(blue)
-                if not (0 <= blue_int <= 14):
-                    continue
-            except Exception as e:
-                logger.debug("_parse_500_qxc: 单条解析失败跳过: %s", e)
+            if not blue.isdigit() or not (0 <= int(blue) <= 14):
                 continue
-            nums_str = ",".join(reds) + "+" + blue
+            nums_str = ",".join(reds) + "+" + str(int(blue))
             result = PeriodNormalizer.normalize(period_int, name)
             if result is not None:
                 period_int = result
@@ -1203,13 +1201,44 @@ class Fetcher:
                 return None
             return ",".join(f"{x:02d}" for x in nums[:3])
         if name == "七乐彩":
+            # JS-20261208-01：保留特别号（7 个基本号 + 1 个特别号）。
+            # 旧实现只返回前 7 个号，于是每次 _save 都把特别号删掉——
+            # 解析器（_parse_500_qlc）明明取到了 +特别号，落盘时又被抹掉，
+            # 导致 lot_data 894 期全部缺特别号、二等/四等/六等永远判不到。
+            # 特别号必须 1~30 且不与基本号重复（官方从剩余 23 个号里摇）。
             if len(nums) < 7 or not all(1 <= x <= 30 for x in nums[:7]):
                 return None
-            return ",".join(f"{x:02d}" for x in nums[:7])
+            reds = nums[:7]
+            special = None
+            if "+" in raw:
+                tail = [int(x) for x in re.findall(r"\d+", raw.split("+", 1)[1])]
+                # 特别号越界/与基本号重复 → 只丢特别号，保留真实主区；
+                # 整期丢掉会造成数据缺口，写错号则会污染判奖，两者都不取。
+                if tail and 1 <= tail[0] <= 30 and tail[0] not in reds:
+                    special = tail[0]
+            elif len(nums) >= 8 and 1 <= nums[7] <= 30 and nums[7] not in reds:
+                # 兼容把特别号放在第 8 个逗号位的历史写法
+                special = nums[7]
+            out = ",".join(f"{x:02d}" for x in reds)
+            return out + ("+%02d" % special if special is not None else "")
         if name == "七星彩":
-            if len(nums) < 7 or not all(0 <= x <= 14 for x in nums[:7]):
-                return None
-            return ",".join(f"{x:02d}" for x in nums[:7])
+            # JS-20261208-01：前 6 位各 0-9 + 特别号 0-14，必须保留 '+' 分区。
+            # 旧实现把 '+' 压成逗号、还补成两位（'3,0,6,2,0,1+1' →
+            # '03,00,06,02,00,01,01'），下游取主区时会把特别号当第 7 个主号，
+            # digit_bias / 遗漏统计全部学错。特别号 10~14 是合法的，不能只认一位。
+            if "+" in raw:
+                front = [int(x) for x in re.findall(r"\d+", raw.split("+", 1)[0])]
+                back = [int(x) for x in re.findall(r"\d+", raw.split("+", 1)[1])]
+                if len(front) != 6 or len(back) != 1:
+                    return None
+                if not all(0 <= x <= 9 for x in front) or not (0 <= back[0] <= 14):
+                    return None
+                return ",".join(str(x) for x in front) + "+" + str(back[0])
+            # 兼容无 '+' 的写法：前 6 位主区、第 7 个 token 是特别号
+            if (len(nums) >= 7 and all(0 <= x <= 9 for x in nums[:6])
+                    and 0 <= nums[6] <= 14):
+                return ",".join(str(x) for x in nums[:6]) + "+" + str(nums[6])
+            return None
         if name == "快乐8":
             if len(nums) < 20 or not all(1 <= x <= 80 for x in nums[:20]):
                 return None
@@ -1272,6 +1301,18 @@ class Fetcher:
                         if existing_valid and not new_valid:
                             diag["bad_period"] += 1
                             continue
+                        # JS-20261208-08：副区（特别号/后区）不许被「不提供副区的源」降级覆盖。
+                        # 实测事故：七乐彩 894 期特别号已被官方回填，但每小时 data_refresh
+                        # 用一个只给 7 个基本号的源重存整表 → 特别号被逐期抹掉，
+                        # 二等/四等/六等又永远判不到（缺号是我们自己制造的，最不该发生）。
+                        # 旧记录有 '+' 分区、新记录没有 → 保留本地这条更完整的记录，
+                        # 其余字段（奖池/销售额等）仍以新值为准（见下方继承逻辑）。
+                        # 取舍：若新源主区与本地不同，宁可保留本地「主区+副区」这一对，
+                        # 也不做「新主区+旧副区」拼盘（拼错对子是更难发现的错号）。
+                        if ("+" in existing_nums and "+" not in new_nums
+                                and name in ("七乐彩", "七星彩")):
+                            diag["zone_downgrade"] = diag.get("zone_downgrade", 0) + 1
+                            item["nums"] = existing_nums
                         # JS-20261127-06：降级源只有期号/号码，没有奖池类字段——
                         # 整条替换前先把本地已有值继承过来，不许抹掉。
                         # 官方源带来了新值时以新值为准（见 tests/unit/test_fetcher_save_pool.py）

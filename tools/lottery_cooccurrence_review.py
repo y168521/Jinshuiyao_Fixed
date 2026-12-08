@@ -45,7 +45,12 @@ SPEC = {
     "快乐8":  [("front", 80, 20, "set")],
     "福彩3D": [("front", 10, 3, "repl")],
     "排列三": [("front", 10, 3, "repl")],
-    "七星彩": [("front", 10, 7, "repl")],
+    # JS-20261207-06：七星彩官方规则是「前 6 位各 0-9 + 后区 0-14」
+    # （见 tests/unit/test_z_qxc_official.py 顶部说明），主区只有 6 位。
+    # 原来写成 7 位：每对共现期望按 0.2531 算，而 6 位实际是 0.1956，
+    # 894 期下每对期望从 226 降到 175，55 对里 51 对被判"显著偏少"——
+    # 一个纯形状错误造出"发现大规律"的假结论。
+    "七星彩": [("front", 10, 6, "repl")],
 }
 
 
@@ -186,6 +191,24 @@ def run_one(name):
     summary = {}
     for (field, N, k, kind) in SPEC[name]:
         uni = field_uniformity(rows, field, N, kind)
+        # JS-20261207-06：先做数据形状预检——"实际位数"必须等于 SPEC 的 k。
+        # 实测七星彩数据是「6 位主区 + 1 个 0~14 的副区值」，而 SPEC 写的是
+        # 7 位独立数字：按 7 位建模，每对共现期望被高估（0.253 vs 实际 0.196），
+        # 于是 55 对里有 51 对被判"显著偏少"，看起来像发现了大规律，其实是
+        # 形状不符的必然结果。这种假结论比没有结论更糟，必须直接跳过并说明原因。
+        lengths = Counter(len(r[2] if field == "front" else r[3]) for r in rows)
+        observed_k = lengths.most_common(1)[0][0] if lengths else 0
+        if observed_k != k:
+            summary[field] = {
+                "n_pairs": 0, "n_draws": len(rows),
+                "expected_k": k, "observed_lengths": dict(lengths),
+                "shape_ok": False,
+                "uniformity": uni,
+                "skipped_reason": (
+                    f"数据形状与 SPEC 不符：期望 {k} 位，实际 {observed_k} 位"
+                    f"（分布 {dict(lengths)}），共现检验不适用"),
+            }
+            continue
         res = cooccurrence_for_field(rows, field, N, k, kind)
         if not res:
             continue
@@ -195,6 +218,7 @@ def run_one(name):
             "n_pairs": len(res), "n_draws": len(rows),
             "top_pair": top["pair"], "top_z": top["z"], "top_p": top["p"],
             "n_significant_raw": len(sig),
+            "shape_ok": True,
             "uniformity": uni,
         }
         for x in res:
@@ -222,6 +246,12 @@ def main():
             continue
         print(f"\n--- {name} ---")
         for field, s in r["summary"].items():
+            if s.get("shape_ok") is False:
+                # JS-20261207-06：数据位数与 SPEC 不符时直接跳过，
+                # 否则会按错误位数算出"满屏显著"的假结论。
+                print(f"  [{field}] 跳过：{s.get('skipped_reason', '数据形状不符')}")
+                bad_fields.append(f"{name}/{field}（形状不符）")
+                continue
             u = s["uniformity"]
             uni_tag = f"均匀(chi/df={u['chi_per_df']:.2f},p={u['p']:.3f})" \
                 if u["ok"] else f"**不均(chi/df={u['chi_per_df']:.2f},p={u['p']:.2e})**"

@@ -64,6 +64,60 @@ def parse_reds(s):
     return nums
 
 
+def qxc_groups(nums_str):
+    """把七星彩票面拆成「6 个前区位 + 后区」的候选集合。
+
+    七星彩是位置型彩票，一注 = 6 个位置各 1 个数字 + 后区 1 个（0-14）。
+    复式写法为每位给多个候选，用 `/` 分隔，例如
+    `02/05,03/05,04,08,06/09,02+00`（第 1、2、5 位各 2 个候选）。
+
+    返回 (positions, back)：
+      positions —— list[set[int]]，每个位置一个候选集合（单式集合里只有 1 个号）
+      back      —— set[int]，后区候选（无后区则为空集合）
+
+    为什么要单独解析：以前直接 `re.findall(r'\\d+')` 把整串拍平，
+    `02/05` 会变成两个"位置"，导致后面所有位置整体错位（复式被当成单式、
+    还截掉尾部位置）。复式必须保留位置结构，否则命中数、奖级全部算错。
+    """
+    raw = str(nums_str or "").strip()
+    if not raw:
+        return [], set()
+    front_str, sep, back_str = raw.partition("+")
+    groups = [p for p in re.split(r"[,，]", front_str) if p.strip()]
+    positions = [sorted({int(x) for x in re.findall(r"\d+", p)}) for p in groups]
+    if sep:
+        back_raw = [int(x) for x in re.findall(r"\d+", back_str)]
+    elif len(positions) == 7:
+        # 兼容历史/开奖的「7 个逗号分隔数字」写法（如 "1,2,3,4,5,6,07"）：
+        # 最后一位就是后区。官方开奖页与早期预测都这么存，不能当成第 7 个前区号。
+        back_raw = positions.pop()
+    elif len(positions) > 7:
+        # 无 + 却超过 7 段（防御）：前 6 段当前区，其余并进后区候选
+        back_raw = [n for g in positions[6:] for n in g]
+        positions = positions[:6]
+    else:
+        back_raw = []
+    positions = [{n for n in g if 0 <= n <= 9} for g in positions]
+    back = {n for n in back_raw if 0 <= n <= 14}
+    return positions, back
+
+
+def qxc_position_hits(pred_str, actual_str):
+    """七星彩按位命中数（支持复式）= (前区命中位数, 后区是否命中)。
+
+    复式按「最优一注」口径：开奖号落在某位候选集合里，这一位就算命中。
+    这正是官方复式投注里最佳那一注的命中数，且不会高估（其它组合只会更差）。
+    """
+    pred_pos, pred_back = qxc_groups(pred_str)
+    act_pos, act_back = qxc_groups(actual_str)
+    front = 0
+    for i, act in enumerate(act_pos[:6]):
+        if i < len(pred_pos) and act and act <= pred_pos[i]:
+            front += 1
+    back = 1 if (act_back and pred_back and act_back <= pred_back) else 0
+    return front, back
+
+
 def count_match(lot, pred_str, actual_str):
     """命中计数单一真源 —— 返回 (match_count, is_hit)。
 
@@ -123,9 +177,17 @@ def count_match(lot, pred_str, actual_str):
             n = sum(min(pc[k], ac.get(k, 0)) for k in pc)
             return n, n >= 3
         if lot == "七星彩":
-            pd_, ad = _front(pred_str), _front(actual_str)
-            n = sum(1 for a, b in zip(pd_, ad) if a == b)
-            return n, n >= 2
+            if is_dantuo(pred_str):
+                # 位置型胆拖票面只存「4 个胆码数字 + 2 位多选」，胆码没带位置，
+                # 无法映射回具体第几位 ⇒ 这里保持历史拍平比对口径，不擅自改
+                # （改了会让 9 条历史记录的 hits 静默变化）。奖级侧一律
+                # 判 not_applicable，两者口径各司其职。
+                pd_, ad = _front(pred_str), _front(actual_str)
+                n = sum(1 for a, b in zip(pd_, ad) if a == b)
+                return n, n >= 2
+            # JS-20261208-05：改走位置解析，复式（a/b）不再整体错位。
+            front, _back = qxc_position_hits(pred_str, actual_str)
+            return front, front >= 2
         if lot == "快乐8":
             n = len(set(_front(pred_str)) & set(_front(actual_str)))
             return n, n >= 5
@@ -331,6 +393,21 @@ def normalize_ticket(lot, nums_str, keep_structure=False):
             nums = list(dict.fromkeys(nums))
         return ",".join(f"{x:02d}" for x in sorted(nums))
     elif lot == "七星彩":
+        # JS-20261208-05：复式必须保留位置结构。
+        # 旧实现无论 keep_structure 与否都把整串拍平成数字列表再取前 6 个，
+        # 于是 `02/05,03/05,04,08,06/09,02+00`（6 位真复式）被压成
+        # `02,05,03,05,04,08+00` —— 既是假单式，又丢掉了第 5、6 位，
+        # 票面完全变了（错号比缺号更危险）。
+        if keep_structure:
+            positions, _back = qxc_groups(red_str)
+            pos = [sorted(g) for g in positions[:6]]
+            while len(pos) < 6:
+                pos.append([random.randint(0, 9)])
+            back = [int(x) for x in blue_numbers if 0 <= x <= 14][:1] if blue_numbers else []
+            if not back:
+                back = [random.randint(0, 14)]
+            return (",".join("/".join(f"{x:02d}" for x in g) for g in pos)
+                    + "+" + f"{back[0]:02d}")
         front = [int(x) for x in red_numbers if 0 <= x <= 9][:6]
         back = [int(x) for x in blue_numbers if 0 <= x <= 14][:1] if blue_numbers else []
         while len(front) < 6:

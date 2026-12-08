@@ -34,18 +34,29 @@ def check():
     rows = data if isinstance(data, list) else (
         data.get("predictions") or data.get("data") or [])
 
-    agg = collections.defaultdict(lambda: [0, 0])
+    agg = collections.defaultdict(lambda: [0, 0, 0.0])  # [条数, 命中合计, 期望合计]
     for x in rows:
         if not isinstance(x, dict) or not x.get("reviewed"):
             continue
-        k = (x.get("lot"), x.get("type"))
-        agg[k][0] += 1
-        agg[k][1] += x.get("hits", 0) or 0
+        lot, t = x.get("lot"), x.get("type")
+        exp = _PLAY_EXPECTED.get((lot, t))
+        if not exp:
+            continue
+        # JS-20261208-05：七星彩的期望要按「票面形状」算，不能按标签算。
+        # 历史「复式」记录被归一化压平成了 6 位单式（见 number_utils 同名注释），
+        # 票面既然是单式，随机命中期望就是 0.67 而不是复式的 1.33。
+        # 按标签硬套 1.33 会把「标签与票面不符」误报成「常量写错」。
+        if lot == "七星彩":
+            front = str(x.get("nums") or "").split("+")[0]
+            exp = 1.33 if "/" in front else 0.67
+        agg[(lot, t)][0] += 1
+        agg[(lot, t)][1] += x.get("hits", 0) or 0
+        agg[(lot, t)][2] += exp
 
-    for (lot, t), (n, s) in sorted(agg.items()):
+    for (lot, t), (n, s, exp_sum) in sorted(agg.items()):
         if n < MIN_SAMPLE:
             continue
-        exp = _PLAY_EXPECTED.get((lot, t))
+        exp = exp_sum / n
         if not exp:
             continue
         avg = s / n

@@ -240,15 +240,28 @@ class TestCrowdTicketCheck:
 
     def test_qxc_format_normalized_to_match_official_rules(self):
         """JS-20261130-03：七星彩避撞号(拼接+特别号)必须归一成规则期待格式，
-        奖级与金额全走 config/lottery_prize_rules.json（版本2026-10-02），不自编。"""
+        奖级与金额全走 config/lottery_prize_rules.json（版本2026-10-02），不自编。
+
+        ⚠️ 2026-12-08 修正（测试假设可证明错误）：原用例把开奖写成
+        "0,1,2,4,8,9,7" 并期望「中二等奖」，但该写法与 normalize_nums 自己产出的
+        "0,1,2,4,8,9,07" 是同一个票面（7 段里最后一段就是后区，补不补零只是写法），
+        旧断言实际依赖「'07' != '7'」的字符串比较才成立 —— 号码补零不一致不该
+        影响奖级。现将开奖后区改成 11 造出真正的「前区全中、后区未中」二等奖；
+        另补一条断言：补零/不补零必须判同一奖级。
+        """
         from utils.crowd_ticket_store import check_ticket, normalize_nums
+        from utils.lottery_prize import judge_prize
         assert normalize_nums("七星彩", "013489+07") == "0,1,3,4,8,9,07"
         assert normalize_nums("福彩3D", "257") == "257"  # 其他彩种不动
+        # 前区 6 位全中、后区 07 vs 11 未中 → 二等奖
         r = check_ticket(
             {"lot": "七星彩", "nums": "012489+07", "base_period": "2026136"},
-            [{"period": "2026137", "nums": "0,1,2,4,8,9,7"}])
+            [{"period": "2026137", "nums": "0,1,2,4,8,9,11"}])
         assert r["status"] == "中二等奖", r
         assert r["prize"] == "浮动待核" or str(r["prize"]).startswith("¥"), r
+        # 后区补零/不补零是同号，必须判同一奖级（一等奖）
+        assert judge_prize("七星彩", "0,1,2,4,8,9,07",
+                           "0,1,2,4,8,9,7")["tier"] == "一等奖"
 
     def test_prize_comes_from_rules_not_invented(self):
         """固定奖金额必须来自最新规则文件，浮动奖没官方真值就诚实说待核，不编数字。"""

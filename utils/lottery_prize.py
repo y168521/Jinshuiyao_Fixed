@@ -279,13 +279,15 @@ def judge_prize(lot, pred_str, actual_str, rules=None, pred_type=None):
             #   五等 4 或 3+后 ｜ 六等 3 或 2+后 或 1+后 或 仅后
             # 旧实现按"最长连续段"判，与官方不符：中 3 位但不连续会漏判、
             # 中 2 位反而误判成中奖（双向错误）。奖金仍取规则表，判定顺序与官方一致。
-            from utils.crowd_ticket_store import normalize_nums
-            p = _split(normalize_nums("七星彩", pred_str))
-            a = _split(normalize_nums("七星彩", actual_str))
-            if len(p) != 7 or len(a) != 7:
+            # JS-20261208-05：改走位置解析，复式（用 / 分隔的每位多候选）
+            # 也能判。旧实现先把票面拍平成 7 个数字再逐位比，复式会被拆成
+            # 「假 7 位」→ len != 7 → 直接判「判不了」，复式长期不参与奖级复盘。
+            from utils.number_utils import qxc_groups, qxc_position_hits
+            ppos, _pb = qxc_groups(pred_str)
+            apos, _ab = qxc_groups(actual_str)
+            if len(apos) != 6 or len(ppos) < 6:
                 return _ret(None, STATUS_NOT_APPLICABLE)
-            f = sum(1 for i in range(6) if p[i] == a[i])
-            b = 1 if p[6] == a[6] else 0
+            f, b = qxc_position_hits(pred_str, actual_str)
             if f == 6 and b:
                 return _ret("一等奖", STATUS_WIN, _prize_of(spec, "一等奖"))
             if f == 6:

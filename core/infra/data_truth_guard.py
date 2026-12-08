@@ -68,6 +68,28 @@ CACHE_SOURCE_REAL = "real"
 CACHE_SOURCE_MOCK = "mock"
 
 
+def _fund_cache_source_kind(src):
+    """把基金缓存里的 source 归类为 real / mock / legacy。
+
+    JS-20261208-04：真实写入端不只写 "real" —— 基金外围风险缓存写的是
+    "天天基金(fundf10.eastmoney.com)" 这类可读来源名。旧判据只认字面
+    "real"，实测把 24 个真实缓存全判成「无来源标记、不可信」（假红），
+    其中还有 ok=true 的正常数据。规则改为：
+      · 空/缺失 → legacy（真的没法判断来源）
+      · 含 mock / 模拟 / 随机 → mock（必须拦）
+      · 其余非空 → real（有明确来源名即可信）
+    """
+    if src is None:
+        return "legacy"
+    s = str(src).strip()
+    if not s:
+        return "legacy"
+    low = s.lower()
+    if low == CACHE_SOURCE_MOCK or "mock" in low or "模拟" in s or "随机" in s:
+        return "mock"
+    return "real"
+
+
 def _dtg_find_jinshuiyao_dir() -> str:
     """定位 jinshuiyao 源码目录（各检查项再用 `..` 回到仓库根拼数据路径）
 
@@ -290,11 +312,13 @@ def _dtg_check_history_freshness(csv_path: str):
         newest = max(dates)
         age_days = (datetime.now() - newest).days
         if age_days > MATCH_STALE_FAIL_DAYS:
-            return ("fail", f"历史赛果最新一场为 {newest:%Y-%m-%d}（{age_days}天前），已超{MATCH_STALE_FAIL_DAYS}天",
+            return ("fail", f"历史赛果素材最新一场为 {newest:%Y-%m-%d}（{age_days}天前），已超{MATCH_STALE_FAIL_DAYS}天",
                     "补更最新赛季真实赛果，或暂停基于该素材的回测")
         if age_days > MATCH_STALE_WARN_DAYS:
-            return ("warn", f"历史赛果最新一场为 {newest:%Y-%m-%d}（{age_days}天前），超{MATCH_STALE_WARN_DAYS}天未补更",
-                    "将已完赛的真实结果追加进 matches_real.csv")
+            return ("warn",
+                    f"历史赛果回测素材最新一场为 {newest:%Y-%m-%d}（{age_days}天前），"
+                    f"超{MATCH_STALE_WARN_DAYS}天未补更（仅影响回测素材，实时赛事/预测不受影响）",
+                    "用官方可核验来源补录已完赛结果到 matches_real.csv（禁止估算/编造）")
         return "pass", f"历史赛果最新一场为 {newest:%Y-%m-%d}（{age_days}天前），共{total}行，新鲜度正常", None
     except Exception as e:
         return "warn", f"历史赛果新鲜度检测失败: {e}", None
@@ -445,10 +469,11 @@ def _dtg_scan_fund_cache(cache_dir: str):
         except (OSError, ValueError):
             continue
         src = payload.get("source") if isinstance(payload, dict) else None
-        if src == CACHE_SOURCE_MOCK:
+        kind = _fund_cache_source_kind(src)
+        if kind == "mock":
             mock_files += 1
             mock_names.append(fname)
-        elif src != CACHE_SOURCE_REAL:
+        elif kind == "legacy":
             legacy_files += 1
             legacy_names.append(fname)
     return total, stale_files, mock_files, mock_names, legacy_files, legacy_names
@@ -561,11 +586,32 @@ def _dtg_check_lottery(jinshuiyao_dir: str) -> dict:
                 if (fc.startswith(lot_key) or fc.startswith(lot_label)) and fname.endswith(".json"):
                     total_files += 1
                     try:
-                        age_days = (datetime.now() - datetime.fromtimestamp(
-                            os.path.getmtime(os.path.join(lot_dir, fname)))).total_seconds() / 86400
+                        # JS-20261208-01：新鲜度按「最新开奖日期」判，不按文件 mtime。
+                        # 抓取器失败时也可能重写文件（哪怕内容没变），mtime 照样刷新，
+                        # 用 mtime 会把陈旧数据报成新鲜——Data.freshness_minutes 早已
+                        # 改掉这个坑，这里漏改，等于巡检还在用旧尺子。
+                        fp = os.path.join(lot_dir, fname)
+                        age_days = None
+                        basis = ""
+                        try:
+                            with open(fp, encoding="utf-8") as f:
+                                rows = json.load(f)
+                            dates = [str(x.get("time"))[:10] for x in rows
+                                     if isinstance(x, dict) and x.get("time")]
+                            if dates:
+                                latest = max(dates)
+                                age_days = (datetime.now() - datetime.strptime(
+                                    latest, "%Y-%m-%d")).total_seconds() / 86400
+                                basis = f"最新开奖 {latest}"
+                        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                            age_days = None
+                        if age_days is None:
+                            age_days = (datetime.now() - datetime.fromtimestamp(
+                                os.path.getmtime(fp))).total_seconds() / 86400
+                            basis = "无开奖日期，退回文件时间"
                         if age_days > LOT_STALE_WARN_DAYS:
                             stale_files += 1
-                            stale_names.append(f"{lot_label}({int(age_days)}天未更新)")
+                            stale_names.append(f"{lot_label}({int(age_days)}天未更新,{basis})")
                     except OSError:
                         pass
                     break
@@ -578,7 +624,7 @@ def _dtg_check_lottery(jinshuiyao_dir: str) -> dict:
                        "detail": detail, "action": "检查数据抓取模块是否正常运行", "count": total_files})
     else:
         checks.append({"name": "彩票数据文件", "status": "pass", "source": SOURCE_REAL_API,
-                       "detail": f"{total_files}个彩种数据文件均在3天内更新", "action": None, "count": total_files})
+                       "detail": f"{total_files}个彩种数据文件最新开奖日期均在3天内", "action": None, "count": total_files})
     pred_path = os.path.normpath(os.path.join(jinshuiyao_dir, "..", "金水谣数据", "predictions.json"))
     ps, pd, pa = _dtg_check_predictions_file(pred_path)
     checks.append({"name": "预测记录有效性", "status": ps,

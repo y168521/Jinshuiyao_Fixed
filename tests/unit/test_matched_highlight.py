@@ -147,6 +147,25 @@ def test_detail_window_balls_get_gold_outline():
         "详情窗标题必须从列定义派生，不许手写错位"
 
 
+def test_qxc_fushi_highlight_is_position_aware():
+    """七星彩复式（每位多候选）必须按位标中号，不能退回数字交集（JS-20261208-05）。
+
+    位置型彩票里「号出现过但位置不对」不算中；集合口径会把别的位置的号也标成中号。
+    """
+    p = {"lot": "七星彩", "nums": "02/05,03/05,04,08,06/09,02+00",
+         "actual": "02,03,04,05,06,02+00", "reviewed": True}
+    mf, mb = matched_parts(p)
+    assert mf == [2, 3, 4, 6, 2], mf
+    assert mb == [0], mb
+
+
+def test_qxc_wrong_position_not_marked():
+    p = {"lot": "七星彩", "nums": "09,01,02,03,04,05+00",
+         "actual": "01,09,02,03,04,05+00", "reviewed": True}
+    mf, _mb = matched_parts(p)
+    assert mf == [2, 3, 4, 5], "第 3-6 位才中；前两位是错位，不能算"
+
+
 def test_win_tag_color_is_theme_semantic():
     """中奖用香槟金（强调语义），不许引入禁用色。"""
     src = open(MAIN_WINDOW, encoding="utf-8").read()
