@@ -294,15 +294,25 @@ def _is_hit(record: Dict[str, Any]) -> bool:
 
 
 def _is_prize_win(record: Dict[str, Any]) -> bool:
-    """真中奖：拿到官方奖级（prize_tier 非空）或判定为 win。
+    """真中奖：以官方奖级新字段为准，历史 judge_status 只在无新字段时兜底。
 
     JS-20261203-26：`_is_hit` 的口径是"中了几个号"（hits>0，沾边），
     用户要"只看中奖的"时不能用它——中 1 个号也会被算进来。
-    这里只认官方奖级（六等奖/选十中五/组六…），来源是 review_writeback 写回的
-    prize_tier / judge_status。
+
+    JS-20261208-01：修复"只看中奖"却夹着"未中奖"行的问题。根因是历史脏数据——
+    `judge_status='win'`（12-03 旧口径写的），但官方奖级新字段 `prize_status='lose'`、
+    prize_tier/amount 全空（手算官方规则确实没中）。两个字段打架：筛选看旧字段把
+    脏值捞进来，"奖金参考"列看新字段显示"未中奖"。
+
+    新口径优先级：① prize_tier 非空 → 中奖；② prize_status 明确 win/lose → 以它为准
+    （lose 直接否掉旧的脏 win）；③ 都没有官方字段的老记录 → 兼容 judge_status=win。
     """
     if record.get("prize_tier"):
         return True
+    prize_status = str(record.get("prize_status") or "").strip().lower()
+    if prize_status in ("win", "lose"):
+        return prize_status == "win"
+    # 无官方判定字段的老记录：才退回历史 judge_status（兼容 12-03 前数据）
     return str(record.get("judge_status") or "").strip().lower() == "win"
 
 
