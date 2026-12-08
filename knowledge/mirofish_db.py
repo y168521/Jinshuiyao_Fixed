@@ -36,7 +36,9 @@ logger = logging.getLogger(__name__)
 
 # 跨实例并发写锁：服务器线程化后，多个请求可能各自 new MiroFishDB() 并同时 add_card，
 # 若不串行化，后保存者会覆盖先保存者的数据造成丢失。该锁保证 read-modify-write 原子。
-_DB_WRITE_LOCK = threading.Lock()
+# JS-20261208-11：改 RLock——add_card 持有锁后要调 _save()，_save 现在也会取锁做
+# 「写前重载 + 按 id 合并」，普通 Lock 会自锁死。
+_DB_WRITE_LOCK = threading.RLock()
 
 # 默认数据库路径
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mirofish_db.json")
@@ -79,30 +81,63 @@ class MiroFishDB:
         return self._save()
 
     def _save(self):
-        """保存数据库（原子写入）"""
-        self._update_stats()
-        try:
-            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        """保存数据库（原子写入，写前合并磁盘上的卡片，绝不丢别人的更新）。
+
+        JS-20261208-11：此前直接覆盖磁盘。桌面 GUI / 网页服务 / 定时任务各自持有
+        一份内存快照，谁后写谁把别人的新增冲掉——实测 20:02 的一次覆盖把 21 张
+        策略卡（engine_hook 卡）全部冲没，预测时知识库咨询永远返回"0 张"，
+        用户看到的就是「知识库好像没被调用」。
+
+        现在写前在锁内重读磁盘，按 id 取并集（内存优先）：
+          · 内存里改过的卡 → 用内存的值（use_count/effectiveness 等）
+          · 只在磁盘上有的卡（别的实例刚建的）→ 保留
+        没有删除接口，所以"并集"不会复活被删数据。
+        """
+        with _DB_WRITE_LOCK:
             try:
-                from utils.safe_json import safe_write_json
-                safe_write_json(self.db_path, self._data)
-            except ImportError:
-                # 降级为原子写入（手动实现）
-                import tempfile
-                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.db_path))
+                disk = self._load() or {}
+            except Exception as e:
+                logger.warning("知识库保存前重载失败(按内存写): %s", e)
+                disk = {}
+            disk_cards = disk.get("cards") or []
+            mine_cards = self._data.get("cards") or []
+            if disk_cards:
+                merged = list(mine_cards)
+                seen = {c.get("id") for c in mine_cards if c.get("id")}
+                kept = 0
+                for c in disk_cards:
+                    cid = c.get("id")
+                    if cid and cid not in seen:
+                        merged.append(c)
+                        seen.add(cid)
+                        kept += 1
+                if kept:
+                    logger.info("知识库保存合并: 保留其它实例新增的 %d 张卡片", kept)
+                self._data["cards"] = merged
+
+            self._update_stats()
+            try:
+                os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
                 try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as f:
-                        json.dump(self._data, f, ensure_ascii=False, indent=2)
-                    os.replace(tmp, self.db_path)
-                except Exception as e:
-                    logger.warning("知识库加载失败，使用默认空库: %s", e)
-                    try: os.unlink(tmp)
-                    except Exception: pass
-                    raise
-            return True
-        except IOError as e:
-            logger.error("知识库保存失败: %s", e)
-            return False
+                    from utils.safe_json import safe_write_json
+                    safe_write_json(self.db_path, self._data)
+                except ImportError:
+                    # 降级为原子写入（手动实现）
+                    import tempfile
+                    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.db_path))
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as f:
+                            json.dump(self._data, f, ensure_ascii=False, indent=2)
+                        os.replace(tmp, self.db_path)
+                    except Exception as e:
+                        logger.warning("知识库加载失败，使用默认空库: %s", e)
+                        try: os.unlink(tmp)
+                        except Exception: pass
+                        raise
+                return True
+            except IOError as e:
+                logger.error("知识库保存失败: %s", e)
+                return False
 
     def _update_stats(self):
         """更新统计信息"""

@@ -429,7 +429,7 @@ class JinshuiyaoScheduler(TaskScheduler):
 
             # 智能大脑学习（按彩种分组，只学本次新复盘的最新一期）
             try:
-                from engines.smart_brain import SmartBrain
+                from engines.smart_brain import SmartBrain, main_zone_digits
                 brain = SmartBrain()
                 reviewed_lots = {p.get("lot", "") for p in reviewed_now}
                 for lot_name in sorted(reviewed_lots):
@@ -440,7 +440,8 @@ class JinshuiyaoScheduler(TaskScheduler):
                     if Data.has_period(lot_name, latest_per):
                         act_data, _ = Data.result(lot_name, latest_per)
                         if act_data:
-                            act_nums = parse_reds(clean_nums(act_data))
+                            # JS-20261208-11：只学主区（副区小号不得算主区命中）
+                            act_nums = main_zone_digits(lot_name, act_data)
                             brain.learn_from_review(lot_name, lot_preds, act_nums)
                 logger.info("[自动复盘] 智能大脑学习完成")
                 # 策略卡提炼: 复盘统计 → 引擎挂钩知识卡（幂等, 失败降级不影响复盘）

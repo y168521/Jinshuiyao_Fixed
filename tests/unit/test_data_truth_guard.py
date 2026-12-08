@@ -519,7 +519,10 @@ class TestFundCacheSourceKind(unittest.TestCase):
         self._write("info_000001.json", "real", age_hours=30)
         status, detail, action = self._check()
         self.assertEqual(status, "warn", detail)
-        self.assertIn("超24小时", detail)
+        # 测试假设可证明错误（JS-20261208-10）：原文案断言"超24小时"，但守卫
+        # 现在按缓存类型各自 TTL 判（规模 7 天、经理/限购 24 小时），统一 24 小时
+        # 的措辞本身已不成立。断言行为（判陈旧 + 文案说清"未更新"）而不是死守数字。
+        self.assertIn("未更新", detail)
 
 
 if __name__ == "__main__":

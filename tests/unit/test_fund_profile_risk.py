@@ -6,6 +6,7 @@
   - 评估逻辑：经理变更预警、规模·清盘与暴增预警、限购对定投的影响与变化方向
   - 诚实度：数据缺失时必须 ok=False 并提示"暂缺"，不得编造
 """
+import json
 import os
 import sys
 import unittest
@@ -270,6 +271,53 @@ class TestPurchaseLimit(unittest.TestCase):
                          "same")
         self.assertEqual(f._limit_change({"daily_limit_yuan": None}, {"daily_limit_yuan": 2}),
                          "changed")
+
+
+class TestPurchaseLimitTTL(unittest.TestCase):
+    """限购缓存 TTL 必须真的生效（JS-20261208-10）。
+
+    旧实现用 `old_payload.get("_expired")` 判断过期，而缓存从来没写过这个字段
+    → 只要写过一次就永不重抓。实测本机 8 只基金的限购数据停更 17 天，
+    `_dtg_check_fund_cache` 一直报「16 个缓存超 24 小时未更新」。
+    """
+
+    def setUp(self):
+        import tempfile
+        self.td = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def _write_cache(self, fetched_at, status="开放", status_text="开放申购"):
+        path = os.path.join(self.td, "profile_limit_000216.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"code": "000216", "kind": "limit",
+                       "fetched_at": fetched_at.strftime("%Y-%m-%d %H:%M:%S"),
+                       "source": "天天基金(fundf10.eastmoney.com)", "ok": True,
+                       "reason": "", "rows": [{"ok": True, "daily_limit_yuan": None,
+                                               "status": status,
+                                               "status_text": status_text}]},
+                      f, ensure_ascii=False)
+
+    def test_expired_cache_triggers_refetch(self):
+        self._write_cache(datetime.now() - timedelta(days=17))
+        f = FundProfileFetcher(cache_dir=self.td, delay=0)
+        calls = []
+        f._http_get = lambda url, referer=None: (
+            calls.append(url), "<span>单日累计购买上限2.00万元</span>")[1]
+        r = f.fetch_purchase_limit("000216")
+        self.assertEqual(len(calls), 1, "过期缓存必须重新抓取，不能永久冻结")
+        self.assertAlmostEqual(r["daily_limit_yuan"], 20000.0)
+
+    def test_fresh_cache_not_refetched(self):
+        self._write_cache(datetime.now())
+        f = FundProfileFetcher(cache_dir=self.td, delay=0)
+        calls = []
+        f._http_get = lambda url, referer=None: (calls.append(url), "")[1]
+        r = f.fetch_purchase_limit("000216")
+        self.assertEqual(len(calls), 0, "新鲜缓存不该重复抓取（省请求）")
+        self.assertEqual(r["status"], "开放")
 
 
 class TestScaleSurge(unittest.TestCase):

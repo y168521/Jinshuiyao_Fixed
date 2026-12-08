@@ -448,6 +448,28 @@ def _dtg_check_stock(jinshuiyao_dir: str) -> dict:
     return {"status": ss, "checks": checks}
 
 
+def _fund_kind_ttl_hours(kind):
+    """每种基金缓存自己的有效期（单一真源在 domains/fund/fund_profile_risk.py）。
+
+    JS-20261208-10：守卫此前对所有基金缓存统一按 24 小时判过期，但
+    `profile_scale_*.json` 的 TTL 是 7 天（规模按季度披露，7 天内不重抓是设计），
+    34 小时的 scale 缓存被判"陈旧"，属于假红。这里按 kind 取各自 TTL。
+    """
+    try:
+        from domains.fund.fund_profile_risk import (
+            MANAGER_TTL_HOURS, SCALE_TTL_DAYS, PURCHASE_TTL_HOURS,
+        )
+    except Exception:
+        return FUND_CACHE_STALE_HOURS
+    if kind == "scale":
+        return SCALE_TTL_DAYS * 24
+    if kind == "manager":
+        return MANAGER_TTL_HOURS
+    if kind == "limit":
+        return PURCHASE_TTL_HOURS
+    return FUND_CACHE_STALE_HOURS
+
+
 def _dtg_scan_fund_cache(cache_dir: str):
     """扫描基金缓存目录，按来源标记分类计数（JS-20261021-04）"""
     now = datetime.now()
@@ -460,20 +482,24 @@ def _dtg_scan_fund_cache(cache_dir: str):
         path = os.path.join(cache_dir, fname)
         total += 1
         try:
-            age_hours = (now - datetime.fromtimestamp(
-                os.path.getmtime(path))).total_seconds() / 3600
-            if age_hours > FUND_CACHE_STALE_HOURS:
-                stale_files += 1
             with open(path, "r", encoding="utf-8") as f:
                 payload = json.load(f)
         except (OSError, ValueError):
             continue
+        try:
+            age_hours = (now - datetime.fromtimestamp(
+                os.path.getmtime(path))).total_seconds() / 3600
+        except OSError:
+            age_hours = 0
+        kind = payload.get("kind") if isinstance(payload, dict) else None
+        if age_hours > _fund_kind_ttl_hours(kind):
+            stale_files += 1
         src = payload.get("source") if isinstance(payload, dict) else None
-        kind = _fund_cache_source_kind(src)
-        if kind == "mock":
+        kind_src = _fund_cache_source_kind(src)
+        if kind_src == "mock":
             mock_files += 1
             mock_names.append(fname)
-        elif kind == "legacy":
+        elif kind_src == "legacy":
             legacy_files += 1
             legacy_names.append(fname)
     return total, stale_files, mock_files, mock_names, legacy_files, legacy_names
@@ -521,7 +547,8 @@ def _dtg_check_fund_cache(jinshuiyao_dir: str):
                 f"{' 等' if legacy_n > 3 else ''}），已按不可信处理、下次取数会重拉真实数据",
                 "可手工清理旧格式缓存，让系统重新拉取真实数据")
     if stale > 0:
-        return ("warn", f"共{total}个缓存，{stale}个超{FUND_CACHE_STALE_HOURS}小时未更新",
+        return ("warn", f"共{total}个缓存，{stale}个超过各自有效期未更新"
+                        "（经理/限购 24 小时、规模 7 天，按缓存类型判定）",
                 "清除过期缓存，重新拉取真实数据")
     return "pass", f"{total}个缓存文件均为真实数据来源且未过期", None
 

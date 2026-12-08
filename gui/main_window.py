@@ -5102,6 +5102,7 @@ class App:
             # 智能大脑学习
             if self.brain is not None:
                 try:
+                    from engines.smart_brain import main_zone_digits
                     reviewed_lots = set(p.get("lot", "") for p in unrev if p.get("reviewed"))
                     for lot_name in reviewed_lots:
                         lot_preds = [p for p in unrev if p.get("lot") == lot_name and p.get("reviewed")]
@@ -5111,7 +5112,8 @@ class App:
                         if Data.has_period(lot_name, latest_per):
                             act_data, _ = Data.result(lot_name, latest_per)
                             if act_data:
-                                act_nums = parse_reds(clean_nums(act_data))
+                                # JS-20261208-11：只学主区（副区小号不得算主区命中）
+                                act_nums = main_zone_digits(lot_name, act_data)
                                 self.brain.learn_from_review(lot_name, lot_preds, act_nums)
                     self.log("智能大脑学习更新完成")
                     # 策略卡提炼: 复盘统计 → 引擎挂钩知识卡（幂等, 失败降级不影响复盘）

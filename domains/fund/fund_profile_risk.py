@@ -606,13 +606,15 @@ class FundProfileFetcher(_ProfileCacheMixin):
         变更检测：与上次成功采集的限购额对比，得出 same/tighter/loosened/changed/new。
         """
         code = str(code).strip()
-        # 先读旧缓存，用于变更对比
-        old_payload, _ = self._read_cache("limit", code, PURCHASE_TTL_HOURS * 3600)
+        # 先读旧缓存，用于变更对比（JS-20261208-10：必须用 _read_cache 返回的
+        # 过期标记。旧代码读 `old_payload.get("_expired")`，而缓存从来没写过这个
+        # 字段 → 永远不过期，写过一次就冻结：实测 8 只基金的限购数据停更 17 天。）
+        old_payload, old_expired = self._read_cache("limit", code, PURCHASE_TTL_HOURS * 3600)
         old_parsed = None
         if old_payload and isinstance(old_payload.get("rows"), list) and old_payload["rows"]:
             old_parsed = old_payload["rows"][0]
 
-        if use_cache and old_parsed and not old_payload.get("_expired"):
+        if use_cache and old_parsed and not old_expired:
             out = dict(old_parsed)
             out.update({"ok": True, "source": SOURCE_TAG,
                         "fetched_at": old_payload.get("fetched_at", ""),

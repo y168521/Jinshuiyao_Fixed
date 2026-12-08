@@ -425,6 +425,29 @@ class TestGuardFundCacheCheck(unittest.TestCase):
         self.assertEqual(status, "warn")
         self.assertIn("未更新", detail)
 
+    def test_scale_cache_over_24h_not_stale(self):
+        """规模缓存 TTL 是 7 天（季度数据），34 小时不该判陈旧（JS-20261208-10）。
+
+        实测假红：8 个 profile_scale_*.json 34 小时未更新被统一按 24h 判 warn，
+        但它们的真实有效期是 7 天。
+        """
+        jsy, cache = _guard_make_dirs(self)
+        _guard_write(cache, "profile_scale_000216.json",
+                     {"kind": "scale", "source": SOURCE_REAL, "rows": []},
+                     age_hours=34)
+        status, detail, _ = _dtg_check_fund_cache(jsy)
+        self.assertEqual(status, "pass", detail)
+
+    def test_limit_cache_over_24h_is_stale(self):
+        """限购缓存 TTL 是 24 小时，超了必须报（否则会拿 17 天前的状态当实时）。"""
+        jsy, cache = _guard_make_dirs(self)
+        _guard_write(cache, "profile_limit_000216.json",
+                     {"kind": "limit", "source": SOURCE_REAL, "rows": []},
+                     age_hours=30)
+        status, detail, _ = _dtg_check_fund_cache(jsy)
+        self.assertEqual(status, "warn")
+        self.assertIn("有效期", detail)
+
     def test_no_cache_dir_is_pass(self):
         # 复用 _guard_make_dirs：它重定向本机运行目录到空临时位置，
         # 守卫探测到本机缓存为空、临时树 cache 也为空 → pass（无缓存场景）。

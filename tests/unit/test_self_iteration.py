@@ -60,18 +60,22 @@ class TestDigitAdjustmentReuse(_Base):
         _seed_preds(brain.pred_file, 25, hits=1)
         brain.history = brain._load_history()
 
-        # 连续 25 期只预测 01，开奖 1~7：1 号累计样本 25，2~7 号留下 [0,0]
-        actual = [1, 2, 3, 4, 5, 6, 7]
+        # 连续 25 期只预测 01，开奖 1~5（大乐透主区 5 个号）：1 号累计样本 25，
+        # 2~5 号留下 [0,0]
+        # 测试假设可证明错误（JS-20261208-11）：原用 [1..7] 七个数字当大乐透开奖，
+        # 那是"副区也算主区"的旧口径；大乐透主区只有 5 个号，学习侧现在会截断。
+        # 冷号奖励改用主区内的 2 号（同样从未被预测过、留 [0,0] 条目）。
+        actual = [1, 2, 3, 4, 5]
         for _ in range(25):
             brain.learn_from_review("大乐透", [{"nums": "01", "hits": 1}], actual)
         persisted = {int(k): float(v)
                      for k, v in brain.state["digit_bias"]["大乐透"].items()}
         stat = brain.state["digit_bias_stat"]["大乐透"]
 
-        # 人为指定 7 号拿到冷号奖励（不依赖全局配置/历史排序）
+        # 人为指定 2 号拿到冷号奖励（不依赖全局配置/历史排序）
         with mock.patch.object(
                 brain, "_get_cold_breakthrough",
-                lambda lot, ds: {d: (0.2 if d == 7 else 0.0) for d in ds}):
+                lambda lot, ds: {d: (0.2 if d == 2 else 0.0) for d in ds}):
             adj = brain.get_digit_adjustments("大乐透")
 
         self.assertEqual(len(adj), 35)  # 大乐透 1..35 全覆盖
@@ -79,11 +83,11 @@ class TestDigitAdjustmentReuse(_Base):
             if int((stat.get(str(k)) or [0, 0])[0]) >= 20:
                 self.assertEqual(adj.get(k), v,
                                  "学习到的偏差 %s 未被决策阶段复用" % k)
-            elif k != 7:
+            elif k != 2:
                 self.assertEqual(adj.get(k), 1.0,
                                  "样本不足的 %s 号不许套用偏差" % k)
-        self.assertGreater(adj[7], persisted[7],
-                           "从未预测过的 7 号应拿到冷号奖励（[0,0] 不算学习信号）")
+        self.assertGreater(adj[2], persisted[2],
+                           "从未预测过的 2 号应拿到冷号奖励（[0,0] 不算学习信号）")
 
 
 class TestCumulativeDigitBias(_Base):

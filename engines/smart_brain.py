@@ -107,6 +107,34 @@ def _split_zone_digits(nums_str, lot):
     return _split_digits(s)
 
 
+# 主区应有的号码个数（用于把调用方传来的"全量开奖号"收敛回主区）
+_MAIN_ZONE_SIZE = {"双色球": 6, "大乐透": 5, "七乐彩": 7}
+
+
+def main_zone_digits(lot, raw):
+    """一期开奖号码在「主区口径」下的数字列表（学习用，单一真源）。
+
+    JS-20261208-11：副区（蓝球/后区/特别号）和主区共用数字范围，一旦混进主区
+    统计等于给另一套池子的小号系统性加分。实测证据：brain_state 里双色球
+    1~16 的命中比 1.592、17~33 只有 0.921，偏差被顶到 1.15 上限——而自动复盘
+    （scheduler / GUI）此前正是用 parse_reds 取全量。这里统一成主区口径。
+    """
+    if lot in _ZONE_LOTS:
+        return _split_zone_digits(raw, lot)
+    return _split_digits(raw)
+
+
+def _main_zone_list(lot, actual_nums):
+    """把调用方传来的数字列表收敛到主区长度，防御所有历史/未来调用点。
+
+    双色球 6+1、大乐透 5+2、七乐彩 7+1 —— 超出主区长度的尾巴都是副区。
+    """
+    size = _MAIN_ZONE_SIZE.get(lot)
+    if not size or not isinstance(actual_nums, (list, tuple)):
+        return list(actual_nums or [])
+    return list(actual_nums[:size])
+
+
 def _expected_hit_rate(lot, pool_size, pick_size):
     """单个号码在开奖中出现的真实概率。
 
@@ -743,6 +771,10 @@ class SmartBrain:
         with self._state_lock:
             self.state["total_reviews"] = self.state.get("total_reviews", 0) + 1
             self.state["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            # JS-20261208-11：只学主区。定时任务/GUI 复盘传的是全量开奖号（含蓝球/
+            # 后区/特别号），不收敛就会把副区小号算成主区命中，偏差被顶到 1.15。
+            actual_nums = _main_zone_list(lot, actual_nums)
 
             # 更新号码偏差
             self._update_digit_bias(lot, predictions, actual_nums)
