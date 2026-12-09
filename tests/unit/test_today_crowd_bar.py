@@ -158,6 +158,42 @@ def test_popup_has_locate_button():
         "必须先关弹窗再联动，否则模态窗挡住主表"
 
 
+def test_filter_crowd_history_rows():
+    """历史筛选纯函数：只改显示，不改核对结果/顺序。"""
+    rows = [
+        {"彩种": "七星彩", "核对结果": "中三等奖", "奖金": "¥3000"},
+        {"彩种": "七星彩", "核对结果": "待开奖", "奖金": ""},
+        {"彩种": "双色球", "核对结果": "未中奖", "奖金": ""},
+        {"彩种": "双色球", "核对结果": "不适用", "奖金": ""},
+    ]
+    assert mw.filter_crowd_history_rows(rows) == rows
+    assert mw.filter_crowd_history_rows(rows, "全部彩种", "全部") == rows
+    assert [r["彩种"] for r in mw.filter_crowd_history_rows(rows, "七星彩")] == \
+        ["七星彩", "七星彩"]
+    assert [r["核对结果"] for r in mw.filter_crowd_history_rows(rows, "", "中奖")] == \
+        ["中三等奖"]
+    assert len(mw.filter_crowd_history_rows(rows, "", "待开奖")) == 1
+    assert [r["核对结果"] for r in
+            mw.filter_crowd_history_rows(rows, "", "已开奖未中")] == ["未中奖", "不适用"]
+    # 组合筛选
+    assert [r["核对结果"] for r in
+            mw.filter_crowd_history_rows(rows, "双色球", "已开奖未中")] == \
+        ["未中奖", "不适用"]
+    # 原列表未被修改
+    assert len(rows) == 4
+
+
+def test_crowd_history_shows_prize_and_filter_wiring():
+    """历史窗要显示奖金列，且彩种/结果下拉真的重渲染。"""
+    src = _src()
+    block = src[src.index("def _show_crowd_history"):src.index("def _crowd_reason")]
+    m = re.search(r"cols = \(([^)]*)\)", block, re.S)
+    assert m and '"奖金"' in m.group(1), "核对算出的奖金必须有一列（cols 里要有）"
+    assert "filter_crowd_history_rows(" in block
+    assert block.count('"<<ComboboxSelected>>"') >= 2, "彩种/结果下拉都应即时筛选"
+    assert "_ALL_LOTS_LABEL" in block, "彩种筛选项默认「全部彩种」"
+
+
 def test_web_math_model_tabs_cover_backend_lots():
     """网页「数学模型」的彩种页签必须覆盖后端支持的彩种（别漏七星彩）。
 

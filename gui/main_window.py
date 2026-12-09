@@ -633,6 +633,31 @@ def build_crowd_history_rows(tickets=None, load_draws=None):
     return out
 
 
+def filter_crowd_history_rows(rows, lot="", status=""):
+    """避撞历史筛选（纯函数，JS-20261209-19）。
+
+    只决定「显示哪些行」：不改核对结果、不改排序、不落库。
+    lot 为空或「全部彩种」→ 不按彩种筛；status 为空或「全部」→ 不按结果筛。
+    「已开奖未中」= 已核对且不是中奖（含未中奖/不适用/无法判定）。
+    """
+    out = list(rows or [])
+    lot = str(lot or "").strip()
+    status = str(status or "").strip()
+    if lot and lot != _ALL_LOTS_LABEL:
+        out = [r for r in out if str(r.get("彩种", "")) == lot]
+    if status and status != "全部":
+        if status == "中奖":
+            out = [r for r in out
+                   if str(r.get("核对结果", "")).startswith("中")]
+        elif status == "待开奖":
+            out = [r for r in out if str(r.get("核对结果", "")) == "待开奖"]
+        elif status == "已开奖未中":
+            out = [r for r in out
+                   if str(r.get("核对结果", "")) != "待开奖"
+                   and not str(r.get("核对结果", "")).startswith("中")]
+    return out
+
+
 def budget_reality_text(budget, lot="双色球", price=2):
     """预算→注数→头奖仍不中的概率（JS-20261203-01，视频3.4数学事实）。
 
@@ -4876,18 +4901,36 @@ class App:
         top = tk.Toplevel(self.root)
         top.title("避撞单注 · 历史记录（含开奖核对）")
         top.configure(bg=T.BG_DEEP)
-        top.minsize(1120, 0)   # 高度贴合内容，不强制拉伸留一大块空白
+        top.minsize(1240, 0)   # 高度贴合内容，不强制拉伸留一大块空白
         top.transient(self.root)
         top.grab_set()
-        cols = ("日期", "彩种", "号码", "基准期", "核对结果", "核对期号", "风险", "形态")
+        # JS-20261209-19：中奖金额早就算出来了，列里必须有；注数一多要能按彩种/结果筛
+        cols = ("日期", "彩种", "号码", "基准期", "核对结果", "核对期号",
+                "奖金", "风险", "形态")
         tk.Label(top, text="每注按生成时最新开奖期作基准，只认之后开出的期核对；中奖按官方奖级，不编金额",
                  bg=T.BG_DEEP, fg=T.TEXT_MUTED,
                  font=(T.FONT_FAMILY, 9)).pack(fill=tk.X, padx=10, pady=(8, 4))
+        bar = tk.Frame(top, bg=T.BG_DEEP)
+        bar.pack(fill=tk.X, padx=10, pady=(0, 4))
+        tk.Label(bar, text="只看彩种", bg=T.BG_DEEP, fg=T.TEXT_MUTED,
+                 font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=(0, 2))
+        hist_lot_var = tk.StringVar(value=_ALL_LOTS_LABEL)
+        hist_lot_combo = ttk.Combobox(bar, textvariable=hist_lot_var,
+                                      state="readonly", width=10)
+        hist_lot_combo.pack(side=tk.LEFT, padx=(0, 10))
+        tk.Label(bar, text="结果", bg=T.BG_DEEP, fg=T.TEXT_MUTED,
+                 font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=(0, 2))
+        hist_res_var = tk.StringVar(value="全部")
+        hist_res_combo = ttk.Combobox(bar, textvariable=hist_res_var,
+                                      state="readonly", width=9,
+                                      values=["全部", "中奖", "待开奖", "已开奖未中"])
+        hist_res_combo.pack(side=tk.LEFT)
         frame = tk.Frame(top, bg=T.BG_DEEP)
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=4)
         tree = ttk.Treeview(frame, columns=cols, show='headings', height=12)
         widths = (("日期", 90), ("彩种", 64), ("号码", 460), ("基准期", 80),
-                  ("核对结果", 92), ("核对期号", 80), ("风险", 46), ("形态", 220))
+                  ("核对结果", 92), ("核对期号", 80), ("奖金", 90),
+                  ("风险", 46), ("形态", 200))
         for cid, w in widths:
             tree.heading(cid, text=cid)
             tree.column(cid, width=w, anchor=tk.W, minwidth=40, stretch=False)
@@ -4902,19 +4945,35 @@ class App:
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
 
+        count_lbl = tk.Label(top, text="", bg=T.BG_DEEP, fg=T.TEXT_MUTED,
+                             font=(T.FONT_FAMILY, 9))
+        count_lbl.pack(anchor='w', padx=10, pady=(2, 8))
+        all_rows = []
+
         def _fill():
+            nonlocal all_rows
+            if not all_rows:
+                all_rows = build_crowd_history_rows()
+                lots = sorted({str(r.get("彩种", "")) for r in all_rows
+                               if str(r.get("彩种", ""))})
+                hist_lot_combo.configure(values=[_ALL_LOTS_LABEL] + lots)
+            rows = filter_crowd_history_rows(all_rows, hist_lot_var.get(),
+                                            hist_res_var.get())
             for it in tree.get_children():
                 tree.delete(it)
-            rows = build_crowd_history_rows()
             for r in rows:
                 tags = ('mono',) if r["核对结果"] == "待开奖" else \
                        ('mono', 'win') if r["核对结果"].startswith("中") else ('mono',)
                 tree.insert("", tk.END, values=tuple(r[c] for c in cols), tags=tags)
-            tk.Label(top, text="共 %d 注（中奖 %d 注 · 待开奖 %d 注）" % (
-                len(rows), sum(1 for r in rows if r["核对结果"].startswith("中")),
-                sum(1 for r in rows if r["核对结果"] == "待开奖")),
-                bg=T.BG_DEEP, fg=T.TEXT_MUTED,
-                font=(T.FONT_FAMILY, 9)).pack(anchor='w', padx=10, pady=(2, 8))
+            wins = sum(1 for r in rows if r["核对结果"].startswith("中"))
+            pending = sum(1 for r in rows if r["核对结果"] == "待开奖")
+            count_lbl.config(
+                text="显示 %d/%d 注（中奖 %d · 待开奖 %d · 已开奖未中 %d）" % (
+                    len(rows), len(all_rows), wins, pending,
+                    len(rows) - wins - pending))
+
+        hist_lot_combo.bind("<<ComboboxSelected>>", lambda _e: _fill())
+        hist_res_combo.bind("<<ComboboxSelected>>", lambda _e: _fill())
 
         def _on_row(event):
             item = tree.identify_row(event.y)
