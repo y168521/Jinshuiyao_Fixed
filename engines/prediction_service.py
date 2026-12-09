@@ -63,12 +63,139 @@ def get_probability_baseline(lot):
         return {"ok": False, "lot": lot, "reason": str(e)}
 
 
+def other_schemes(scheme):
+    """返回除当前方案外的另外两套（顺序固定，界面显示才稳定）。"""
+    cur = str(scheme or "").strip()
+    return tuple(s for s in PredictionService.SCHEMES if s != cur)
+
+
+def estimate_ticket_cost(rec):
+    """单注成本估算：只用能确定的票型，估不出的返回 None（不编数）。"""
+    t = str(rec.get("type") or "")
+    if "组六复式(5" in t:
+        return 20.0
+    if "组六复式(6" in t:
+        return 40.0
+    if t in ("组六", "组三", "直选", "单注"):
+        return 2.0
+    return None
+
+
+def build_today_report(preds, today=None):
+    """今日战报：票数/中奖/成本/奖金/净额 + 近30天方案（纯计算，可无头测试）。"""
+    import datetime as _dt
+    day = today or _dt.date.today().isoformat()
+    rows = [p for p in (preds or [])
+            if isinstance(p, dict)
+            and str(p.get("draw_date") or p.get("date") or "")[:10] == day]
+    reviewed = [p for p in rows if p.get("reviewed")]
+    wins = [p for p in reviewed if p.get("prize_status") == "win"]
+    cost_known = 0.0
+    cost_unknown = 0
+    prize = 0.0
+    by_lot = {}
+    for p in rows:
+        lot = str(p.get("lot") or "")
+        d = by_lot.setdefault(lot, {"n": 0, "pending": 0, "wins": 0,
+                                    "cost": 0.0, "unknown": 0, "prize": 0.0})
+        d["n"] += 1
+        if not p.get("reviewed"):
+            d["pending"] += 1
+            continue
+        c = p.get("cost")
+        if c is None:
+            c = estimate_ticket_cost(p)
+        if c is None:
+            cost_unknown += 1
+            d["unknown"] += 1
+        else:
+            cost_known += float(c)
+            d["cost"] += float(c)
+        if p.get("prize_status") == "win":
+            d["wins"] += 1
+            try:
+                amt = float(p.get("prize_amount") or 0)
+            except Exception:
+                amt = 0.0
+            prize += amt
+            d["prize"] += amt
+    win_rows = [{"lot": str(p.get("lot") or ""), "type": str(p.get("type") or ""),
+                 "nums": str(p.get("nums") or ""),
+                 "tier": str(p.get("prize_tier") or ""),
+                 "prize": p.get("prize_amount")}
+                for p in wins]
+    return {
+        "date": day,
+        "tickets": len(rows),
+        "reviewed": len(reviewed),
+        "pending": len(rows) - len(reviewed),
+        "wins": len(wins),
+        "cost": round(cost_known, 2),
+        "cost_unknown": cost_unknown,
+        "prize": round(prize, 2),
+        "net": round(prize - cost_known, 2),
+        "by_lot": by_lot,
+        "schemes": scheme_recent_stats(preds, days=30),
+        "win_rows": win_rows,
+    }
+
+
+def scheme_recent_stats(preds, days=30):
+    """按「期×方案」统计最近 N 天三套方案表现（含小奖，仅作对照）。
+
+    单位说明：同一期同一方案可能出多注，只要有一注中奖就算该期该方案命中，
+    不会被「一期多买」虚增样本。返回 {方案: {"units","wins","rate"}}。
+    """
+    from datetime import datetime, timedelta
+    try:
+        cutoff = (datetime.now() - timedelta(days=int(days))).strftime("%Y-%m-%d")
+    except Exception:
+        cutoff = ""
+    units = {}
+    try:
+        from utils.bet_evidence import is_high_tier
+    except Exception:  # pragma: no cover - 缺失时降级为不算高档
+        def is_high_tier(_tier):
+            return False
+    for r in (preds or []):
+        if not isinstance(r, dict) or not r.get("reviewed"):
+            continue
+        sch = str(r.get("scheme") or "")
+        if sch not in PredictionService.SCHEMES:
+            continue
+        day = str(r.get("draw_date") or r.get("date") or "")[:10]
+        if cutoff and day and day < cutoff:
+            continue
+        key = (sch, str(r.get("lot") or ""), str(r.get("period") or ""))
+        slot = units.get(key) or {"win": False, "high": False}
+        if r.get("prize_status") == "win":
+            slot["win"] = True
+            if is_high_tier(r.get("prize_tier")):
+                slot["high"] = True
+        units[key] = slot
+    out = {s: {"units": 0, "wins": 0, "high": 0, "rate": 0.0, "high_rate": 0.0}
+           for s in PredictionService.SCHEMES}
+    for (sch, _lot, _per), slot in units.items():
+        out[sch]["units"] += 1
+        if slot["win"]:
+            out[sch]["wins"] += 1
+        if slot["high"]:
+            out[sch]["high"] += 1
+    for d in out.values():
+        d["rate"] = (d["wins"] / d["units"]) if d["units"] else 0.0
+        d["high_rate"] = (d["high"] / d["units"]) if d["units"] else 0.0
+    return out
+
+
 class PredictionService:
     """彩票预测服务
 
     封装完整的预测流水线：
     杀号 → 热号 → 赫斯特 → 遗漏 → 形态 → 关联 → FormatGen → 输出
     """
+
+    # JS-20261209-05：三套方案的唯一清单（顺序即界面按钮顺序）
+    SCHEMES = ("默认方案", "参考方案", "智能融合")
 
     # JS-20261203-07：三套方案过去只是三个名字——scheme 只出现在参数默认值、
     # docstring 和审计日志里，选号逻辑一行都没读它。所以 993 次复盘"三套方案学不出
@@ -114,6 +241,28 @@ class PredictionService:
         if hot_window is not None:
             p["hot_window"] = hot_window
         return p
+
+    def generate_comparison(self, lot, scheme, per_value=None):
+        """为另外两套方案各生成 1 注单注，仅供界面对照。
+
+        铁律（JS-20261209-05）：对照注**不落库、不进命中率统计、不喂大脑**，
+        只让用户看见「同一期三套方案各自会选什么」。失败逐套隔离，不影响主推。
+        """
+        rows = []
+        plan = [{"type": "单注", "count": 1, "cost": 2, "config": {}}]
+        for other in other_schemes(scheme):
+            try:
+                res = self.generate(lot, play_plan=plan, scheme=other,
+                                    hot_window=None, per_value=per_value)
+                if not res.get("success"):
+                    continue
+                tickets = res.get("tickets") or {}
+                cand = tickets.get("单注") or res.get("all_nums") or []
+                if cand:
+                    rows.append({"scheme": other, "nums": str(cand[0])})
+            except Exception as e:
+                logger.debug("[%s] 对照方案 %s 生成失败: %s", lot, other, e)
+        return rows
 
     def log(self, msg, level="INFO"):
         """统一日志输出"""

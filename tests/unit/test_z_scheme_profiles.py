@@ -63,8 +63,12 @@ def test_today_button_really_passes_scheme():
     默认参数"默认方案"生效，用户选智能融合/参考完全不生效。
     """
     src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
-    assert "self._resolve_scheme(lot)" in src, "今日预测必须按彩种解析方案"
-    assert "self._generate_for_lot(lot, plan, scheme=self._resolve_scheme(lot)," in src, \
+    assert "sch = self._resolve_scheme(lot)" in src, "今日预测必须按彩种解析方案"
+    # 测试假设可证明错误（JS-20261209-05）：原断言绑定了旧写法
+    # `scheme=self._resolve_scheme(lot)`；现在先解析到 sch 再传，是为了让
+    # 同一次解析结果同时用于主推和两注对照（避免解析两次、日志重复）。
+    # 行为等价：解析后的方案仍然传给每个今日彩种。
+    assert "self._generate_for_lot(lot, plan, scheme=sch," in src, \
         "必须把解析后的方案传给每个今日彩种"
 
 

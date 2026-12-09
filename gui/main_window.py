@@ -265,6 +265,16 @@ def stamp_crowd_on_entry(entry):
     if not isinstance(entry, dict):
         return entry
     entry["crowd_risk"] = _crowd_text(entry)
+    # JS-20261209-10：给新预测补单注成本（只补能确定的票型；估不出的不写，绝不编数）。
+    # 放在这个唯一落点，单彩种生成和今日预测两条路径都会带上。
+    if entry.get("cost") is None:
+        try:
+            from engines.prediction_service import estimate_ticket_cost
+            _c = estimate_ticket_cost(entry)
+            if _c is not None:
+                entry["cost"] = _c
+        except Exception as e:
+            logger.debug("[成本] 估算失败(不影响生成): %s", e)
     return entry
 
 
@@ -658,7 +668,9 @@ from fetchers.fetcher import Fetcher
 from engines.killer import Killer
 from engines.evolve import Evolve
 from controllers.scheme_manager import SchemeManager
-from engines.prediction_service import PredictionService
+from engines.prediction_service import (
+    PredictionService, scheme_recent_stats, build_today_report, estimate_ticket_cost,
+)
 from engines.format_gen import FormatGen
 from utils.safe_json import safe_load_json, safe_write_json
 from utils.locks import json_lock, preds_lock
@@ -1493,6 +1505,8 @@ class App:
             self.tree.selection_set(item)
         if not hasattr(self, '_tree_menu'):
             self._tree_menu = tk.Menu(self.root, tearoff=0)
+            self._tree_menu.add_command(label="🎯 拿去对奖", command=self._pq_from_prediction)
+            self._tree_menu.add_separator()
             self._tree_menu.add_command(label="复制号码", command=self._copy_selected_rows)
             self._tree_menu.add_command(label="复制整行", command=self._copy_selected_rows_full)
             self._tree_menu.add_command(label="全选", command=self._select_all_rows)
@@ -1767,26 +1781,43 @@ class App:
         self.refresh_pred_panel()
 
     def _toggle_table_expand(self):
-        """一键放大表格（收起底部三栏），再点恢复。JS-20261203-28。
+        """一键放大表格（整块底部让位 + 避撞栏收起），再点恢复。
 
-        为什么不是直接把表格改成 26 行：窗口客户区约 1082px，12 行表格 + 底部
-        三栏刚好占满；直接加行会挤压日志区（历史上被压成 10px 过）。收起底部
-        再放大，两个状态各自都不超窗。
+        JS-20261209-08：旧实现写死 tree.height=26 且只 pack_forget 日志列，
+        在「可拖拽分隔条」布局下会打架（日志藏了、开奖/对奖还占着，表格高度也不受控）。
+        现在统一走 PanedWindow：放大=移走底部整栏 + 收起避撞栏；恢复=按原状态放回。
         """
         big = not getattr(self, "_table_big", False)
         try:
             if big:
-                self.tree.configure(height=26)
-                self._log_frame.pack_forget()
+                self._table_big_prev = {
+                    "bottom": str(self._bottom_frame) in tuple(self._main_paned.panes()),
+                    "crowd": bool(getattr(self, "_crowd_bar", None)
+                                  and self._crowd_bar.winfo_ismapped()),
+                }
+                if self._table_big_prev["bottom"]:
+                    self._main_paned.forget(self._bottom_frame)
+                if self._table_big_prev["crowd"]:
+                    self._crowd_bar.grid_remove()
+                self._table_big = True
+                b = getattr(self, "_table_expand_btn", None)
+                if b is not None:
+                    b.configure(text="⤡ 恢复表格")
+                self.log("已放大表格（底部与避撞栏收起）；再点「恢复表格」回来")
             else:
-                self.tree.configure(height=12)
-                self._log_frame.pack(fill=tk.BOTH, expand=True)
-            self._table_big = big
-            b = getattr(self, "_table_expand_btn", None)
-            if b is not None:
-                b.configure(text="⤡ 恢复表格" if big else "⤢ 放大表格")
+                prev = getattr(self, "_table_big_prev", {}) or {}
+                if prev.get("bottom") and \
+                        str(self._bottom_frame) not in tuple(self._main_paned.panes()):
+                    self._main_paned.add(self._bottom_frame, weight=2)
+                if prev.get("crowd") and getattr(self, "_crowd_bar", None) is not None:
+                    self._crowd_bar.grid()
+                self._table_big = False
+                b = getattr(self, "_table_expand_btn", None)
+                if b is not None:
+                    b.configure(text="⤢ 放大表格")
+                self.log("表格已恢复（底部与避撞栏按原状态放回）")
         except Exception as e:
-            print("[放大表格] 切换失败(不影响使用): %s" % e)
+            logger.warning("[放大表格] 切换失败(不影响使用): %s", e)
 
     def _update_only_win_btn(self):
         """按钮文字随筛选状态变化，用户能看出"现在是不是只看中奖"。"""
@@ -2002,6 +2033,7 @@ class App:
           底部日志区 + 公告栏
         """
         self._action_btns = []
+        self._scheme_compare_data = {}
         self._build_styles()
         self._build_header()
         self._build_control_bar()
@@ -2009,6 +2041,10 @@ class App:
         self._build_action_buttons()
         # JS-20261130-04：顶部三行右侧空白 → 今日概览卡（真实数据，不摆设）
         self._build_overview_panel()
+        # JS-20261209-08：主表格与底部改成可拖拽分隔条（用户要"放大看表格"）。
+        # 默认表格权重 3、底部 2；拖动分隔条即可把表格拉大，也可用按钮整块收起。
+        self._main_paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
+        self._main_paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 4))
         self._build_table()
         self._build_log_area()
         # 启动后自动加载公告栏最新开奖（不依赖手动抓取）
@@ -2640,6 +2676,7 @@ class App:
                      ("热度统计", self.show_hot_stats), ("走势图", self.show_trend_chart),
                      ("足彩", self._launch_football), ("模型看板", self._show_model_board),
                      ("保存", lambda: (self.save_settings(), self.save_preds())),
+                     ("今日战报", self._show_today_report),
                      ("清空日志", self.clr_log)]
         for text, cmd in primary:
             self._mk_button(btn_frame, text, cmd, primary=True)
@@ -2648,6 +2685,21 @@ class App:
             side=tk.LEFT, fill=tk.Y, padx=10, pady=4)
         for text, cmd in secondary:
             self._mk_button(btn_frame, text, cmd, primary=False)
+        # JS-20261209-08：布局收成一个入口——不额外占两个按钮宽度，
+        # 里面是"收起/恢复底部"与"收起/恢复避撞栏"，给表格让高度。
+        layout_mb = tk.Menubutton(
+            btn_frame, text="布局 ▾", font=(T.FONT_FAMILY, 10),
+            fg=T.INK_MID, bg=T.BG_ACTIVE, activebackground=T.BG_HOVER,
+            activeforeground=T.TEXT_PRIMARY, bd=0, padx=10, pady=5,
+            cursor='hand2', relief='flat')
+        layout_menu = tk.Menu(layout_mb, tearoff=0)
+        layout_menu.add_command(label="收起 / 恢复底部（日志·开奖·对奖）",
+                                command=self._toggle_bottom_panel)
+        layout_menu.add_command(label="收起 / 恢复避撞栏",
+                                command=self._toggle_crowd_bar)
+        layout_mb["menu"] = layout_menu
+        layout_mb.pack(side=tk.LEFT, padx=3)
+        self._action_btns.append(layout_mb)
         # 右侧概览容器（_build_overview_panel 往里填，占掉按钮右边的大片空白）
         # JS-20261201-06：expand=True 让它吃满按钮行剩余宽度，卡片在内部均匀
         # 铺开——此前只 pack(side=RIGHT) 贴在最右，中间一大段空白（2048 宽下
@@ -2676,14 +2728,47 @@ class App:
             self._action_btns.append(btn)
         return btn
 
+    def _toggle_bottom_panel(self):
+        """一键收起/恢复底部（日志/开奖速览/对奖台），把高度让给主表格。"""
+        try:
+            target = str(self._bottom_frame)
+            if target in tuple(self._main_paned.panes()):
+                self._main_paned.forget(self._bottom_frame)
+                self.log("已收起底部面板（表格放大）；点「日志区」恢复")
+            else:
+                self._main_paned.add(self._bottom_frame, weight=2)
+                # 手动恢复底部时，同步"放大表格"按钮状态，避免两个开关打架
+                self._table_big = False
+                b = getattr(self, "_table_expand_btn", None)
+                if b is not None:
+                    b.configure(text="⤢ 放大表格")
+                self.log("底部面板已恢复")
+        except Exception as e:
+            logger.warning("[布局] 收起/恢复底部失败: %s", e)
+
+    def _toggle_crowd_bar(self):
+        """收起/恢复主表下方的避撞面板，给表格多让出约 6 行高度。"""
+        bar = getattr(self, "_crowd_bar", None)
+        if bar is None:
+            return
+        try:
+            if bar.winfo_ismapped():
+                bar.grid_remove()
+                self.log("已收起避撞面板（表格放大）；点「避撞栏」恢复")
+            else:
+                bar.grid()
+                self.log("避撞面板已恢复")
+        except Exception as e:
+            logger.warning("[布局] 收起/恢复避撞面板失败: %s", e)
+
     def _build_table(self):
         """预测结果表格Treeview"""
         T = ModernTheme
-        table_frame = tk.Frame(self.root, bg=T.BG_DEEP)
-        # JS-20261128-06 修正：表格/日志都不expand，按内容请求高度分配——
-        # 表格expand会在窗口resize时把空间吃光、把日志压成10px一条缝（实测）。
-        # 两者贴合内容，窗口1080装得下就不压缩，谁也不抢谁。
-        table_frame.pack(fill=tk.BOTH, expand=False, padx=8, pady=4)
+        table_frame = tk.Frame(self._main_paned, bg=T.BG_DEEP)
+        self._table_frame = table_frame
+        # JS-20261209-08：交给 PanedWindow 管理（可拖拽分隔），不再固定高度。
+        # 表格列仍由 allocate_pred_column_widths 自适应，不受影响。
+        self._main_paned.add(table_frame, weight=3)
 
         self._stats_label = tk.Label(
             table_frame, text="命中率统计：暂无复盘数据",
@@ -2701,7 +2786,7 @@ class App:
         # JS-20261127-02：列数加到12列(1160px)后窄屏会截断，用内层容器加横向滚动条；
         # 外层 table_frame 的 pack 布局（统计/筛选/翻页）完全不动。
         tree_box = tk.Frame(table_frame, bg=T.BG_DEEP)
-        tree_box.pack(fill=tk.BOTH, expand=False)  # 贴合内容，不抢空间
+        tree_box.pack(fill=tk.BOTH, expand=True)  # JS-20261209-08：表格随分隔条拉伸
 
         # JS-20261128-06：默认显示12行——表格贴合内容，12行既填得满又不挤日志区。
         self.tree = ttk.Treeview(tree_box, columns=columns, show='headings', height=12)
@@ -2778,7 +2863,7 @@ class App:
         # 避撞信息统一在下方整行明细（等宽字体、号码完整、含核对中不中）。
         self.crowd_tree = None  # 兼容旧代码 hasattr 判断，不再建控件
         self._crowd_bar.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(6, 0))
-        tree_box.grid_rowconfigure(0, weight=0)   # 表格贴合12行，不抢空间
+        tree_box.grid_rowconfigure(0, weight=1)   # JS-20261209-08：表格吃满可拉伸高度
         tree_box.grid_rowconfigure(2, weight=0)   # 明细区固定高度
         tree_box.grid_columnconfigure(0, weight=1)
         tree_box.grid_columnconfigure(1, weight=0)  # 纵向滚动条固定宽
@@ -2837,11 +2922,10 @@ class App:
     def _build_log_area(self):
         """底部：日志 | 各彩种最新开奖 | 历史开奖·查奖（JS-20261201-08）"""
         T = ModernTheme
-        self._bottom_frame = tk.Frame(self.root, bg=T.BG_DEEP)
-        # JS-20261128-08：只有底部区独占剩余空间（表格区固定）——
-        # 实测唯一稳定组合：最大化/非最大化/拉高都无空白，日志随窗口长大。
-        # 表格也expand会在resize时把日志压成缝；都不expand则底部留白。
-        self._bottom_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
+        self._bottom_frame = tk.Frame(self._main_paned, bg=T.BG_DEEP)
+        # JS-20261209-08：底部交给 PanedWindow（可拖拽分隔 / 可整块收起），默认权重 2。
+        # 用户要"放大看表格"：拖分隔条或点「日志区」按钮即可把底部让给表格。
+        self._main_paned.add(self._bottom_frame, weight=2)
 
         # JS-20261201-08：删除「开奖公告」栏——它显示的"各彩最新开奖汇总"
         # 与右侧「各彩种最新开奖」表格完全重复（用户明确指出多余）。
@@ -2868,8 +2952,20 @@ class App:
         # 右侧「最新开奖速览」吃掉原来的大块空白（真实数据，不是摆设）。
         # JS-20261201-08：底部改三栏——日志(固定560) | 开奖速览(固定宽、
         # 列宽贴合内容不再右侧大片空白) | 历史开奖·查奖(吃剩余宽度)。
-        bottom_row = tk.Frame(self._log_frame, bg=T.BG_CARD)
-        bottom_row.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        # JS-20261209-05：底部改成「两个页签」——运行日志/开奖速览/查奖 + 方案对照。
+        # 用户「对照只写日志，日志一关就没了」：给它固定页签，随时能切回来看。
+        self._bottom_nb = ttk.Notebook(self._log_frame)
+        self._bottom_nb.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+
+        bottom_row = tk.Frame(self._bottom_nb, bg=T.BG_CARD)
+        self._bottom_nb.add(bottom_row, text="运行日志 · 开奖速览 · 查奖")
+        self._scheme_tab = tk.Frame(self._bottom_nb, bg=T.BG_CARD)
+        self._bottom_nb.add(self._scheme_tab, text="方案对照")
+        self._build_scheme_compare_panel(self._scheme_tab)
+        # JS-20261209-10：今日战报——把"票数/中奖/成本/奖金/净额/方案"汇总到一页
+        self._report_tab = tk.Frame(self._bottom_nb, bg=T.BG_CARD)
+        self._bottom_nb.add(self._report_tab, text="今日战报")
+        self._build_today_report_panel(self._report_tab)
 
         log_inner = tk.Frame(bottom_row, bg=T.BG_CARD, width=560)
         log_inner.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
@@ -2887,16 +2983,17 @@ class App:
         # JS-20261130-14：日志吃剩余高度，底部不再留白（用户"日志一般就行"）
         self.lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        # 右侧开奖速览区（_build_draw_overview 填充）
-        # JS-20261201-08：速览列宽贴合内容后固定宽（宽列不再是"号码后面一大片
-        # 空白"）；省下的横向空间给「历史开奖·查奖」面板（用户点名的缺口）。
-        self._draw_overview_host = tk.Frame(bottom_row, bg=T.BG_CARD, width=600)
-        self._draw_overview_host.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
-        self._draw_overview_host.pack_propagate(False)
+        # JS-20261209-07：整合空间——「开奖速览」和「对奖台」原来并排占两栏，
+        # 对奖台右侧大片空白、开奖表又固定 600px。现在合成同一栏两个页签：
+        # 省掉一条竖栏，两块都用满宽度；点开奖行会自动切到「对奖台」。
+        self._right_nb = ttk.Notebook(bottom_row)
+        self._right_nb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._draw_overview_host = tk.Frame(self._right_nb, bg=T.BG_CARD)
+        self._right_nb.add(self._draw_overview_host, text="开奖速览")
         self._build_draw_overview()
-        # 最右栏：历史开奖·查奖（吃剩余宽度，对应"查历史奖"的功能缺口）
-        self._prize_query_host = tk.Frame(bottom_row, bg=T.BG_CARD)
-        self._prize_query_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._prize_tab = tk.Frame(self._right_nb, bg=T.BG_CARD)
+        self._right_nb.add(self._prize_tab, text="对奖台")
+        self._prize_query_host = self._prize_tab
         self._build_prize_query()
         self.lb.bind('<Button-3>', self._show_log_context_menu)
         # Listbox 不支持原生 Ctrl+A/Ctrl+C，手动绑定（JS-20260803-18）
@@ -2918,6 +3015,231 @@ class App:
         self.lb.bind('<B1-Motion>', self._log_drag_motion)
         self.lb.bind('<ButtonRelease-1>', self._log_drag_end)
 
+    def _build_scheme_compare_panel(self, parent):
+        """方案对照页签：主推 + 另外两套各 1 注（只展示，不参与统计）。"""
+        T = ModernTheme
+        head = tk.Frame(parent, bg=T.BG_CARD)
+        head.pack(fill=tk.X, padx=10, pady=(6, 2))
+        tk.Label(head, text="方案对照", font=(T.FONT_FAMILY, 10, 'bold'),
+                 fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
+        self._scheme_compare_label = tk.Label(
+            head,
+            text="点「今日预测」后显示：主推首注 + 另外两套各 1 注对照（双击某行看完整号码）",
+            bg=T.BG_CARD, fg=T.TEXT_MUTED, font=(T.FONT_FAMILY, 9))
+        self._scheme_compare_label.pack(side=tk.LEFT, padx=10)
+
+        box = tk.Frame(parent, bg=T.BG_CARD)
+        box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 8))
+        cols = ("lot", "scheme", "main", "ref", "fusion")
+        self._scheme_compare_tree = ttk.Treeview(
+            box, columns=cols, show='headings', height=6)
+        for cid, title, w, stretch in (
+                ("lot", "彩种", 82, False),
+                ("scheme", "主推方案", 96, False),
+                ("main", "主推号码（首注 / 注数）", 360, True),
+                ("ref", "参考方案 1 注", 190, True),
+                ("fusion", "智能融合 1 注", 190, True)):
+            self._scheme_compare_tree.heading(cid, text=title)
+            self._scheme_compare_tree.column(
+                cid, width=w, minwidth=70,
+                anchor=tk.W if cid not in ("lot", "scheme") else tk.CENTER,
+                stretch=stretch)
+        self._scheme_compare_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb = ttk.Scrollbar(box, orient=tk.VERTICAL,
+                           command=self._scheme_compare_tree.yview)
+        self._scheme_compare_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        # 单元格放不下时不要在右侧硬截断：双击看完整内容
+        self._scheme_compare_tree.bind('<Double-1>', self._show_scheme_compare_detail)
+        # JS-20261209-09：对照结果要能跨重启——启动时从独立文件读回上次结果，
+        # 只展示、不进预测统计；没有文件就保持空表。
+        self._load_scheme_compare()
+
+    @staticmethod
+    def _clip(text, limit):
+        s = str(text or "")
+        return s if len(s) <= limit else s[:max(1, limit - 1)] + "…"
+
+    def _update_scheme_compare_panel(self, lot, scheme, main_nums, rows, error=None):
+        """记录并刷新对照页签；rows 为空也记录，让用户知道「这次没出对照」。"""
+        if not hasattr(self, "_scheme_compare_data"):
+            self._scheme_compare_data = {}
+        self._scheme_compare_data[lot] = {
+            "scheme": scheme,
+            "main_nums": list(main_nums or []),
+            "others": {r["scheme"]: r["nums"] for r in (rows or [])},
+            "error": error,
+        }
+        self._render_scheme_compare()
+        # JS-20261209-09：写入独立文件（不是 predictions.json），重启后还能看
+        self._scheme_compare_saved_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        self._save_scheme_compare()
+
+    def _render_scheme_compare(self):
+        tree = getattr(self, "_scheme_compare_tree", None)
+        if tree is None or not tree.winfo_exists():
+            return
+        for iid in tree.get_children():
+            tree.delete(iid)
+        order = ["双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "七星彩", "快乐8"]
+        data = getattr(self, "_scheme_compare_data", {}) or {}
+        lots = [l for l in order if l in data] + [l for l in data if l not in order]
+        for lot in lots:
+            d = data[lot]
+            if d.get("error"):
+                main_txt = d["scheme"]
+                ref = fusion = "生成失败"
+            else:
+                nums = d.get("main_nums") or []
+                if nums:
+                    main_txt = "%s%s" % (
+                        nums[0], (" 等%d注" % len(nums)) if len(nums) > 1 else "")
+                else:
+                    main_txt = "-"
+                ref = d["others"].get("参考方案") or "-"
+                fusion = d["others"].get("智能融合") or "-"
+            tree.insert("", "end", values=(
+                " %s " % lot, d["scheme"],
+                self._clip(main_txt, 46),
+                self._clip(ref, 26),
+                self._clip(fusion, 26)))
+        try:
+            ts = getattr(self, "_scheme_compare_saved_at", "")
+            prefix = ("上次结果：%s" % ts) if ts else "最近一次今日预测"
+            self._scheme_compare_label.config(
+                text="%s · 主推为首注，括号内为本批注数；双击行看完整号码（不落库、不参与统计）"
+                     % prefix)
+        except Exception as e:
+            logger.debug("[方案对照] 标题更新失败(不影响表格): %s", e)
+
+    def _scheme_compare_path(self):
+        """方案对照的独立存档路径（与 predictions.json 物理隔离）。"""
+        return os.path.join(os.path.dirname(PRED_CACHE), "scheme_compare.json")
+
+    def _load_scheme_compare(self):
+        """启动时读回上次对照结果；没有/损坏就保持空表，不编数据。"""
+        try:
+            p = self._scheme_compare_path()
+            if not os.path.isfile(p):
+                return
+            from utils.safe_json import safe_load_json
+            obj = safe_load_json(p, default={}) or {}
+            rows = obj.get("rows") if isinstance(obj, dict) else None
+            if isinstance(rows, dict) and rows:
+                self._scheme_compare_data = rows
+                self._scheme_compare_saved_at = str(obj.get("saved_at", "") or "")
+                self._render_scheme_compare()
+        except Exception as e:
+            logger.warning("[方案对照] 读取历史失败(保持空表): %s", e)
+
+    def _save_scheme_compare(self):
+        """把当前对照写入独立文件；失败只留痕，不影响界面。"""
+        try:
+            from utils.safe_json import safe_write_json
+            safe_write_json(self._scheme_compare_path(), {
+                "saved_at": getattr(self, "_scheme_compare_saved_at", ""),
+                "rows": getattr(self, "_scheme_compare_data", {}) or {},
+            })
+        except Exception as e:
+            logger.warning("[方案对照] 保存失败(不影响显示): %s", e)
+
+    def _show_scheme_compare_detail(self, event=None):
+        tree = getattr(self, "_scheme_compare_tree", None)
+        if tree is None:
+            return
+        sel = tree.selection()
+        if not sel:
+            return
+        lot = str(tree.item(sel[0], "values")[0]).strip()
+        d = (getattr(self, "_scheme_compare_data", {}) or {}).get(lot) or {}
+        lines = ["主推方案：%s" % d.get("scheme", "-"), "", "本批号码："]
+        nums = d.get("main_nums") or []
+        lines += ["  " + n for n in nums] if nums else ["  -"]
+        for k, v in (d.get("others") or {}).items():
+            lines += ["", "%s：%s" % (k, v)]
+        messagebox.showinfo("方案对照 · %s" % lot, "\n".join(lines))
+
+    def _build_today_report_panel(self, parent):
+        """今日战报页签：票数/中奖/成本/奖金/净额 + 近30天方案，一页说清。"""
+        T = ModernTheme
+        head = tk.Frame(parent, bg=T.BG_CARD)
+        head.pack(fill=tk.X, padx=10, pady=(6, 2))
+        tk.Label(head, text="今日战报", font=(T.FONT_FAMILY, 10, 'bold'),
+                 fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
+        tk.Button(head, text="刷新", font=(T.FONT_FAMILY, 9),
+                  fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=10, pady=2,
+                  cursor='hand2', command=self._render_today_report).pack(side=tk.RIGHT)
+        box = tk.Frame(parent, bg=T.BG_CARD)
+        box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 8))
+        self._report_text = tk.Text(
+            box, font=("Consolas", 9), bg=T.BG_INPUT, fg=T.TEXT_PRIMARY,
+            bd=0, wrap='word', padx=10, pady=8, insertbackground=T.TEXT_PRIMARY)
+        sb = ttk.Scrollbar(box, orient=tk.VERTICAL, command=self._report_text.yview)
+        self._report_text.configure(yscrollcommand=sb.set)
+        self._report_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._report_text.configure(state='disabled')
+
+    def _render_today_report(self):
+        """重算并渲染今日战报；失败只留痕，不弹错。"""
+        txt = getattr(self, "_report_text", None)
+        if txt is None or not txt.winfo_exists():
+            return
+        try:
+            rep = build_today_report(self.preds)
+            lines = [
+                "日期：%s" % rep["date"],
+                "出票：%d 注（已复盘 %d / 待开奖 %d）｜中奖 %d 注" % (
+                    rep["tickets"], rep["reviewed"], rep["pending"], rep["wins"]),
+                "可核成本：¥%.2f ｜ 奖金：¥%.2f ｜ 净：%+.2f" % (
+                    rep["cost"], rep["prize"], rep["net"]),
+            ]
+            if rep["cost_unknown"]:
+                lines.append(
+                    "另有 %d 注票型成本未记录（复式/胆拖等），净额只算成本可核的部分。"
+                    % rep["cost_unknown"])
+            lines.append("")
+            lines.append("分彩种：")
+            for lot, d in sorted(rep["by_lot"].items(), key=lambda kv: -kv[1]["n"]):
+                cost = ("¥%.0f" % d["cost"]) if d["cost"] else "—"
+                pending = (" 待开奖%d注" % d["pending"]) if d.get("pending") else ""
+                extra = ("（%d 注成本未记录）" % d["unknown"]) if d["unknown"] else ""
+                lines.append("  %-6s %3d 注%s 中 %d 注 成本 %s 奖金 ¥%.0f%s" % (
+                    lot, d["n"], pending, d["wins"], cost, d["prize"], extra))
+            if not rep["by_lot"]:
+                lines.append("  今日暂无已复盘票据")
+            lines.append("")
+            lines.append("中奖明细：")
+            if rep["win_rows"]:
+                for w in rep["win_rows"]:
+                    lines.append("  %-6s %-10s %s → %s ¥%s" % (
+                        w["lot"], w["type"], w["nums"], w["tier"], w["prize"]))
+            else:
+                lines.append("  今日暂无中奖记录")
+            lines.append("")
+            lines.append("近30天方案（期×方案，含小奖）：")
+            for s, d in rep["schemes"].items():
+                if d["units"]:
+                    lines.append("  %-6s %4d 期 命中 %.1f%% 高档 %.1f%%" % (
+                        s, d["units"], d["rate"] * 100, d["high_rate"] * 100))
+            lines.append("")
+            lines.append("说明：中奖≠赚钱。彩票是负期望，净额为负是常态；"
+                         "净额只统计成本可核的票型。")
+            txt.configure(state='normal')
+            txt.delete('1.0', tk.END)
+            txt.insert('1.0', "\n".join(lines))
+            txt.configure(state='disabled')
+        except Exception as e:
+            logger.warning("[今日战报] 渲染失败(不影响使用): %s", e)
+
+    def _show_today_report(self):
+        """按钮入口：切到今日战报页签并刷新。"""
+        try:
+            self._render_today_report()
+            self._bottom_nb.select(self._report_tab)
+        except Exception as e:
+            logger.warning("[今日战报] 打开失败: %s", e)
+
     def _build_draw_overview(self):
         """底部右侧「最新开奖速览」——真实数据表格，占掉日志旁空白。"""
         T = ModernTheme
@@ -2932,14 +3254,16 @@ class App:
         # 开奖，N 由容器高度算，空白变成有用的历史数据。
         # JS-20261201-08：列宽全部贴合内容不再拉伸——号码列 stretch 后右边
         # 一大片空白（用户最新截图红圈），省下的宽度给「历史开奖·查奖」面板。
-        cols = ("lot", "period", "nums", "draw_date")
+        cols = ("lot", "period", "nums", "draw_date", "next_draw")
         self.draw_tree = ttk.Treeview(host, columns=cols, show='headings', height=6)
-        for cid, title, width in (("lot", "彩种", 58), ("period", "期号", 84),
-                                  ("nums", "开奖号码", 356),
-                                  ("draw_date", "开奖日期", 84)):
+        for cid, title, width, stretch in (
+                ("lot", "彩种", 58, False), ("period", "期号", 84, False),
+                ("nums", "开奖号码", 300, True),
+                ("draw_date", "开奖日期", 88, False),
+                ("next_draw", "下期开奖", 120, True)):
             self.draw_tree.heading(cid, text=title)
             self.draw_tree.column(cid, width=width, anchor=tk.W,
-                                  minwidth=50, stretch=False)
+                                  minwidth=50, stretch=stretch)
         self.draw_tree.tag_configure('mono', font=("Consolas", 9))
         self.draw_tree.pack(fill=tk.BOTH, expand=True)  # JS-20261201-03：填满高度，不留空白
         # JS-20261130-14：表格下方那片空白改成真实信息行（wraplength 自动换行），
@@ -2984,6 +3308,12 @@ class App:
             self._pq_lot_var.set(lot)
             self._pq_period_var.set(m.group(0))
             self._pq_query()
+            # JS-20261209-07：两块合并成页签后，选开奖行自动切到「对奖台」，
+            # 不用用户再点一下页签（保留了原来"左选期→右对奖"的顺手感）。
+            try:
+                self._right_nb.select(self._prize_tab)
+            except Exception as e:
+                logger.debug("[对奖台] 自动切页签失败: %s", e)
         except Exception as e:
             logger.warning("[对奖台] 左栏联动失败(不影响原功能): %s", e)
 
@@ -3019,17 +3349,18 @@ class App:
             # JS-20261201-03：每彩种显示最近 N 期真实开奖（N 由容器高度算），
             # 按日期倒序（最新在上）；双击任一行仍按彩种联动主表格。
             per = max(1, int(getattr(self, "_draw_per_lot", 1)))
-            for lot in (LOT_ALL or ["双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "快乐8"])[:6]:
+            for lot in (LOT_ALL or ["双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "快乐8"]):
                 arr = Data.load(lot) or []
                 if not arr:
                     continue
+                next_txt = next_draw_text(lot) or "-"
                 for latest in list(reversed(arr[-per:])):
                     nums = str(latest.get("nums", ""))[:60]
                     # 第4列填真实开奖日期（数据里的 time 字段），不编、不拿生成时间冒充。
                     draw_date = str(latest.get("time", "") or "").strip() or "—"
                     t.insert("", tk.END,
                              values=(lot, fmt_period(lot, latest.get("period", "")),
-                                     nums, draw_date),
+                                     nums, draw_date, next_txt),
                              tags=('mono',))
         except Exception as e:
             # JS-20261201：11-28 新增 UI 带进来的静默吞异常，降级显示但留痕
@@ -3051,7 +3382,7 @@ class App:
             except Exception:
                 cnt = 0
             txt = ("今日开奖：%s ｜ 今日避撞单注：%d 注（独立留存，可与预测作对照）\n"
-                   "双击任一行 → 主表格筛出该彩种；右侧「历史开奖·查奖」可查任意一期与奖级"
+                   "双击行 → 主表格筛出该彩种；单击行 → 对奖台带入该期；「下期开奖」列写清哪天再开"
                    % ("、".join(lots) if lots else "今日无开奖（休市）", cnt))
         except Exception:
             txt = "双击上方任一行可筛主表格；号码太长请双击预测行看详情（自动折行看全）"
@@ -3121,6 +3452,12 @@ class App:
             font=(T.FONT_FAMILY, 9, 'bold'), fg=T.ICE, bg=T.BG_CARD,
             anchor='w')
         self._pq_context.pack(fill=tk.X, padx=6)
+
+        # JS-20261209-06：对奖结果必须一眼可见——单独一行大字，不要只藏在表格下面
+        self._pq_verdict = tk.Label(
+            host, text="输入你的号码后点「对一对」", font=(T.FONT_FAMILY, 11, 'bold'),
+            fg=T.TEXT_MUTED, bg=T.BG_CARD, anchor='w')
+        self._pq_verdict.pack(fill=tk.X, padx=6, pady=(2, 0))
 
         # 唯一保留的查询控件：左侧只显示最近 N 期，这里可输入更早的期号
         row1 = tk.Frame(host, bg=T.BG_CARD)
@@ -3211,9 +3548,13 @@ class App:
         if rec is None:
             lbl.config(text="未选中期号 · 点左侧任一开奖行")
             return
-        lbl.config(text="当前：%s 第%s期（%s开奖）· 奖级对照如下"
-                   % (lot, fmt_period(lot, rec.get("period", "")),
-                      str(rec.get("time", "") or "—").strip()))
+        nums = str(rec.get("nums", "") or "").strip()
+        txt = "当前：%s 第%s期（%s开奖）" % (
+            lot, fmt_period(lot, rec.get("period", "")),
+            str(rec.get("time", "") or "—").strip())
+        if nums:
+            txt += " ｜ 开奖：%s" % nums
+        lbl.config(text=txt)
 
     @staticmethod
     def _prize_tier_lines(rules, lot):
@@ -3267,42 +3608,136 @@ class App:
                 self._pq_result.config(
                     text="查无此期（期号写法见左侧开奖表，如 2026137）",
                     fg=ModernTheme.COPPER)
+                if getattr(self, "_pq_verdict", None) is not None:
+                    self._pq_verdict.config(text="查无此期", fg=ModernTheme.COPPER)
                 self._pq_fill_tiers({}, lot)
                 return
             # JS-20261203-30：奖级进表格（撑满宽度），下面只留对奖结果
             self._pq_fill_tiers(rules, lot)
             self._pq_result.config(text="", fg=ModernTheme.TEXT_SECONDARY)
+            if getattr(self, "_pq_verdict", None) is not None:
+                self._pq_verdict.config(text="输入你的号码后点「对一对」",
+                                        fg=ModernTheme.TEXT_MUTED)
+            self._pq_highlight_tier(None)
         except Exception as e:
             self._pq_result.config(text="查询失败：%s" % str(e)[:120],
                                    fg=ModernTheme.COPPER)
             logger.warning("[对奖台] 查询失败: %s", e)
 
     def _pq_judge(self):
-        """拿"我的号码"对最近查询的那期开奖，按官方奖级判定。"""
+        """拿"我的号码"对最近查询的那期开奖，按官方奖级判定。
+
+        JS-20261209-06：结果不再只写一行小字——大字判定 + 命中明细 + 奖级行高亮，
+        让用户不用在 6 行规则表里自己找"我中了哪档"。
+        """
         try:
             lot, arr, rules = self._pq_load()
             rec = find_draw_record(arr, self._pq_period_var.get())
             if rec is None:
-                self._pq_result.config(
-                    text="请先查到一期开奖，再拿号码对一对", fg=ModernTheme.COPPER)
+                self._pq_verdict.config(text="请先查到一期开奖，再对奖",
+                                        fg=ModernTheme.COPPER)
                 return
-            r = judge_my_ticket(lot, self._pq_my_var.get(),
-                                rec.get("nums", ""), rules=rules)
+            my = self._pq_my_var.get().strip()
+            if not my:
+                self._pq_verdict.config(text="请先输入你的号码", fg=ModernTheme.COPPER)
+                self._pq_result.config(text="")
+                return
+            from utils.lottery_prize import judge_prize
+            r = judge_prize(lot, my, rec.get("nums", ""), rules=rules)
             self._pq_set_context(lot, rec)
-            brief = format_prize_brief(lot, rec, rules) or ""
-            # JS-20261203-30：奖级进表格，下面的 Label 只显示对奖结果
             self._pq_fill_tiers(rules, lot)
-            if r is None:
-                self._pq_result.config(text="对奖：请先输入你的号码",
-                                       fg=ModernTheme.TEXT_SECONDARY)
-                return
-            color = ModernTheme.JADE if r.get("status") == "win" else \
-                    ModernTheme.TEXT_SECONDARY
-            self._pq_result.config(text="对奖结果：%s" % r.get("msg"), fg=color)
+            status = r.get("status")
+            tier = r.get("tier")
+            if status == "win":
+                prize = r.get("prize")
+                if isinstance(prize, (int, float)):
+                    amt = "¥%s" % format(int(prize), ",")
+                elif prize == "浮动":
+                    amt = "浮动（金额以官方为准）"
+                else:
+                    amt = "待核"
+                self._pq_verdict.config(
+                    text="✅ 命中 %s · %s" % (tier or "奖级", amt),
+                    fg=ModernTheme.JADE)
+            elif status == "lose":
+                self._pq_verdict.config(text="❌ 未中奖（按官方奖级判定）",
+                                        fg=ModernTheme.COPPER)
+            elif status == "not_applicable":
+                self._pq_verdict.config(text="该玩法判不了（不猜）",
+                                        fg=ModernTheme.TEXT_MUTED)
+            elif status == "no_rule":
+                self._pq_verdict.config(text="该彩种暂无官方奖级规则",
+                                        fg=ModernTheme.TEXT_MUTED)
+            else:
+                self._pq_verdict.config(text="无法判定", fg=ModernTheme.TEXT_MUTED)
+            self._pq_result.config(text=self._pq_hit_text(lot, my, rec.get("nums", "")),
+                                   fg=ModernTheme.TEXT_SECONDARY)
+            self._pq_highlight_tier(tier if status == "win" else None)
         except Exception as e:
             self._pq_result.config(text="对奖失败：%s" % str(e)[:120],
                                    fg=ModernTheme.COPPER)
             logger.warning("[查奖] 对奖失败: %s", e)
+
+    @staticmethod
+    def _pq_hit_text(lot, my, actual):
+        """命中明细（主区/副区各中几个），只描述，不改判定。"""
+        try:
+            from engines.crowd_avoid import parse_nums
+            mf, mb = parse_nums(my, lot)
+            af, ab = parse_nums(actual, lot)
+            if not mf or not af:
+                return ""
+            txt = "你的号：主区命中 %d 个" % len(set(mf) & set(af))
+            if mb and ab:
+                txt += " · 副区命中 %d 个" % len(set(mb) & set(ab))
+            return txt
+        except Exception:
+            return ""
+
+    def _pq_highlight_tier(self, tier):
+        """把命中的奖级行高亮并滚到可见处；未中奖则清掉所有高亮。"""
+        tree = getattr(self, "_pq_tree", None)
+        if tree is None or not tree.winfo_exists():
+            return
+        try:
+            tree.tag_configure("hit", background=ModernTheme.BG_ACTIVE,
+                               foreground=ModernTheme.GOLD)
+            for iid in tree.get_children():
+                tree.item(iid, tags=())
+            if not tier:
+                return
+            for iid in tree.get_children():
+                vals = tree.item(iid, "values")
+                if vals and str(vals[0]).strip() == str(tier).strip():
+                    tree.item(iid, tags=("hit",))
+                    tree.see(iid)
+                    break
+        except Exception as e:
+            logger.warning("[对奖台] 奖级高亮失败: %s", e)
+
+    def _pq_from_prediction(self):
+        """右键主表预测 → 直接送进对奖台（彩种/期号/号码一次带齐）。"""
+        try:
+            sel = self.tree.selection()
+            if not sel:
+                return
+            vals = self.tree.item(sel[0], "values")
+            if not vals or len(vals) < 3:
+                return
+            period, lot, nums = str(vals[0]), str(vals[1]), str(vals[2])
+            self._pq_lot_var.set(lot)
+            self._pq_period_var.set(period)
+            self._pq_my_var.set(nums)
+            # 对奖台在第一页签：如果用户正停在「方案对照」，先切回来
+            try:
+                self._bottom_nb.select(self._bottom_nb.tabs()[0])
+            except Exception as e:
+                logger.debug("[对奖台] 切回第一页签失败: %s", e)
+            self._pq_query()
+            self._pq_judge()
+            self.log("🎯 已把 %s 第%s期「%s」送去对奖台" % (lot, period, nums))
+        except Exception as e:
+            logger.warning("[对奖台] 从预测带入失败: %s", e)
 
     # ------------------------------------------------------------------
     # 双击查看详情
@@ -4811,10 +5246,16 @@ class App:
             for lot in today_lots:
                 plan = self._PLAY_PLANS.get(lot, _DEFAULT_PLAY_PLAN)
                 try:
-                    result = self._generate_for_lot(lot, plan, scheme=self._resolve_scheme(lot),
+                    sch = self._resolve_scheme(lot)
+                    result = self._generate_for_lot(lot, plan, scheme=sch,
                                                     per_value=per_value, vote_value=vote_value)
                     if result == "success":
                         success_count += 1
+                        # JS-20261209-05（方案 B）：主推一套 + 另外两套各 1 注对照，
+                        # 对照注只写日志、不落库，避免污染方案统计和大脑学习。
+                        _lg = getattr(self, "_last_gen", {}) or {}
+                        self._log_scheme_compare(lot, sch, per_value,
+                                                 main_nums=_lg.get("nums") or [])
                     elif result == "skip":
                         skip_count += 1
                     else:
@@ -4824,6 +5265,22 @@ class App:
                     self.log(f"{lot} 预测异常: {e}", "ERROR")
                 time.sleep(0.1)
             self.log(f"今日预测完成：成功{success_count}个，跳过{skip_count}个，失败{fail_count}个")
+            try:
+                st = scheme_recent_stats(self.preds, days=30)
+                parts = ["%s %.1f%%(%d期/高档%.1f%%)"
+                         % (s, st[s]["rate"] * 100, st[s]["units"],
+                            st[s].get("high_rate", 0.0) * 100)
+                         for s in PredictionService.SCHEMES if st[s]["units"]]
+                if parts:
+                    self.log("📊 近30天方案命中（期×方案，含小奖，仅对照）：" + " / ".join(parts))
+            except Exception as e:
+                logger.warning("[方案战绩] 统计失败（不影响预测）：%s", e)
+            # JS-20261209-05：出完对照自动切到「方案对照」页签，用户不用翻日志找。
+            try:
+                if getattr(self, "_scheme_compare_data", None):
+                    self._bottom_nb.select(self._scheme_tab)
+            except Exception as e:
+                logger.debug("[方案对照] 自动切页签失败: %s", e)
             # JS-20261127-09：1+1>2——今日预测顺带把"每个今日彩种各一注避撞号"
             # 一起做出来。工作线程不碰界面，交给主线程渲染；不写 predictions.json。
             crowd_rows = build_today_crowd_rows(today_lots)
@@ -4859,6 +5316,32 @@ class App:
                     str(p.get("type") or ""))
         want = _key(entry)
         return any(_key(p) == want for p in self.preds)
+
+    def _log_scheme_compare(self, lot, scheme, per_value=None, main_nums=None):
+        """方案 B：主推方案之外，另两套各出 1 注单注做对照（不落库）。
+
+        铁律：对照注**不写 predictions.json、不进命中率统计、不喂大脑**，
+        只让用户在同一屏看见三套方案的选号差异；失败不影响主推结果。
+        """
+        main_nums = main_nums or []
+        try:
+            svc = PredictionService(
+                killer=self.killer,
+                evolve=self.evolve,
+                brain=self.brain,
+                engine_states=self.engine_states,
+                hot_window=self.hot_window,
+                on_log=None,
+            )
+            rows = svc.generate_comparison(lot, scheme, per_value=per_value)
+            if rows:
+                text = " ｜ ".join("%s %s" % (r["scheme"], r["nums"]) for r in rows)
+                self.log("🔎 %s 对照（各1注，不建议全买）：%s" % (lot, text))
+            self._update_scheme_compare_panel(lot, scheme, main_nums, rows)
+        except Exception as e:
+            logger.warning("[方案对照] %s 生成失败（不影响主推）：%s", lot, e)
+            self._update_scheme_compare_panel(lot, scheme, main_nums, [],
+                                              error=str(e)[:80])
 
     def _generate_for_lot(self, lot, play_plan, scheme="默认方案", per_value=None, vote_value=False):
         """为指定彩种生成预测（同步，供today调用）
@@ -4900,6 +5383,7 @@ class App:
                 per = result.get("period", "")
                 tickets = result.get("tickets", {})
                 total_count = 0
+                added_nums = []
                 is_3d = lot in ("福彩3D", "排列三")
                 # SQI 信号质量指数档位
                 sqi = result.get("confidence", {})
@@ -4953,7 +5437,9 @@ class App:
                         if self._pred_entry_exists(entry):
                             dup_skipped += 1   # 同一期同号同方案已生成过，不重复入库
                             continue
-                        self.preds.append(stamp_crowd_on_entry(entry))
+                        stamped = stamp_crowd_on_entry(entry)
+                        self.preds.append(stamped)
+                        added_nums.append(str(stamped.get("nums") or nums))
                         total_count += 1
                 # 兜底：如果tickets为空但all_nums有值
                 if total_count == 0:
@@ -4966,7 +5452,9 @@ class App:
                         if self._pred_entry_exists(entry):
                             dup_skipped += 1
                             continue
-                        self.preds.append(stamp_crowd_on_entry(entry))
+                        stamped = stamp_crowd_on_entry(entry)
+                        self.preds.append(stamped)
+                        added_nums.append(str(stamped.get("nums") or nums))
                         total_count += 1
                 self.save_preds()
                 self.root.after(0, self.refresh_pred_panel)
@@ -4976,6 +5464,9 @@ class App:
                 if rf and rf.get("supported"):
                     sm = rf.get("summary", {})
                     self.log(f"📊 {lot} 多维参考: 和值均{sm.get('和值均值')} 跨度均{sm.get('跨度均值')} 覆盖{rf.get('feature_coverage')}%", "DEBUG")
+                # 供「方案对照」面板使用：只记录本批主推的号码，不额外落库
+                self._last_gen = {"lot": lot, "period": str(per), "scheme": scheme,
+                                  "nums": added_nums}
                 return "success"
             else:
                 self.log(f"{lot} 预测失败: {result.get('error', '未知错误')}", "WARNING")

@@ -72,6 +72,11 @@ def test_wired_into_entry_and_bottom_three_columns():
     assert "from utils.single_instance import acquire" in src
     assert "if not _ok:" in src and "sys.exit(0)" in src, "检测到重复实例必须退出"
     block = src[src.index("def _build_draw_overview"):src.index("def _on_draw_cross_filter")]
-    assert "stretch=False" in block, "速览列宽贴合内容，不再号码后面一大片空白"
-    assert "stretch=(cid == \"nums\")" not in block, "旧拉伸设计不得残留"
-    assert "self._build_prize_query()" in src, "速览省下的宽度必须给查奖面板"
+    # 测试假设可证明错误（JS-20261209-07/09）：旧断言要求"速览列宽全部贴合内容"，
+    # 但面板并入页签后整栏很宽，固定列宽会留大片空白，且漏掉了快乐8。
+    # 现在：列为固定/拉伸混合、补「下期开奖」列、显示全部彩种。
+    assert "stretch=stretch" in block, "列宽应按列配置拉伸/固定"
+    assert '"next_draw"' in block and '"下期开奖"' in block, "速览必须补下期开奖列"
+    assert "for lot in (LOT_ALL or" in src, "速览必须遍历全部彩种"
+    assert "(LOT_ALL or [\"双色球\", \"大乐透\", \"福彩3D\", \"排列三\", \"七乐彩\", \"快乐8\"])[:6]" not in src
+    assert "self._build_prize_query()" in src, "速览与对奖台必须在同一栏"

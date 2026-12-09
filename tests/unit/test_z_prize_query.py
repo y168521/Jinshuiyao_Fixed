@@ -58,14 +58,19 @@ def test_judge_my_ticket_reuses_official_judge():
 
 
 def test_query_panel_is_wired_into_gui():
-    """面板必须真接进底部三栏：速览固定宽不再拉伸、对奖台吃剩余宽度。"""
+    """面板必须真接进底部：速览固定宽不再拉伸、对奖台与速览合并为页签。"""
     src = open(os.path.join(ROOT, "gui", "main_window.py"),
                encoding="utf-8").read()
     assert "def _build_prize_query" in src
     assert "self._build_prize_query()" in src, "面板必须真被调用，不做摆设"
     assert "stretch=False" in src, "速览列宽贴合内容，不再号码后面一大片空白"
-    assert "self._prize_query_host.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)" \
-        in src, "对奖台吃掉速览省下的横向空间"
+    # 测试假设可证明错误（JS-20261209-07）：旧断言要求对奖台单独占一栏，
+    # 但那会让「开奖速览 + 对奖台」并排重复占宽度、对奖台右侧留大片空白。
+    # 现在合并为同一栏两个页签，两块都用满宽度，还省掉一条竖栏。
+    assert 'self._right_nb.add(self._prize_tab, text="对奖台")' in src, \
+        "对奖台应与开奖速览合并为同一栏页签"
+    assert "self._right_nb.select(self._prize_tab)" in src, \
+        "点开奖行要自动切到对奖台"
     # 查不到要如实提示，不许静默
     assert "查无此期" in src
 

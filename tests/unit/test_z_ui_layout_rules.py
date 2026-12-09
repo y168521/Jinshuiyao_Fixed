@@ -55,11 +55,16 @@ def test_real_source_is_clean():
     # 只绑定"必须存在 NUMS_CAP 且 < 800"这条规则，不绑定具体数值。
     (lambda s: re.sub(r"NUMS_CAP\s*=\s*\d+", "", s, count=1), "NUMS_CAP"),
     (lambda s: re.sub(r"NUMS_CAP\s*=\s*\d+", "NUMS_CAP = 900", s, count=1), "800"),
-    # 表格区也 expand → resize 把日志压成 10px
+    # 表格区不再作为分隔条上栏 → 放大表格失效/底部被挤
     (lambda s: s.replace(
-        "table_frame.pack(fill=tk.BOTH, expand=False",
-        "table_frame.pack(fill=tk.BOTH, expand=True"),
+        "self._main_paned.add(table_frame, weight=3)",
+        "self._main_paned.add(table_frame, weight=0)"),
      "表格区"),
+    # 底部权重被压成 0 → 底部被挤没
+    (lambda s: s.replace(
+        "self._main_paned.add(self._bottom_frame, weight=2)",
+        "self._main_paned.add(self._bottom_frame, weight=0)"),
+     "底部区"),
     # 空白区不接真实留档 / 不说明开奖日 → 用户以为七星彩漏了
     (lambda s: s.replace("build_other_lot_archive_rows", "_unused_archive"),
      "真实留档"),

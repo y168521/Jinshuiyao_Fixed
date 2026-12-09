@@ -766,7 +766,12 @@ class Fetcher:
             return []
         game_code = game_map[name]
         url = f"https://webapi.sporttery.cn/gateway/lottery/getDigitalDrawInfoV1.qry?param={game_code},0&isVerify=1"
-        r = self._request_with_retry(url, timeout_override=10)
+        # JS-20261209-02：体彩官网对「不带 Referer」的请求直接回 HTTP 567（实测同一 URL：
+        # 无 Referer=567，补上官方静态站 Referer=200）。这是七星彩 12-07 起连续两天
+        # 抓不到新开奖、12 条 2026141 预测无法复盘的直接原因。别删这行。
+        r = self._request_with_retry(
+            url, timeout_override=10,
+            headers={"Referer": "https://static.sporttery.cn/"})
         if not r:
             print(f"🔍 [诊断体彩] {name}: 请求失败 - {self.last_error}")
             return []

@@ -154,12 +154,16 @@ def check_src(src):
     elif int(m.group(1)) >= 800:
         errs.append("号码列封顶 %s >= 800，会变成用户否过的巨列" % m.group(1))
 
-    # 规则 5：表格区贴合内容、底部区独占剩余——不许两边都 expand 把日志压成缝
-    # 依据：Fluent 弹性容器；本项目 JS-20261128-08 实测唯一稳定组合
-    if "table_frame.pack(fill=tk.BOTH, expand=False" not in src:
-        errs.append("表格区必须 expand=False（否则 resize 会把日志压成 10px）")
-    if "self._bottom_frame.pack(fill=tk.BOTH, expand=True" not in src:
-        errs.append("底部区必须 expand=True 独占剩余空间，否则底部留白")
+    # 规则 5：主表与底部用可拖拽分隔条（用户可放大表格），但必须给底部最小权重，
+    # 不许把底部压没。JS-20261209-08 新布局：PanedWindow 3:2 + 表格可拉伸。
+    if "ttk.PanedWindow(self.root, orient=tk.VERTICAL)" not in src:
+        errs.append("主表/底部必须用竖向 PanedWindow（用户要可拖拽放大表格）")
+    if "self._main_paned.add(table_frame, weight=3)" not in src:
+        errs.append("表格区必须作为分隔条上栏（weight=3）")
+    if "self._main_paned.add(self._bottom_frame, weight=2)" not in src:
+        errs.append("底部区必须作为分隔条下栏（weight=2），否则底部会被挤没")
+    if "tree_box.grid_rowconfigure(0, weight=1)" not in src:
+        errs.append("表格必须随高度拉伸（row0 weight=1），否则放大无效")
 
     # 规则 6：空白区要接真实数据，且说明「为什么今天没有某彩种」
     # 依据：Few/Tufte 数据墨水比；NN/g 低频≠隐藏，关键限制不能藏

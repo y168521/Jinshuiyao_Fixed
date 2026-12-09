@@ -146,17 +146,18 @@ class TestIntegrationWiring:
         assert "tree_box.grid_rowconfigure(2, weight=0)" in src
 
     def test_space_distribution_balanced(self):
-        """JS-20261128-06：各区块贴合内容、互不抢空间——
-        expand会让窗口resize时把日志压成一条缝，实测教训。"""
+        """JS-20261209-08：改为可拖拽分隔条，表格可放大、底部仍有最小权重。
+
+        测试假设可证明错误：旧断言固定 `table_frame.pack(expand=False)` /
+        `bottom.pack(expand=True)`，那是"表格不能放大"的根因；现在用
+        PanedWindow 3:2，用户可自己拖，收起底部还有独立按钮。
+        """
         src = _src()
-        m = re.search(r"table_frame\.pack\([^\n]+\)", src)
-        assert m and "expand=False" in m.group(0), "表格区不抢空间"
-        m2 = re.search(r"tree_box\.pack\([^\n]+\)", src)
-        assert m2 and "expand=False" in m2.group(0), "表格容器不抢空间"
-        assert "tree_box.grid_rowconfigure(0, weight=0)" in src, "表格行贴合内容"
-        m3 = re.search(r"self\._bottom_frame\.pack\([^\n]+\)", src)
-        assert m3 and "expand=True" in m3.group(0), "只有底部区独占剩余空间"
-        # 表格12行，不写死11行上限
+        assert "ttk.PanedWindow(self.root, orient=tk.VERTICAL)" in src
+        assert "self._main_paned.add(table_frame, weight=3)" in src, "表格必须有固定权重"
+        assert "self._main_paned.add(self._bottom_frame, weight=2)" in src, "底部不能被挤没"
+        assert "tree_box.grid_rowconfigure(0, weight=1)" in src, "表格必须可拉伸"
+        # 表格默认仍从 12 行起，不写死成 11 行上限
         assert "show='headings', height=12" in src, "表格默认12行"
         assert "min(shown, 11)" not in src, "表格不该锁死11行"
 

@@ -1323,6 +1323,34 @@ def check_lease_wiring():
     return errors
 
 
+def check_system_map_sync():
+    """JS-20261209-12：全模型系统地图必须与代码同步（代码一变就报红）。"""
+    try:
+        from tools.gen_system_map import check
+    except Exception as e:
+        return ["  SYSTEM-MAP: 生成器导入失败（%s: %s）→ 按失败处理" %
+                (type(e).__name__, e)]
+    try:
+        return check()
+    except Exception as e:
+        return ["  SYSTEM-MAP: 检查执行失败（%s: %s）→ 不静默放行" %
+                (type(e).__name__, e)]
+
+
+def check_lottery_map_sync():
+    """JS-20261209-11：彩票系统地图必须与代码同步（代码一变就报红）。"""
+    try:
+        from tools.gen_lottery_map import check
+    except Exception as e:
+        return ["  LOTTERY-MAP: 生成器导入失败（%s: %s）→ 按失败处理" %
+                (type(e).__name__, e)]
+    try:
+        return check()
+    except Exception as e:
+        return ["  LOTTERY-MAP: 检查执行失败（%s: %s）→ 不静默放行" %
+                (type(e).__name__, e)]
+
+
 def check_knowledge_card_balance():
     """JS-20261204-06 P5：知识卡 archive 失衡闸门（棘轮，只拦继续恶化）。
 
@@ -1489,6 +1517,8 @@ def run_all(changed_files=None):
         '入口文档漂移': check_entrypoint_drift,
         '租约接线(防回退)': check_lease_wiring,
         '知识卡失衡闸门': check_knowledge_card_balance,
+        '彩票地图同步': check_lottery_map_sync,
+        '系统地图同步': check_system_map_sync,
         '记忆↔知识库双向指针': check_memory_knowledge_crosslinks,
         '技能库边界地图': check_skill_map,
         '机制健康体检': check_mechanism_health,

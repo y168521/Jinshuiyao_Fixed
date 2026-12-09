@@ -407,6 +407,34 @@ class TestCheckLotteryFreshness(unittest.TestCase):
         chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
         self.assertEqual(chk["status"], "pass", chk)
 
+    def test_daily_lottery_two_days_old_warns(self):
+        """每天开的彩种（快乐8）2 天没新号 = 少了一期，必须 warn。"""
+        old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))
+        self._write("快乐8.json", old)
+        res = _dtg_check_lottery(self.jinshuiyao_dir)
+        chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
+        self.assertEqual(chk["status"], "warn", chk)
+        self.assertIn("快乐8", chk["detail"])
+        self.assertIn("疑似抓取失败", chk["detail"])
+
+    def test_thrice_weekly_two_days_old_passes(self):
+        """每周 3 期的彩种（七星彩）2 天没新号属正常间隔，不能误报。"""
+        old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))
+        self._write("七星彩.json", old)
+        res = _dtg_check_lottery(self.jinshuiyao_dir)
+        chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
+        self.assertEqual(chk["status"], "pass", chk)
+
+    def test_thrice_weekly_four_days_old_warns_with_lot_name(self):
+        """七星彩 4 天没新号 = 漏了一期，warn 且必须点名彩种 + 疑似抓取失败。"""
+        old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 4 * 86400))
+        self._write("七星彩.json", old)
+        res = _dtg_check_lottery(self.jinshuiyao_dir)
+        chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]
+        self.assertEqual(chk["status"], "warn", chk)
+        self.assertIn("七星彩", chk["detail"])
+        self.assertIn("疑似抓取失败", chk["detail"])
+
     def test_no_files_warns(self):
         res = _dtg_check_lottery(self.jinshuiyao_dir)
         chk = [c for c in res["checks"] if c["name"] == "彩票数据文件"][0]

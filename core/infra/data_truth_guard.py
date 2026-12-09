@@ -57,7 +57,17 @@ SOURCE_COLORS = {
 # -----------------------------------------------------------------------
 MATCH_STALE_WARN_DAYS = 30    # 历史赛果超过 30 天未补更 → warn
 MATCH_STALE_FAIL_DAYS = 180   # 历史赛果超过 180 天 → fail（赛季彻底过时）
-LOT_STALE_WARN_DAYS = 3       # 彩票数据文件超过 3 天未更新 → warn
+LOT_STALE_WARN_DAYS = 3       # 彩票数据文件超过 3 天未更新 → warn（未知彩种的兜底）
+
+# JS-20261209-04：按开奖周期分级，别再用一把尺子量所有彩种。
+# - 每天开（快乐8/福彩3D/排列三）：1.5 天没新号就已经少了一期；
+# - 每周 3 期（双色球/大乐透/七乐彩/七星彩）：给 3.5 天缓冲，
+#   避免“周日开奖、周三还没到点”被误报成抓取失败。
+# 触发时文案必须写「疑似抓取失败」并点名彩种，别只丢一句“超3天”。
+LOT_STALE_DAYS_BY_LOT = {
+    "快乐8": 1.5, "福彩3D": 1.5, "排列三": 1.5,
+    "双色球": 3.5, "大乐透": 3.5, "七乐彩": 3.5, "七星彩": 3.5,
+}
 FUND_CACHE_STALE_HOURS = 24   # 基金缓存超过 24 小时未更新 → warn（JS-20261021-04）
 
 # 缓存文件里的「数据来源」标记取值。
@@ -636,9 +646,11 @@ def _dtg_check_lottery(jinshuiyao_dir: str) -> dict:
                             age_days = (datetime.now() - datetime.fromtimestamp(
                                 os.path.getmtime(fp))).total_seconds() / 86400
                             basis = "无开奖日期，退回文件时间"
-                        if age_days > LOT_STALE_WARN_DAYS:
+                        day_limit = LOT_STALE_DAYS_BY_LOT.get(lot_label, LOT_STALE_WARN_DAYS)
+                        if age_days > day_limit:
                             stale_files += 1
-                            stale_names.append(f"{lot_label}({int(age_days)}天未更新,{basis})")
+                            stale_names.append(
+                                f"{lot_label}({age_days:.1f}天未更新，疑似抓取失败，{basis})")
                     except OSError:
                         pass
                     break
@@ -646,12 +658,12 @@ def _dtg_check_lottery(jinshuiyao_dir: str) -> dict:
         checks.append({"name": "彩票数据文件", "status": "warn", "source": SOURCE_UNKNOWN,
                        "detail": "未找到任何彩票数据文件", "action": "运行系统抓取最新开奖数据", "count": 0})
     elif stale_files > 0:
-        detail = f"共{total_files}个数据文件，{stale_files}个超{LOT_STALE_WARN_DAYS}天未更新: {', '.join(stale_names[:3])}"
+        detail = f"共{total_files}个数据文件，{stale_files}个超过各自开奖周期未更新: {', '.join(stale_names[:3])}"
         checks.append({"name": "彩票数据文件", "status": "warn", "source": SOURCE_CACHE,
-                       "detail": detail, "action": "检查数据抓取模块是否正常运行", "count": total_files})
+                       "detail": detail, "action": "先测官方源是否可达（体彩需带 Referer），再手动跑一次刷新", "count": total_files})
     else:
         checks.append({"name": "彩票数据文件", "status": "pass", "source": SOURCE_REAL_API,
-                       "detail": f"{total_files}个彩种数据文件最新开奖日期均在3天内", "action": None, "count": total_files})
+                       "detail": f"{total_files}个彩种数据文件最新开奖日期均在各自开奖周期内", "action": None, "count": total_files})
     pred_path = os.path.normpath(os.path.join(jinshuiyao_dir, "..", "金水谣数据", "predictions.json"))
     ps, pd, pa = _dtg_check_predictions_file(pred_path)
     checks.append({"name": "预测记录有效性", "status": ps,

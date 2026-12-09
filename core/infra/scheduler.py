@@ -520,77 +520,18 @@ class JinshuiyaoScheduler(TaskScheduler):
             stats = db.stats()
             before_count = stats.get("total_cards", 0)
 
-            # 读取最近复盘的预测结果作为提取素材
+            # JS-20261209-11：不再把"命中 X/0"这类单条元数据当 archive 卡片塞进知识库
+            # （实测 5 张全是 total=0 的垃圾，触发知识卡失衡闸门）。
+            # 复盘知识统一走 strategy_cards：按彩种提炼成可执行、带 engine_hook 的 skill 卡。
             try:
-                from config import PRED_CACHE
-
-                preds_data = _load_pred_cache_cached()
-                predictions = []
-
-                if isinstance(preds_data, list):
-                    predictions = preds_data
-                elif isinstance(preds_data, dict) and "predictions" in preds_data:
-                    for lot, items in preds_data["predictions"].items():
-                        if isinstance(items, list):
-                            predictions.extend(items)
-
-                # 只处理已复盘的记录
-                reviewed = [p for p in predictions if isinstance(p, dict) and p.get("reviewed")]
-
-                if reviewed:
-                    # 取最近5条复盘记录作为知识提取素材
-                    recent = reviewed[-5:]
-                    for pred in recent:
-                        # 从预测缓存取值，并对可能为字符串/None 的字段做安全兜底
-                        # （缓存来自 JSON 反序列化，confidence/hits/total 可能为字符串，
-                        #  而 lot/strategy 为 None 时 .get 默认值不生效，会拼出 "None" 怪值）
-                        lot = pred.get("lot") or "unknown"
-                        # hits/total 安全转 int（默认 0），避免拼接出怪值
-                        try:
-                            hits = int(pred.get("hits", 0))
-                        except (TypeError, ValueError):
-                            hits = 0
-                        try:
-                            total = int(pred.get("total", 0))
-                        except (TypeError, ValueError):
-                            total = 0
-                        # confidence 必须转 float 才能用 % 格式码，否则字符串会抛
-                        # "Unknown format code '%' for object of type 'str'"
-                        _conf_raw = pred.get("confidence", 0.5)
-                        try:
-                            confidence = float(_conf_raw)
-                        except (TypeError, ValueError):
-                            confidence = 0.5
-                        strat = pred.get("strategy") or "默认"
-
-                        # 构建知识文本
-                        text = (
-                            "彩种: {lot}, 命中: {hits}/{total}, "
-                            "置信度: {conf:.0%}, "
-                            "策略: {strat}".format(
-                                lot=lot,
-                                hits=hits,
-                                total=total,
-                                conf=confidence,
-                                strat=strat,
-                            )
-                        )
-
-                        try:
-                            db.import_from_text(
-                                text,
-                                category="archive",
-                                domain=lot if lot in (
-                                    "双色球", "大乐透", "福彩3D", "排列三",
-                                    "七乐彩", "七星彩", "快乐8",
-                                    "stock", "football", "fund",
-                                ) else "general",
-                            )
-                        except Exception as e:
-                            logger.debug("[知识提取] 单条提取失败: %s", e)
-
+                from engines.strategy_cards import refresh_strategy_cards
+                res = refresh_strategy_cards()
+                logger.info("[知识提取] 策略卡刷新：新建 %d / 更新 %d / 跳过 %d",
+                            len(res.get("created") or []),
+                            len(res.get("updated") or []),
+                            len(res.get("skipped") or []))
             except Exception as e:
-                logger.warning("[知识提取] 读取预测数据失败: %s", e)
+                logger.warning("[知识提取] 策略卡刷新失败: %s", e)
 
             after_stats = db.stats()
             after_count = after_stats.get("total_cards", 0)
