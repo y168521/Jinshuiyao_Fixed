@@ -683,6 +683,27 @@ from gui.play_plans import PLAY_PLANS as _PLAY_PLANS, DEFAULT_PLAY_PLAN as _DEFA
 from gui.data_store import (load_preds_data as _load_preds_data, save_preds_data as _save_preds_data,
                              load_settings_data as _load_settings_data, save_settings_data as _save_settings_data)
 
+# JS-20261209-14：彩种筛选选项统一来源。
+# 旧实现用 LOTTERY_PROBS.keys()（只有 6 个彩种，漏七星彩），用户在下拉里
+# 找不到对应彩种。现在固定彩种全列，数据里出现过的再追加，绝不漏。
+_ALL_LOTS_LABEL = "全部彩种"
+
+
+def known_lots(preds=None):
+    """彩种下拉选项：固定彩种在前，预测数据里出现过的按需追加（纯函数可测）。"""
+    out = []
+    def _add(lot):
+        lot = str(lot or "").strip()
+        if lot and lot not in out:
+            out.append(lot)
+    for lot in (LOT_ALL or []):
+        _add(lot)
+    for p in (preds or []):
+        if isinstance(p, dict):
+            _add(p.get("lot") or p.get("彩种"))
+    return out
+
+
 
 # ==================== 金水谣 · 七色暗色体系主题配置 ====================
 class ModernTheme:
@@ -1622,10 +1643,14 @@ class App:
         """懒创建控件变量：表格尚未构建时被调用也不会崩。"""
         if self._pred_kw_var is None:
             self._pred_kw_var = tk.StringVar(value="")
-            self._pred_lot_var = tk.StringVar(value="")
+            self._pred_lot_var = tk.StringVar(value=_ALL_LOTS_LABEL)
             self._pred_status_var = tk.StringVar(value="")
             self._pred_size_var = tk.StringVar(value="50")
         return self
+
+    def _known_lots(self):
+        """当前应列出的彩种（固定 7 彩种 + 数据里出现过的）。"""
+        return known_lots(getattr(self, "preds", None))
 
     def _pred_query_params(self):
         """把筛选控件状态收成统一层认得的入参字典（键名与 HTTP query 一致）。"""
@@ -1637,9 +1662,12 @@ class App:
             except Exception:
                 return ""
 
+        lot = _v(self._pred_lot_var)
+        if lot == _ALL_LOTS_LABEL:      # 「全部彩种」→ 查询层认的空串
+            lot = ""
         return {
             "q": _v(self._pred_kw_var),
-            "lot": _v(self._pred_lot_var),
+            "lot": lot,
             "status": _v(self._pred_status_var),
             # JS-20261105-01：列表显示列是「开奖日期」(draw_date)，排序轴须与之
             # 对齐，否则显示列读起来颠倒、跨彩种串在一起。默认按开奖日期降序、
@@ -1696,8 +1724,10 @@ class App:
                                                           padx=(8, 2))
 
         def _combo(var, values, width):
-            ttk.Combobox(bar, textvariable=var, values=values, width=width,
-                         state="readonly").pack(side=tk.LEFT, padx=2)
+            cb = ttk.Combobox(bar, textvariable=var, values=values, width=width,
+                              state="readonly")
+            cb.pack(side=tk.LEFT, padx=2)
+            return cb
 
         def _btn(text, cmd):
             tk.Button(bar, text=text, font=(T.FONT_FAMILY, 9),
@@ -1713,7 +1743,10 @@ class App:
         ent.bind("<Return>", lambda _e: self._on_pred_query())
 
         _lbl("彩种")
-        _combo(self._pred_lot_var, [""] + sorted(_LOTTERY_PROBS.keys()), 10)
+        # JS-20261209-14：选项来自统一函数（含七星彩），默认「全部彩种」，
+        # 不再是空白框——用户一眼知道这里能选彩种。
+        self._pred_lot_combo = _combo(
+            self._pred_lot_var, [_ALL_LOTS_LABEL] + self._known_lots(), 10)
 
         _lbl("状态")
         _combo(self._pred_status_var,
@@ -1833,7 +1866,9 @@ class App:
     def _on_pred_reset(self):
         self._ensure_pred_query_vars()
         self._pred_kw_var.set("")
-        self._pred_lot_var.set("")
+        # JS-20261209-14：「清空」要把彩种恢复成「全部彩种」，不能塞空串——
+        # 只读下拉里空串不在选项内，会显示成空白框，用户以为筛选坏了。
+        self._pred_lot_var.set(_ALL_LOTS_LABEL)
         self._pred_status_var.set("")
         self._pred_size_var.set("50")
         self._pred_page = 1
@@ -1881,6 +1916,15 @@ class App:
         """
         if not hasattr(self, 'tree'):
             return
+        # JS-20261209-14：彩种选项随数据更新（新彩种自动出现，七星彩始终在）
+        combo = getattr(self, "_pred_lot_combo", None)
+        if combo is not None:
+            try:
+                vals = [_ALL_LOTS_LABEL] + self._known_lots()
+                if list(combo.cget("values")) != vals:
+                    combo.configure(values=vals)
+            except Exception as e:
+                logger.debug("[彩种筛选] 更新选项失败: %s", e)
         T = ModernTheme
         # JS-20261127-03 按 data-dense 实践：交替行靠背景深浅（走主题常量），
         # 不用彩色字铺满整行——整行彩色字在密集表格里是噪音，眼睛抓不住重点。
@@ -2794,7 +2838,13 @@ class App:
         ttk.Style().configure('Treeview', rowheight=20)
 
         for col_id, col_title, col_width in PRED_TABLE_COLUMNS:
-            self.tree.heading(col_id, text=col_title)
+            if col_id == "lot":
+                # JS-20261209-14：点「彩种 ▾」表头直接弹彩种菜单，不用再跑到
+                # 顶部筛选栏找（用户截图画圈的位置就是这里）。
+                self.tree.heading(col_id, text=col_title + " ▾",
+                                  command=self._open_lot_filter_menu)
+            else:
+                self.tree.heading(col_id, text=col_title)
             # JS-20261130-14：窄列贴内容不拉伸，只让长内容列吃剩余宽度，
             # 既不留右侧空白，也不把每一列都撑出大空隙。
             self.tree.column(col_id, width=col_width, anchor=tk.CENTER,
@@ -2847,6 +2897,18 @@ class App:
         self._brain_status_label.pack(side=tk.RIGHT, padx=(6, 2))
         self._brain_status_label.bind(
             '<Button-1>', lambda e: self._open_brain_console())
+        # JS-20261209-14：避撞单注也支持按彩种查看——7 个彩种都能选到，
+        # 「全部彩种」恢复全览；点某一行仍会联动主表格。
+        tk.Label(bar_top, text="只看", bg=T.BG_CARD, fg=T.TEXT_MUTED,
+                 font=(T.FONT_FAMILY, 9)).pack(side=tk.RIGHT, padx=(10, 2))
+        self._crowd_lot_var = tk.StringVar(value=_ALL_LOTS_LABEL)
+        self._crowd_lot_combo = ttk.Combobox(
+            bar_top, textvariable=self._crowd_lot_var,
+            values=[_ALL_LOTS_LABEL] + self._known_lots(),
+            width=9, state="readonly")
+        self._crowd_lot_combo.pack(side=tk.RIGHT, padx=2)
+        self._crowd_lot_combo.bind("<<ComboboxSelected>>",
+                                   self._on_crowd_lot_filter)
         # JS-20261128-05：整行宽的明细区——每注一行「彩种 + 完整号码 + 风险 + 避撞理由」。
         # 右侧小表太窄会截断长号码，这里 1300px 宽保证号码一个不缺、理由看得见。
         self._crowd_detail = tk.Frame(self._crowd_bar, bg=T.BG_CARD)
@@ -3326,14 +3388,49 @@ class App:
         if vals:
             self._filter_table_by_lot(str(vals[0]), "开奖速览")
 
+    def _open_lot_filter_menu(self):
+        """点表格「彩种 ▾」表头 → 直接选彩种筛选（画圈处就地筛选）。
+
+        菜单对象挂在 self 上保活：局部变量一返回就被回收，Windows 下菜单会
+        闪一下就没了（用户只会以为点了没反应）。
+        """
+        try:
+            old = getattr(self, "_lot_filter_menu", None)
+            if old is not None:
+                try:
+                    old.destroy()
+                except Exception as e:
+                    logger.debug("[彩种筛选] 旧菜单销毁失败(忽略): %s", e)
+            menu = tk.Menu(self.root, tearoff=0)
+            self._lot_filter_menu = menu
+            cur = (self._pred_lot_var.get() or _ALL_LOTS_LABEL) \
+                if self._pred_lot_var is not None else _ALL_LOTS_LABEL
+            menu.add_command(label=("✓ " if cur == _ALL_LOTS_LABEL else "    ") + _ALL_LOTS_LABEL,
+                             command=lambda: self._filter_table_by_lot(""))
+            menu.add_separator()
+            for lot in self._known_lots():
+                menu.add_command(label=("✓ " if cur == lot else "    ") + lot,
+                                 command=lambda l=lot: self._filter_table_by_lot(l))
+            menu.tk_popup(self.tree.winfo_pointerx(), self.tree.winfo_pointery())
+        except Exception as e:
+            self.log("彩种筛选菜单打开失败：%s" % str(e)[:80], "WARNING")
+        finally:
+            try:
+                menu = getattr(self, "_lot_filter_menu", None)
+                if menu is not None:
+                    menu.grab_release()
+            except Exception as e:
+                logger.debug("[彩种筛选] 菜单释放 grab 失败(忽略): %s", e)
+
     def _filter_table_by_lot(self, lot, source="避撞明细"):
         """统一的联动筛选（开奖速览/避撞明细共用）——1+1≥2 的核心接线。"""
         try:
             self._ensure_pred_query_vars()
-            self._pred_lot_var.set(lot)      # 复用现有彩种筛选变量
+            self._pred_lot_var.set(lot or _ALL_LOTS_LABEL)   # 复用现有彩种筛选变量
             self._pred_page = 1
             self._on_pred_query()
-            self.log("%s联动：主表格已筛选「%s」，可与号码对照查看" % (source, lot))
+            self.log("%s联动：主表格已筛选「%s」，可与号码对照查看"
+                     % (source, lot or _ALL_LOTS_LABEL))
         except Exception as e:
             self.log("联动筛选失败：%s" % str(e)[:80], "WARNING")
 
@@ -4435,6 +4532,19 @@ class App:
         except Exception:
             return "待开奖"
 
+    def _on_crowd_lot_filter(self, _e=None):
+        """避撞单注按彩种筛选：只重渲染明细，不重新生成、不写库。
+
+        保留上一次渲染的「是否带历史留档」开关——筛选不该改变内容形态
+        （弹窗里只出今日注时，筛选后也不能突然冒出留档行）。
+        """
+        try:
+            self._render_crowd_bar(
+                getattr(self, "_crowd_rows_all", []),
+                include_archive=getattr(self, "_crowd_include_archive", True))
+        except Exception as e:
+            logger.warning("[避撞明细] 按彩种筛选失败(保留原内容): %s", e)
+
     def _render_crowd_bar(self, rows, include_archive=True):
         """今日避撞单注统一写进底部整行明细（JS-20261130-04）。
 
@@ -4443,7 +4553,18 @@ class App:
         等宽字体保证20个号的快乐8也一个不缺；不写预测库（铁律）。
         """
         T = ModernTheme
-        rows = rows or []
+        all_rows = list(rows or [])
+        self._crowd_rows_all = all_rows
+        self._crowd_include_archive = bool(include_archive)
+        sel = ""
+        try:
+            sel = (self._crowd_lot_var.get() or "").strip()
+        except Exception:
+            sel = ""
+        if sel and sel != _ALL_LOTS_LABEL:
+            rows = [r for r in all_rows if str(r.get("彩种", "")) == sel]
+        else:
+            rows = all_rows
         check_texts = []
         for r in rows:
             lot = str(r.get("彩种", ""))
@@ -4454,16 +4575,22 @@ class App:
             if hasattr(self, "_crowd_detail"):
                 for w in self._crowd_detail.winfo_children():
                     w.destroy()
-                if not rows:
-                    tk.Label(self._crowd_detail, text="今日无开奖彩种，暂无避撞单注",
-                             bg=T.BG_CARD, fg=T.INK_FAINT,
-                             font=(T.FONT_FAMILY, 9)).pack(anchor='w')
                 # JS-20261203-04：今日注 + 其余彩种「最近留档」合并铺满 3 列。
                 # 右侧原本空一大片（用户反复说「该压缩的不压缩」），现在放真实
                 # 留档；留档行颜色淡一档并标日期/下次开奖，不冒充今日新注。
                 # 弹窗只出「当前选中彩种」一注时，别把今日面板替换成留档清单
                 archive = (build_other_lot_archive_rows(rows)
                            if include_archive else [])
+                if sel and sel != _ALL_LOTS_LABEL:
+                    archive = [a for a in archive
+                               if str(a.get("彩种", "")) == sel]
+                if not rows and not archive:
+                    tk.Label(self._crowd_detail,
+                             text=("「%s」暂无避撞注" % sel
+                                   if sel and sel != _ALL_LOTS_LABEL
+                                   else "今日无开奖彩种，暂无避撞单注"),
+                             bg=T.BG_CARD, fg=T.INK_FAINT,
+                             font=(T.FONT_FAMILY, 9)).pack(anchor='w')
                 render_items = [(r, False) for r in rows]
                 render_items.extend((a, True) for a in archive)
                 ncol = crowd_detail_cols(max(self._crowd_detail.winfo_width(),

@@ -52,7 +52,10 @@ _DASHSCOPE_FREE_ALLOW = {
     "qwen-plus", "qwen-turbo", "qwen-max", "qwen-long", "qwen-flash",
     "qwen3-32b", "qwen3-max", "qwen3.7-plus",
 }
-_DASHSCOPE_FREE_PREFIX = ("qwen3-",)  # qwen3 系列文本模型官方多为免费额度
+# JS-20261209-13：官网新模型改用「qwen3.8-27b」这种点号命名，旧规则只认
+# 「qwen3-」，导致 qwen3.7-flash / qwen3.8-max 等真正有免费额度的模型
+# 全被漏掉（实测 2026-12-09 只有点号命名的 4 个可用）。两种分隔符都要认。
+_DASHSCOPE_FREE_PREFIX = ("qwen3-", "qwen3.")
 # 质量分（用于排序，越高越优先探测）；未列出的给基础分
 _DASHSCOPE_FREE_SCORE = {
     "qwen-max": 95, "qwen3-max": 94, "qwen3.7-plus": 92,
@@ -90,7 +93,7 @@ def _is_llm(model_id):
 def _is_free_candidate(model_id):
     """是否值得作为"免费候选"去探测（安全闸门：宁可漏，不可误探付费）。
 
-    命中条件：在允许清单内，或 qwen3- 文本前缀；同时必须排除多模态/实时/三方。
+    命中条件：在允许清单内，或 qwen3- / qwen3. 文本前缀；同时必须排除多模态/实时/三方。
     这样即便官网 /models 返回上百个模型，也只有确认免费的才进入探测，绝不误烧钱。
     """
     mid = (model_id or "").strip()
@@ -100,7 +103,8 @@ def _is_free_candidate(model_id):
     # 非对话 / 多模态 / 实时语音 / 三方托管 → 一律排除
     if not _is_llm(mid):
         return False
-    if any(x in low for x in ("vl", "omni", "realtime", "asr", "tts", "audio", "image")):
+    if any(x in low for x in ("vl", "omni", "realtime", "asr", "tts", "audio",
+                              "image", "livetranslate", "s2s", "video", "ocr")):
         return False
     if "/" in mid:
         return False
@@ -110,8 +114,39 @@ def _is_free_candidate(model_id):
 
 
 def _dashscope_free_score(model_id):
-    """免费候选质量分（越高越优先探测）。精确表优先，qwen3 系列按基础分。"""
-    return _DASHSCOPE_FREE_SCORE.get(model_id, 80 if model_id.startswith("qwen3-") else 60)
+    """免费候选质量分（越高越优先探测/路由）。精确表优先，其余按命名估。
+
+    JS-20261209-13：点号命名(qwen3.8-max)同样给基础分，并按 max/大参数/flash
+    分层，避免强模型被当成 60 分垫底、也避免 Flash 抢旗舰的活。
+    """
+    if model_id in _DASHSCOPE_FREE_SCORE:
+        return _DASHSCOPE_FREE_SCORE[model_id]
+    low = (model_id or "").lower()
+    if "max" in low:
+        return 88
+    if any(t in low for t in ("27b", "32b", "a95b", "a17b", "a10b", "2.4t")):
+        return 84
+    if "flash" in low:
+        return 78
+    if low.startswith(("qwen3-", "qwen3.")):
+        return 80
+    return 60
+
+
+def free_candidate_score(model_id):
+    """公开别名：免费候选质量分（同步工具写 quality 用，与探测排序同源）。"""
+    return _dashscope_free_score(model_id)
+
+
+def filter_free_candidates(live_models, preferred=None, limit=_MAX_FULL_SCAN):
+    """从已拉取的 /models 列表筛免费候选（纯函数，便于复用与测试）。
+
+    免费规则只有一处 _is_free_candidate：允许清单 + qwen3- / qwen3. 前缀
+    （官网既有连字符也有点号命名），排除多模态/三方。
+    """
+    free = [m for m in live_models if _is_free_candidate(m) and m != preferred]
+    free.sort(key=_dashscope_free_score, reverse=True)
+    return free[:limit]
 
 
 def build_free_candidates(api_key, preferred=None, limit=_MAX_FULL_SCAN):
@@ -120,10 +155,7 @@ def build_free_candidates(api_key, preferred=None, limit=_MAX_FULL_SCAN):
     官方上新 qwen3-* 免费模型会自动纳入；付费/多模态/三方一律不进候选，
     从源头杜绝"全量探测误探付费模型烧钱"的历史缺陷。
     """
-    live = list_llm_models(api_key)
-    free = [m for m in live if _is_free_candidate(m) and m != preferred]
-    free.sort(key=_dashscope_free_score, reverse=True)
-    return free[:limit]
+    return filter_free_candidates(list_llm_models(api_key), preferred, limit)
 
 
 def list_llm_models(api_key, timeout=12):

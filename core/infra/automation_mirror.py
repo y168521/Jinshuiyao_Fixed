@@ -47,6 +47,12 @@ MIRROR_TASKS = [
      "guard": "daily@07:00", "desc": "彩票数据源健康日报"},
     {"name": "mirror_free_model_health", "script": "scripts/free_model_health_check.py",
      "guard": "daily@08:30", "desc": "免费模型健康巡检"},
+    # JS-20261209-13：免费模型每日自动同步——硅基以官方价格页“免费”标记为准，
+    # 百炼按每月免费额度候选探活；--auto 带安全闸（两平台都没可信数据或可用<2 个
+    # 就不写，防止误删/误接付费）。
+    {"name": "mirror_free_model_sync", "script": "tools/sync_free_models.py",
+     "guard": "daily@04:10", "args": ["--auto"],
+     "desc": "免费模型每日同步（官方价格页为准 + 探活）"},
     {"name": "mirror_lottery_backtest", "script": "scripts/backtest_lottery_honest.py",
      "guard": "daily@06:00", "desc": "诚实回测刷新"},
     # JS-20260923-01：基金三任务原排在 18:00/18:45/08:30，实测「工作日生成的报告

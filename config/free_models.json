@@ -15,20 +15,12 @@
           "note": "✅真免费(账单free-text-model计费项, 单价0, 实测2026-08-05): 暴测检出4条但严重度偏保守(P2多), 支持JSON模式, 延迟~10s"
         },
         {
-          "id": "zai-org/GLM-5.3-Flash",
-          "priority": 2,
-          "quality": 78,
-          "json_mode": true,
-          "enabled": true,
-          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=1048576.0, json=True)"
-        },
-        {
           "id": "THUDM/GLM-Z1-9B-0414",
           "priority": 2,
           "quality": 76,
           "json_mode": true,
           "enabled": true,
-          "note": "✅真免费(账单free-text-model计费项, 单价0, 实测2026-08-05): 暴测输出290tokens, 延迟~7s"
+          "note": "✅官方价格页明确免费"
         },
         {
           "id": "THUDM/GLM-4-9B-0414",
@@ -60,7 +52,7 @@
           "quality": 55,
           "json_mode": true,
           "enabled": true,
-          "note": "🟡官方价格表标注免费(待账单核验: 暴测账单中零出现, 未实测确认, 不视为已验证)"
+          "note": "✅官方价格页明确免费"
         },
         {
           "id": "Qwen/Qwen3-8B",
@@ -76,7 +68,47 @@
           "quality": 40,
           "json_mode": true,
           "enabled": true,
-          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=1048576.0, json=True)"
+          "note": "✅官方价格页明确免费"
+        }
+      ]
+    },
+    "dashscope": {
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "api_key_file": "dashscope_key.txt",
+      "json_mode": false,
+      "quota": "monthly_free",
+      "models": [
+        {
+          "id": "qwen3.8-max",
+          "priority": 51,
+          "quality": 88,
+          "json_mode": false,
+          "enabled": true,
+          "note": "🟡百炼每月免费额度(限额, 用尽403自动剔除; 2026-12-09同步)"
+        },
+        {
+          "id": "qwen3.8-27b",
+          "priority": 52,
+          "quality": 84,
+          "json_mode": false,
+          "enabled": true,
+          "note": "🟡百炼每月免费额度(限额, 用尽403自动剔除; 2026-12-09同步)"
+        },
+        {
+          "id": "qwen3.8-2.4t-a95b",
+          "priority": 53,
+          "quality": 84,
+          "json_mode": false,
+          "enabled": true,
+          "note": "🟡百炼每月免费额度(限额, 用尽403自动剔除; 2026-12-09同步)"
+        },
+        {
+          "id": "qwen3.7-flash",
+          "priority": 54,
+          "quality": 78,
+          "json_mode": false,
+          "enabled": true,
+          "note": "🟡百炼每月免费额度(限额, 用尽403自动剔除; 2026-12-09同步)"
         }
       ]
     }

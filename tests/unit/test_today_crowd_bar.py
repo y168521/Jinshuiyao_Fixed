@@ -22,6 +22,70 @@ sys.path.insert(0, ROOT)
 from gui import main_window as mw  # noqa: E402
 
 
+def test_known_lots_covers_all_seven_including_qxc():
+    """彩种下拉必须含七星彩——旧实现用 LOTTERY_PROBS.keys() 只有6个。
+
+    JS-20261209-14：用户截图问“能不能选到对应彩种”，根因就是选项漏了七星彩。
+    """
+    lots = mw.known_lots([])
+    assert "七星彩" in lots
+    for lot in ("双色球", "大乐透", "福彩3D", "排列三", "七乐彩", "快乐8"):
+        assert lot in lots
+
+
+def test_known_lots_appends_new_lot_from_data():
+    """数据里出现不在固定清单里的彩种，也要自动补进选项。"""
+    lots = mw.known_lots([{"lot": "七星彩"}, {"lot": "测试彩种"}])
+    assert "测试彩种" in lots
+    # 去重，不重复列
+    assert lots.count("七星彩") == 1
+
+
+def test_lot_header_opens_filter_menu():
+    """点表格「彩种」表头必须能直接筛（用户画圈的就是这个位置）。
+
+    只留顶部筛选栏不够——用户看着表头就想点，所以表头本身要有入口。
+    """
+    src = _src()
+    assert "_open_lot_filter_menu" in src, "缺表头彩种菜单"
+    assert 'col_title + " ▾"' in src, "彩种表头要有可点提示"
+    assert "command=self._open_lot_filter_menu" in src, "表头必须绑定菜单"
+
+
+def test_lot_menu_is_kept_alive_and_marks_current():
+    """表头菜单必须挂到 self 上保活，并标注当前选中彩种。
+
+    局部变量菜单返回即被回收，Windows 上会“闪一下就没了”，
+    用户只会以为点了没反应。
+    """
+    src = _src()
+    assert "self._lot_filter_menu = menu" in src, "菜单必须保活"
+    assert '"✓ "' in src, "当前彩种要有勾选标记"
+
+
+def test_crowd_bar_has_lot_filter_and_keeps_all_rows():
+    """避撞单注栏要能只看某彩种，且原始全量行要留着（切回全部不丢）。"""
+    src = _src()
+    assert "_crowd_lot_var" in src, "避撞栏缺彩种筛选变量"
+    assert "_on_crowd_lot_filter" in src, "避撞栏缺筛选回调"
+    assert "_crowd_rows_all" in src, "必须缓存全量行，切回全部彩种要能还原"
+
+
+def test_reset_restores_all_lots_label():
+    """「清空」后彩种要回到「全部彩种」，不能留空白框（只读下拉不认空串）。"""
+    src = _src()
+    block = src[src.index("def _on_pred_reset"):src.index("def _pred_first_page")]
+    assert "_ALL_LOTS_LABEL" in block, "清空必须恢复「全部彩种」"
+    assert '_pred_lot_var.set("")' not in block, "不能再塞空串"
+
+
+def test_refresh_keeps_lot_options_in_sync():
+    """刷新预测面板时彩种选项要跟着更新（新彩种自动出现）。"""
+    src = _src()
+    assert "_pred_lot_combo" in src
+    assert 'combo.configure(values=vals)' in src, "刷新时必须同步彩种选项"
+
+
 def _src():
     return open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
 
@@ -364,7 +428,7 @@ class TestCrossPanelSynergy1130:
         assert "_on_draw_cross_filter" in src, "开奖速览双击联动"
         assert "_filter_table_by_lot" in src, "统一联动筛选方法"
         block = src[src.index("def _filter_table_by_lot"):src.index("def _crowd_check_text")]
-        assert "_pred_lot_var.set(lot)" in block, "复用现有彩种筛选变量"
+        assert "_pred_lot_var.set(" in block, "复用现有彩种筛选变量"
         assert "_on_pred_query()" in block, "触发真实查询而非摆设"
 
     def test_overview_cards_are_actionable(self):

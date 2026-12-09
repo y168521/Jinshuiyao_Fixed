@@ -244,3 +244,6 @@ _check_swallow.py
 # 注意 predictions 档案的硬备份在 archive/ 下，不受本规则影响）
 金水谣数据/log/scheduler_lastrun.json
 金水谣数据/log/kb_lint_state.json
+
+# JS-20261209-13 免费模型候选快照（同步/探测运行时产物，可重建，不入库）
+金水谣数据/free_model_candidates.json

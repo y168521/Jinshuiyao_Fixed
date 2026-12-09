@@ -130,7 +130,14 @@ def check_crowd(lot, nums_str):
              "小号区个数": small_crowd, "含后区": bool(back)}
     tips, level = [], "低"
 
-    if band and not (band[0] <= total <= band[1]):
+    # JS-20261209-14：和值区间只适用于「单注标准注数」（双色球6/大乐透5/
+    # 七乐彩7/3D·排列三3/七星彩6/快乐8选十10）。复式、组六复式(5/6码)
+    # 号码变多，和值必然超出按单注统计的区间，旧逻辑会把合法复式误判成
+    # 「高风险」（如排列三 5 码和值26 > 3位区间24、大乐透 7 码和值127>125）。
+    # 这里按实际注数判断，多码票不套用单注和值区间，其余检查照常。
+    base_k = int(rule["red"][2])
+    multi_pick = len(front) != base_k
+    if band and not multi_pick and not (band[0] <= total <= band[1]):
         tips.append("和值 %d 落在常见区间 %d~%d 之外（实开只占约9%%），撞号风险偏高"
                     % (total, band[0], band[1]))
         level = "高"

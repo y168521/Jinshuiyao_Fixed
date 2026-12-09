@@ -99,3 +99,28 @@ def test_summary_contains_warning():
     nums, rep = ca.gen_single("大乐透", seed=3)
     text = ca.summary("大乐透", nums, rep)
     assert "不提高中奖率" in text
+
+
+def test_group6_fushi_not_flagged_by_3digit_sum_band():
+    """组六复式(5码)不是3位单注，和值26不该按3位区间24判高风险。
+
+    JS-20261209-14：旧逻辑把 02,03,05,07,09（和值26）标成高风险，
+    用户截图里能看到；复式号码多、和值天然更大，不能套用单注区间。
+    """
+    r = ca.check_crowd("排列三", "02,03,05,07,09")
+    assert r["风险"] != "高", r
+    assert not any("和值" in t for t in r["提示"]), r["提示"]
+
+
+def test_dlt_fushi_7_front_not_flagged_by_5num_sum_band():
+    """大乐透 7 码复式和值127>单注区间125，也不该误报高风险。"""
+    r = ca.check_crowd("大乐透", "08,11,12,14,21,26,35+01,06,09")
+    assert r["风险"] != "高", r
+    assert not any("和值" in t for t in r["提示"]), r["提示"]
+
+
+def test_standard_single_still_checks_sum_band():
+    """标准注数仍必须检查和值——修复复式误判不能把单注检查也关掉。"""
+    r = ca.check_crowd("福彩3D", "000")
+    assert r["风险"] == "高"
+    assert any("和值" in t for t in r["提示"])

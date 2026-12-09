@@ -4,7 +4,7 @@
 主动探活：对每个启用的免费模型发轻量请求，更新健康状态到
 金水谣数据/free_model_status.json；全挂时写告警标记并以退出码 2 提示。
 
-供 WorkBuddy 自动化（jinshuiyao-free-model-health）每日定时触发，
+由 WorkBuddy 自动化（jinshuiyao-free-model-health）每日定时触发，
 体现"前瞻性主动巡检，而非被动等挂"——免费模型政策多变，早一分钟发现早一分钟顶住。
 
 只读取配置 + 轻量 ping，零业务数据写入。
