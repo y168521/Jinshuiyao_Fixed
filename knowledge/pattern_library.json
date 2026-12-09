@@ -19,7 +19,7 @@
       ],
       "source": "ai_decisions.md#并发读写锁",
       "evidence": {
-        "source_count": 11,
+        "source_count": 12,
         "source_js": [
           "JS-20260724-11",
           "JS-20260724-12",
@@ -57,7 +57,7 @@
       ],
       "source": "经验收集箱",
       "evidence": {
-        "source_count": 11,
+        "source_count": 12,
         "source_js": [
           "JS-20260724-11",
           "JS-20260724-12",
@@ -262,13 +262,17 @@
       ],
       "source": "经验收集箱",
       "evidence": {
-        "source_count": 2,
+        "source_count": 4,
         "source_js": [
           "JS-20260724-05",
           "JS-20260724-06",
           "JS-20260724-10",
           "JS-20260724-11",
-          "JS-20260724-12"
+          "JS-20260724-12",
+          "JS-20260824-01",
+          "JS-20260824-02",
+          "JS-20261207-01",
+          "JS-20261207-02"
         ],
         "extracted_from": "ai_decisions.md"
       }
@@ -290,13 +294,17 @@
       ],
       "source": "ai_decisions.md#重复抓取代码",
       "evidence": {
-        "source_count": 2,
+        "source_count": 4,
         "source_js": [
           "JS-20260724-05",
           "JS-20260724-06",
           "JS-20260724-10",
           "JS-20260724-11",
-          "JS-20260724-12"
+          "JS-20260724-12",
+          "JS-20260824-01",
+          "JS-20260824-02",
+          "JS-20261207-01",
+          "JS-20261207-02"
         ],
         "extracted_from": "ai_decisions.md"
       },
@@ -323,13 +331,17 @@
       ],
       "source": "Python 最佳实践",
       "evidence": {
-        "source_count": 2,
+        "source_count": 4,
         "source_js": [
           "JS-20260724-05",
           "JS-20260724-06",
           "JS-20260724-10",
           "JS-20260724-11",
-          "JS-20260724-12"
+          "JS-20260724-12",
+          "JS-20260824-01",
+          "JS-20260824-02",
+          "JS-20261207-01",
+          "JS-20261207-02"
         ],
         "extracted_from": "ai_decisions.md"
       }
@@ -354,7 +366,7 @@
       ],
       "source": "编码规范",
       "evidence": {
-        "source_count": 7,
+        "source_count": 11,
         "source_js": [
           "JS-20260723-37",
           "JS-20260723-42",
@@ -390,7 +402,7 @@
       ],
       "source": "Python 最佳实践",
       "evidence": {
-        "source_count": 7,
+        "source_count": 11,
         "source_js": [
           "JS-20260723-37",
           "JS-20260723-42",
@@ -453,7 +465,7 @@
       ],
       "source": "ai_decisions.md#误用解释器",
       "evidence": {
-        "source_count": 11,
+        "source_count": 12,
         "source_js": [
           "JS-20260724-11",
           "JS-20260724-12",
@@ -491,13 +503,17 @@
       ],
       "source": "ai_decisions.md#回测失真",
       "evidence": {
-        "source_count": 2,
+        "source_count": 4,
         "source_js": [
           "JS-20260724-05",
           "JS-20260724-06",
           "JS-20260724-10",
           "JS-20260724-11",
-          "JS-20260724-12"
+          "JS-20260724-12",
+          "JS-20260824-01",
+          "JS-20260824-02",
+          "JS-20261207-01",
+          "JS-20261207-02"
         ],
         "extracted_from": "ai_decisions.md"
       },
@@ -528,7 +544,7 @@
       ],
       "source": "web_research_2026-07-29",
       "evidence": {
-        "source_count": 11,
+        "source_count": 12,
         "source_js": [
           "JS-20260724-11",
           "JS-20260724-12",
@@ -767,6 +783,8 @@
     }
   ],
   "metadata": {
-    "updated_at": "2026-12-06T13:07:23"
+    "updated_at": "2026-12-06T13:07:23",
+    "evidence_extracted_at": "2026-12-09T10:28:21",
+    "evidence_source_cards": 170
   }
 }
