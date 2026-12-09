@@ -256,3 +256,96 @@ def test_auto_refuses_to_write_when_pool_too_small(monkeypatch, tmp_path):
     assert s.main() == 0
     assert _read_cfg(cfg_path) == old, "可用模型 <2 时必须放弃写入"
 
+
+# ── 硅基探活抖动：429/超时不该把免费模型直接丢掉（JS-20261209-16）────────
+
+def _two_sf_cfg():
+    return {
+        "providers": {
+            "siliconflow": {"models": [
+                {"id": "M-A", "priority": 1, "quality": 60, "enabled": True,
+                 "note": "✅官方价格页明确免费"},
+                {"id": "M-B", "priority": 2, "quality": 50, "enabled": True,
+                 "note": "✅官方价格页明确免费"},
+            ]},
+            "dashscope": {"quota": "monthly_free", "models": [
+                {"id": "qwen3.8-max", "priority": 51, "quality": 88, "enabled": True},
+            ]},
+        },
+    }
+
+
+def _run_sf_probe(monkeypatch, tmp_path, probe):
+    import json
+    import tools.sync_free_models as s
+
+    cfg_path = tmp_path / "free_models.json"
+    _write_cfg(cfg_path, _two_sf_cfg())
+    monkeypatch.setattr(s, "_CONFIG", str(cfg_path))
+    monkeypatch.setattr(s, "_read_secret", lambda name: "k")
+    monkeypatch.setattr(s, "_fetch_official_prices", lambda: {})
+    monkeypatch.setattr(s, "_fetch_pricing_free_ids", lambda: (set(), set()))
+    monkeypatch.setattr(s, "_is_llm", lambda mid: True)
+    monkeypatch.setattr(s, "_in_free_hint", lambda mid: True)
+    monkeypatch.setattr(s, "_quality", lambda mid: 60 if mid == "M-A" else 50)
+    monkeypatch.setattr(s, "_probe", probe)
+    monkeypatch.setattr(s, "_sync_dashscope",
+                        lambda key, old_models: (list(old_models.values()), False))
+    monkeypatch.setattr(s.time, "sleep", lambda *a: None)
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({"data": [{"id": "M-A"}, {"id": "M-B"}]}).encode("utf-8")
+
+    monkeypatch.setattr(s.urllib.request, "urlopen", lambda req, timeout=0: _Resp())
+    monkeypatch.setattr(s.sys, "argv", ["sync_free_models.py", "--auto"])
+    assert s.main() == 0
+    return [m["id"] for m in _read_cfg(cfg_path)["providers"]["siliconflow"]["models"]]
+
+
+def test_siliconflow_429_transient_keeps_old_entry(monkeypatch, tmp_path):
+    """限流（429）是“这次抖了”，模型的旧条目必须留着，不能一夜之间消失。"""
+    def probe(mid, *a, **k):
+        if mid == "M-A":
+            return False, "HTTP Error 429: Too Many Requests"
+        return True, ""
+
+    assert _run_sf_probe(monkeypatch, tmp_path, probe) == ["M-A", "M-B"]
+
+
+def test_siliconflow_timeout_transient_keeps_old_entry(monkeypatch, tmp_path):
+    """超时同理：网络慢不等于模型不可用。"""
+    def probe(mid, *a, **k):
+        if mid == "M-A":
+            return False, "<urlopen error timed out>"
+        return True, ""
+
+    assert _run_sf_probe(monkeypatch, tmp_path, probe) == ["M-A", "M-B"]
+
+
+def test_siliconflow_hard_400_drops_model(monkeypatch, tmp_path):
+    """明确 400（模型不认这个请求）才是真不可用，必须剔除。"""
+    def probe(mid, *a, **k):
+        if mid == "M-A":
+            return False, "HTTP Error 400: Bad Request"
+        return True, ""
+
+    assert _run_sf_probe(monkeypatch, tmp_path, probe) == ["M-B"]
+
+
+def test_transient_err_classifier():
+    from tools.sync_free_models import _is_transient_probe_err
+    assert _is_transient_probe_err("HTTP Error 503: Service Unavailable")
+    assert _is_transient_probe_err("HTTP Error 429: Too Many Requests")
+    assert _is_transient_probe_err("<urlopen error [WinError 10054] connection reset>")
+    assert not _is_transient_probe_err("HTTP Error 400: Bad Request")
+    assert not _is_transient_probe_err("HTTP Error 403: Forbidden")
+    assert not _is_transient_probe_err("HTTP Error 404: Not Found")
+
+

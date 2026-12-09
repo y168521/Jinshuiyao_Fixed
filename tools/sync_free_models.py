@@ -9,7 +9,9 @@
      明确收费的最高优先级排除（防再把 GLM-5.3-Flash 这类收费模型误当免费）；
      再对免费候选 LLM 逐个发极轻探活请求（max_tokens=5）。
   2. 百炼（阿里云 DashScope）：/compatible-mode/v1/models 拉实时清单，
-     按 adaptive_models 的免费候选规则筛选，逐个探活；403=额度用尽/无权限即剔除。
+     按 adaptive_models 的免费候选规则筛选，逐个探活（max_tokens=10，
+     低于 10 会被百炼判 400 参数错误）；403=额度用尽/无权限即剔除，
+     429/超时/5xx=这次抖了、保留旧条目。
      百炼是“每月免费额度（限额）”，不是永久免费，note 标 🟡 区分。
   3. 内置质量评分表（按模型家族/参数量/实测审查能力），自动排序写入
      config/free_models.json；保留人工 enabled/priority 覆盖。
@@ -18,16 +20,19 @@
   5. 探活结果写入 金水谣数据/free_model_status.json（健康闭环复用）。
 
 用法：
-  py -3.14 tools/sync_free_models.py            # 全量同步（建议每月/换模型时手动跑）
-  py -3.14 tools/sync_free_models.py --dry-run  # 只打印候选不写文件
-  py -3.14 tools/sync_free_models.py --keep     # 保留现有配置中的手动条目(默认覆盖)
-  py -3.14 tools/sync_free_models.py --auto     # 无人值守每日同步（带安全闸）
-  py -3.14 tools/sync_free_models.py --include-all  # 全量纳入所有探活成功的模型(不推荐, 会把付费当免费)
+  E:\\Python314\\python.exe tools/sync_free_models.py            # 全量同步（建议每月/换模型时手动跑）
+  E:\\Python314\\python.exe tools/sync_free_models.py --dry-run  # 只打印候选不写文件
+  E:\\Python314\\python.exe tools/sync_free_models.py --keep     # 保留现有配置中的手动条目(默认覆盖)
+  E:\\Python314\\python.exe tools/sync_free_models.py --auto     # 无人值守每日同步（带安全闸）
+  E:\\Python314\\python.exe tools/sync_free_models.py --include-all  # 全量纳入所有探活成功的模型(不推荐, 会把付费当免费)
 
-安全：探活只发 5 token 的极小请求，不产生实质费用；只写 config/ 与 金水谣数据/ 非 git 敏感区。
-免费判定依据（2026-08-05 建立）：
-  - 主：官方模型广场价格表 inputPrice==0 且 outputPrice==0 → 免费（平台实时权威源）
-  - 备：官方页抓取失败时回退 _FREE_VERIFIED_IDS（暴测+账单对账过的精确 ID 集合）
+安全：探活只发 5~10 token 的极小请求，不产生实质费用；只写 config/ 与 金水谣数据/ 非敏感区。
+免费判定依据（2026-12-09 校准）：
+  - 硅基主：官方价格页明写「免费」/「¥」标记 —— 官网模型广场的 outputPrice 已不可靠（常缺失），
+    只作辅助，不再作为「inputPrice==0 且 outputPrice==0」的判定依据
+  - 硅基备：官方页抓取失败时回退 _FREE_VERIFIED_IDS（实测+账单对账过的精确 ID 集合）
+  - 百炼：按 adaptive_models 的免费候选规则（qwen3- / qwen3. 前缀族）实时发现 + 逐个探活，
+    记 provider.quota=monthly_free，与硅基「真免费」区分
   - 禁：家族前缀/名称特征推断（曾被 GLM-4-32B 冒充免费烧掉 ¥0.72）
 """
 
@@ -330,6 +335,20 @@ def _is_price_unknown(mid):
     return info.get("input") == 0 and info.get("output") is None
 
 
+def _is_transient_probe_err(err):
+    """探活失败是「这次网络/限流抖了」还是「模型确实不能用」。
+
+    JS-20261209-16：硅基免费额度模型常有限流（429）和偶发 5xx，探活一次失败
+    不等于不能用；旧实现直接丢条目，等于让免费池悄悄变窄。这里把这类失败
+    归为 transient，保留旧条目，下次同步再探。
+    """
+    s = str(err or "").lower()
+    return any(k in s for k in ("429", "500", "502", "503", "504",
+                                "timed out", "timeout", "connection",
+                                "rate limit", "too many requests",
+                                "temporarily"))
+
+
 def _probe(mid, api_key, base_url, json_mode, timeout=20):
     """极轻探活：max_tokens=5 的 pong 请求。返回 (ok, err)"""
     body = {
@@ -537,10 +556,13 @@ def main():
             # 2) 逐个探活（只探前 25 个质量最高的，控制耗时）
             llm_ids.sort(key=_quality, reverse=True)
             live = []
+            transient_sf = []   # JS-20261209-16：这次抖了的（429/超时/5xx），保留旧条目
             for mid in llm_ids[:25]:
                 q = _quality(mid)
                 jm = _JSON_MODE_SUPPORT.get(mid, True)
                 ok, err = _probe(mid, key, "https://api.siliconflow.cn/v1/chat/completions", jm)
+                if not ok and _is_transient_probe_err(err):
+                    transient_sf.append((q, mid))
                 print(f"  [{'OK ' if ok else 'ERR'}] q={q:3d} {mid}" + ("" if ok else f" ({err})"))
                 if ok:
                     live.append((q, mid))
@@ -577,7 +599,17 @@ def main():
                         if mid not in live_ids and m.get("enabled", False):
                             sf_models.append(m)
                             print(f"  [KEEP] {mid} (手动条目，探活未验证)")
-                    sf_models.sort(key=lambda x: x.get("priority", 99))
+                # 本次探活抖动（429/超时/5xx）的旧条目原样保留，别让一次限流把池变窄
+                kept_ids = {m["id"] for m in sf_models}
+                for _q, mid in transient_sf:
+                    if mid in kept_ids:
+                        continue
+                    old = old_sf.get(mid)
+                    if not old or not old.get("enabled", True):
+                        continue
+                    sf_models.append(old)
+                    print(f"  [KEEP] {mid} (本次探活抖动，保留旧条目)")
+                sf_models.sort(key=lambda x: x.get("priority", 99))
                 sf_fresh = True
 
     # ═══ 二、百炼：每月免费额度（限额，用尽返回 403）═══

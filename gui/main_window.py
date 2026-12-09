@@ -298,6 +298,19 @@ def build_today_crowd_rows(lots):
     return rows
 
 
+def filter_crowd_rows(rows, sel):
+    """避撞明细「只看某彩种」筛选（纯函数，JS-20261209-16）。
+
+    只改「显示哪些行」，不改号码、不改生成、不落库。
+    sel 为空或「全部彩种」→ 原样返回。
+    """
+    all_rows = list(rows or [])
+    sel = str(sel or "").strip()
+    if not sel or sel == _ALL_LOTS_LABEL:
+        return all_rows
+    return [r for r in all_rows if str(r.get("彩种", "")) == sel]
+
+
 def display_crowd_nums(lot, nums):
     """避撞单注「显示用」号码（JS-20261203-04），不改生成/落库口径。
 
@@ -1747,13 +1760,23 @@ class App:
         # 不再是空白框——用户一眼知道这里能选彩种。
         self._pred_lot_combo = _combo(
             self._pred_lot_var, [_ALL_LOTS_LABEL] + self._known_lots(), 10)
+        # JS-20261209-16：下拉一选就生效——表头菜单是即时筛选，顶部下拉却要
+        # 再点「查询」，同一件事两种脾气，用户会以为下拉没反应。
+        self._pred_lot_combo.bind("<<ComboboxSelected>>",
+                                  lambda _e: self._on_pred_query())
 
         _lbl("状态")
-        _combo(self._pred_status_var,
-               ["", "中奖", "待复盘", "已复盘", "命中", "未中"], 8)
+        status_combo = _combo(self._pred_status_var,
+                              ["", "中奖", "待复盘", "已复盘", "命中", "未中"], 8)
+        status_combo.bind("<<ComboboxSelected>>",
+                          lambda _e: self._on_pred_query())
+        self._pred_status_combo = status_combo
 
         _lbl("每页")
-        _combo(self._pred_size_var, ["20", "50", "100", "200"], 5)
+        size_combo = _combo(self._pred_size_var, ["20", "50", "100", "200"], 5)
+        size_combo.bind("<<ComboboxSelected>>",
+                        lambda _e: self._on_pred_query())
+        self._pred_size_combo = size_combo
 
         _btn("查询", self._on_pred_query)
         _btn("清空", self._on_pred_reset)
@@ -1917,14 +1940,19 @@ class App:
         if not hasattr(self, 'tree'):
             return
         # JS-20261209-14：彩种选项随数据更新（新彩种自动出现，七星彩始终在）
-        combo = getattr(self, "_pred_lot_combo", None)
-        if combo is not None:
+        # JS-20261209-16：避撞栏「只看」也要跟着更新，并让表头显示当前筛选，
+        # 否则表格被筛过也看不出来（顶部下拉可能已滚出视野）。
+        vals = [_ALL_LOTS_LABEL] + self._known_lots()
+        for name in ("_pred_lot_combo", "_crowd_lot_combo"):
+            combo = getattr(self, name, None)
+            if combo is None:
+                continue
             try:
-                vals = [_ALL_LOTS_LABEL] + self._known_lots()
                 if list(combo.cget("values")) != vals:
                     combo.configure(values=vals)
             except Exception as e:
-                logger.debug("[彩种筛选] 更新选项失败: %s", e)
+                logger.debug("[彩种筛选] 更新 %s 选项失败: %s", name, e)
+        self._update_lot_heading()
         T = ModernTheme
         # JS-20261127-03 按 data-dense 实践：交替行靠背景深浅（走主题常量），
         # 不用彩色字铺满整行——整行彩色字在密集表格里是噪音，眼睛抓不住重点。
@@ -3388,6 +3416,23 @@ class App:
         if vals:
             self._filter_table_by_lot(str(vals[0]), "开奖速览")
 
+    def _update_lot_heading(self):
+        """表头直接显示当前筛选彩种（「全部彩种」时只显示「彩种」）。
+
+        JS-20261209-16：表头写死「彩种 ▾」，筛过之后看不出表格只剩一个彩种，
+        用户会以为数据丢了。这里只改表头文字，不改列宽/数据/筛选逻辑。
+        """
+        try:
+            tree = getattr(self, "tree", None)
+            var = getattr(self, "_pred_lot_var", None)
+            if tree is None or var is None:
+                return
+            sel = str(var.get() or "").strip()
+            text = ("彩种" if (not sel or sel == _ALL_LOTS_LABEL) else sel) + " ▾"
+            tree.heading("lot", text=text)
+        except Exception as e:
+            logger.debug("[彩种筛选] 更新表头失败(保持原样): %s", e)
+
     def _open_lot_filter_menu(self):
         """点表格「彩种 ▾」表头 → 直接选彩种筛选（画圈处就地筛选）。
 
@@ -4559,12 +4604,10 @@ class App:
         sel = ""
         try:
             sel = (self._crowd_lot_var.get() or "").strip()
-        except Exception:
+        except Exception as e:
+            logger.debug("[避撞明细] 读取彩种筛选失败(按全部显示): %s", e)
             sel = ""
-        if sel and sel != _ALL_LOTS_LABEL:
-            rows = [r for r in all_rows if str(r.get("彩种", "")) == sel]
-        else:
-            rows = all_rows
+        rows = filter_crowd_rows(all_rows, sel)
         check_texts = []
         for r in rows:
             lot = str(r.get("彩种", ""))
@@ -5310,6 +5353,13 @@ class App:
                             primary=True, register=False)
             self._mk_button(foot, "关闭", dlg.destroy, primary=False, register=False)
             # 主界面那块面板也同步显示，两处不脱节（弹窗场景不追加留档清单）
+            # JS-20261209-16：弹窗是给这个彩种生成的，若「只看」停在别的彩种，
+            # 面板会把这注筛掉、看起来像没生成。这里把筛选同步到该彩种。
+            try:
+                if getattr(self, "_crowd_lot_var", None) is not None:
+                    self._crowd_lot_var.set(lot)
+            except Exception as e:
+                logger.debug("[避撞明细] 同步彩种筛选失败(按全部显示): %s", e)
             self._render_crowd_bar([{"彩种": lot, "号码": nums,
                                      "风险": rep.get("风险", "-")}],
                                    include_archive=False)

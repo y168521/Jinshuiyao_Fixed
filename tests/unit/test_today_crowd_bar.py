@@ -86,6 +86,74 @@ def test_refresh_keeps_lot_options_in_sync():
     assert 'combo.configure(values=vals)' in src, "刷新时必须同步彩种选项"
 
 
+def test_filter_crowd_rows_only_changes_display():
+    """「只看某彩种」只改显示哪些行，不动号码、不动顺序、不落库。"""
+    rows = [{"彩种": "双色球", "号码": "01,02,03,04,05,06+07"},
+            {"彩种": "七星彩", "号码": "0,1,2,4,8,9,07"}]
+    assert mw.filter_crowd_rows(rows, "全部彩种") == rows
+    assert mw.filter_crowd_rows(rows, "") == rows
+    assert [r["彩种"] for r in mw.filter_crowd_rows(rows, "七星彩")] == ["七星彩"]
+    assert mw.filter_crowd_rows([], "七星彩") == []
+
+
+def test_popup_keeps_generated_ticket_visible():
+    """弹窗刚生成的这注，不能被「只看」停在别的彩种时筛掉。
+
+    JS-20261209-16：先同步筛选到该彩种，再渲染面板；否则用户会以为没生成。
+    """
+    src = _src()
+    block = src[src.index("def _show_crowd_popup"):src.index("def gen_crowd_ticket")]
+    assert "_crowd_lot_var.set(lot)" in block, "弹窗生成后必须同步「只看」彩种"
+    assert block.index("_crowd_lot_var.set(lot)") < block.index("_render_crowd_bar("), \
+        "必须先同步筛选再渲染，顺序反了仍然会被筛掉"
+
+
+def test_filter_dropdowns_apply_immediately():
+    """顶部筛选下拉一选就生效——与表头菜单的即时筛选保持一致。"""
+    src = _src()
+    bar = src[src.index("def _build_pred_filter_bar"):src.index("def _build_pred_pager")]
+    assert bar.count('"<<ComboboxSelected>>"') >= 3, "彩种/状态/每页都应选中即查询"
+
+
+def test_lot_heading_shows_active_filter():
+    """表头要显示当前筛选彩种，避免筛完看不出来（以为数据丢了）。"""
+    src = _src()
+    fn = src[src.index("def _update_lot_heading"):src.index("def _open_lot_filter_menu")]
+    assert 'tree.heading("lot", text=text)' in fn
+    assert "_ALL_LOTS_LABEL" in fn, "「全部彩种」时表头回到「彩种」"
+    refresh = src[src.index("def refresh_pred_panel"):src.index("def _update_hit_stats")]
+    assert any(l.strip() == "self._update_lot_heading()"
+               for l in refresh.splitlines()), "刷新时必须真实调用表头更新（注释不算）"
+
+
+def test_crowd_combo_options_refreshed_with_data():
+    """避撞栏「只看」的选项也要随数据更新，不然新彩种选不到。"""
+    src = _src()
+    refresh = src[src.index("def refresh_pred_panel"):src.index("def _update_hit_stats")]
+    assert "_crowd_lot_combo" in refresh
+
+
+def test_web_math_model_tabs_cover_backend_lots():
+    """网页「数学模型」的彩种页签必须覆盖后端支持的彩种（别漏七星彩）。
+
+    后端 `handle_math_model` 白名单里有七星彩，网页页签却只列 6 个，
+    这个彩种在网页上就点不到——接口支持的，入口必须给到。
+    """
+    import re
+    html = open(os.path.join(ROOT, "frontend", "lottery", "dashboard.html"),
+                encoding="utf-8").read()
+    m = re.search(r"const MODEL_LOTS = \[([^\]]+)\]", html)
+    assert m, "网页找不到 MODEL_LOTS 清单"
+    web = re.findall(r'"([^"]+)"', m.group(1))
+    srv = open(os.path.join(ROOT, "server", "handlers", "lottery.py"),
+               encoding="utf-8").read()
+    m2 = re.search(r"if lot not in \(([^)]+)\)", srv)
+    assert m2, "后端找不到彩种白名单"
+    backend = re.findall(r"'([^']+)'", m2.group(1))
+    missing = [l for l in backend if l not in web]
+    assert not missing, "网页模型页签缺少后端支持的彩种：%s" % missing
+
+
 def _src():
     return open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
 
