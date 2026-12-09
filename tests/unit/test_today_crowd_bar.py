@@ -133,6 +133,31 @@ def test_crowd_combo_options_refreshed_with_data():
     assert "_crowd_lot_combo" in refresh
 
 
+def test_crowd_shape_text_plain_facts():
+    """弹窗要能对账「为什么是这个风险」：形态如实列，不改号不编数。"""
+    rep = {"形态": {"个数": 6, "和值": 88, "最长连号": 2, "最大跳空": 9,
+                    "首尾跨度": 20, "小号区个数": 3, "含后区": True}}
+    txt = mw.crowd_shape_text("双色球", rep)
+    assert "和值 88" in txt and "最长连号 2" in txt and "首尾跨度 20" in txt
+    assert "1-12 区 3 个" in txt
+    # 数字型彩种没有生日月份区概念，不能显示以免误导
+    assert "1-12" not in mw.crowd_shape_text("七星彩", rep)
+    # 没有形态数据时返回空串，宁可不显示也不编
+    assert mw.crowd_shape_text("双色球", {}) == ""
+    assert mw.crowd_shape_text("双色球", None) == ""
+
+
+def test_popup_has_locate_button():
+    """避撞弹窗要有「看主表该彩种」，且先关弹窗再联动（模态窗会挡住主表）。"""
+    src = _src()
+    block = src[src.index("def _show_crowd_popup"):src.index("def _crowd_goto_table")]
+    assert "看主表该彩种" in block
+    goto = src[src.index("def _crowd_goto_table"):src.index("def gen_crowd_ticket")]
+    assert "dlg.destroy()" in goto and "_filter_table_by_lot(lot" in goto
+    assert goto.index("dlg.destroy()") < goto.index("_filter_table_by_lot(lot"), \
+        "必须先关弹窗再联动，否则模态窗挡住主表"
+
+
 def test_web_math_model_tabs_cover_backend_lots():
     """网页「数学模型」的彩种页签必须覆盖后端支持的彩种（别漏七星彩）。
 

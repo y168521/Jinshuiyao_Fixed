@@ -328,6 +328,28 @@ def display_crowd_nums(lot, nums):
     return format_display(lot, normalize_nums(lot, s))
 
 
+def crowd_shape_text(lot, report):
+    """把避撞报告的「形态」写成人话（纯函数，JS-20261209-18）。
+
+    弹窗里只说「风险：低」，用户没法对账——为什么低？这里把引擎已经算出的
+    和值/连号/跨度如实列出来，不改号、不重新判断、不编数据。
+    """
+    shape = (report or {}).get("形态") if isinstance(report, dict) else None
+    if not isinstance(shape, dict) or not shape:
+        return ""
+    parts = []
+    for key, label in (("和值", "和值"), ("最长连号", "最长连号"),
+                       ("首尾跨度", "首尾跨度")):
+        val = shape.get(key)
+        if val is not None:
+            parts.append("%s %s" % (label, val))
+    # 数字型彩种（3D/排列三/七星彩）没有「生日月份区」概念，不显示免得误导
+    digit = bool((LOTTERY_RULES.get(lot) or {}).get("digit"))
+    if not digit and shape.get("小号区个数") is not None:
+        parts.append("1-12 区 %s 个" % shape.get("小号区个数"))
+    return ("形态：" + " · ".join(parts)) if parts else ""
+
+
 def build_brain_status_text(state):
     """把智能大脑的真实学习状态写成一句人话（JS-20261203-05，纯函数可测）。
 
@@ -5325,6 +5347,14 @@ class App:
             tk.Label(body, text="撞号风险：" + lv, bg=ModernTheme.BG_CARD,
                      fg=lv_color, font=(ModernTheme.FONT_FAMILY, 12, 'bold')).pack(
                          anchor='w', padx=14, pady=4)
+            # JS-20261209-18：把「形态」如实列出来，用户才能对账为什么是低风险
+            shape_line = crowd_shape_text(lot, rep)
+            if shape_line:
+                tk.Label(body, text=shape_line, bg=ModernTheme.BG_CARD,
+                         fg=ModernTheme.INK_DIM,
+                         font=(ModernTheme.FONT_FAMILY, 9),
+                         wraplength=500, justify=tk.LEFT).pack(
+                             anchor='w', padx=14, pady=(0, 4))
             for t in rep.get("提示", []):
                 tk.Label(body, text="· " + str(t), bg=ModernTheme.BG_CARD,
                          fg=ModernTheme.INK_MID, font=(ModernTheme.FONT_FAMILY, 10),
@@ -5351,6 +5381,10 @@ class App:
             foot.pack(fill=tk.X, padx=16, pady=(4, 14))
             self._mk_button(foot, "复制号码", lambda: self._copy_text(shown),
                             primary=True, register=False)
+            # JS-20261209-18：看完号直接回主表筛该彩种，不用再回顶部手选
+            self._mk_button(foot, "看主表该彩种",
+                            lambda: self._crowd_goto_table(dlg, lot),
+                            primary=False, register=False)
             self._mk_button(foot, "关闭", dlg.destroy, primary=False, register=False)
             # 主界面那块面板也同步显示，两处不脱节（弹窗场景不追加留档清单）
             # JS-20261209-16：弹窗是给这个彩种生成的，若「只看」停在别的彩种，
@@ -5366,6 +5400,18 @@ class App:
             self.log("已生成避撞单注：%s（%s，不提高中奖率）" % (shown, rep.get("风险", "")), "INFO")
         except Exception as e:
             self.log("避撞单注失败：%s" % str(e)[:200], "ERROR")
+
+    def _crowd_goto_table(self, dlg, lot):
+        """避撞弹窗 → 主表一键定位（JS-20261209-18）。
+
+        先关弹窗再联动：弹窗是 grab_set 模态，留着会挡住主表操作。
+        关闭失败不阻断联动，但要留痕（不静默吞）。
+        """
+        try:
+            dlg.destroy()
+        except Exception as e:
+            logger.debug("[避撞明细] 关闭弹窗失败(继续联动): %s", e)
+        self._filter_table_by_lot(lot, source="避撞弹窗")
 
     def gen_crowd_ticket(self):
         """避撞单注按钮：按当前选中的彩种组一注，弹窗显示。"""
