@@ -2119,3 +2119,15 @@
 - **JS-20261209-15（全量红灯三分归因 + 静默吞异常清理）**：全量 pytest 4 红逐条归因，只有 1 类是真缺陷——`tools/sync_free_models.py` 里备份失败、写同步日志失败都是 `except Exception: pass`，一旦磁盘/权限出问题，「可回滚、有记录」两样同时失守，代码体检门禁也把它判成「较基线恶化」。修：两处改为明确打印失败原因（不阻断同步，但不再假装成功）；彩种菜单「销毁旧菜单 / 释放 grab」的裸 except 补 debug 日志。另新增 3 项安全闸**行为**测试（两平台全挂→配置一字不改；硅基挂、百炼成功→硅基旧模型不被删；可用<2 个→放弃写入），并把安全闸改成 `if False and ...` 做变异验证，确认三条断言真会变红、改回后复绿（14 项全绿）。清理：删除临时冒烟脚本与无生成器的旧候选快照 `金水谣数据/free_model_candidates.json`，后者加入 `.gitignore`。 | JS-20261209-15 |
 
 - 收尾（2026-12-09）：已跑 tools/wrapup_check.py --update-file-hash 刷新文件哈希基线；变化源为 tools/sync_free_models.py、gui/main_window.py、.gitignore、tests/unit/test_z_free_model_sync_task.py，属 JS-20261209-15。 | JS-20261209-15 |
+
+- **JS-20261209-16（彩种筛选体验补全 + 免费池抖动保护）**：按「逐一复查有没有遗漏」重新走查 JS-13/14 两处改动，又找出 5 个真问题并修掉：①避撞「只看」停在别的彩种时，点「避撞单注」生成的这一注会被筛掉，面板看起来像没生成——生成后把筛选同步到该彩种；②顶部筛选下拉（彩种/状态/每页）选了不生效、必须再点「查询」，而表头菜单是即时的——统一成选中即查询；③表头写死「彩种 ▾」，表格被筛过也看不出来——表头直接显示当前彩种（「全部彩种」时仍显示「彩种 ▾」）；④避撞「只看」的选项不随数据更新，新彩种选不到——跟主筛选一起刷新；⑤硅基免费探活遇 429/超时/5xx 会直接丢掉模型（免费额度模型恰恰常限流）——改为保留旧条目，只有 400/403/404 才剔除。另修 `tools/sync_free_models.py` 头注释漂移（还写着 `py -3.14`、用 outputPrice 判免费、max_tokens=5）。验证：真实 tkinter 冒烟（下拉事件真触发查询、表头文字随筛选变、避撞筛选不改「是否带留档」）通过；109 项相关测试全绿，新增 8 项（纯函数筛选、弹窗同步顺序、即时绑定、表头更新、避撞选项刷新、429/超时保留旧条目、400 剔除、错误分类器）；变异验证「注释掉表头更新」「transient 判定强制 False」都会真变红；`--dry-run` 今日实测仍为 8 硅基 + 4 百炼。 | JS-20261209-16 |
+
+- 收尾（2026-12-09）：已跑 tools/wrapup_check.py --update-file-hash 刷新文件哈希基线；变化源为 gui/main_window.py、tools/sync_free_models.py、tests/unit/test_today_crowd_bar.py、tests/unit/test_z_free_model_sync_task.py，属 JS-20261209-16。 | JS-20261209-16 |
+
+- **JS-20261209-17（网页「数学模型」页签补七星彩）**：顺着「彩种选项要全」继续查网页端，发现 `frontend/lottery/dashboard.html` 的 `MODEL_LOTS` 只列 6 个彩种，**后端 `handle_math_model` 白名单里明明有七星彩**——接口支持、网页却没入口，等于这个彩种在网页数学模型里点不到。修：页签补「七星彩」（后端实测 `run_math_model('七星彩')` 返回 ok），并加一项一致性测试：网页页签必须覆盖后端彩种白名单，漏一个就报红（防止以后新增彩种只改后端）。验证：`run_math_model('七星彩')` 实测 ok、`run_math_model('快乐8')` 同样 ok；`test_today_crowd_bar.py` 54 项全绿（新增 1 项白名单覆盖断言）。 | JS-20261209-17 |
+
+- 收尾（2026-12-09）：已跑 tools/wrapup_check.py --update-file-hash 刷新文件哈希基线；变化源为 frontend/lottery/dashboard.html、tests/unit/test_today_crowd_bar.py，属 JS-20261209-17。 | JS-20261209-17 |
+
+- 提交补记（2026-12-09 09:26）：JS-20261209-16/17 的源码部分（gui/main_window.py、tools/sync_free_models.py、tests/unit/test_today_crowd_bar.py、tests/unit/test_z_free_model_sync_task.py、frontend/lottery/dashboard.html）已被后台自动同步于 09:23 先行提交（46526ca）；本条补记随后补交的留痕三件套与 `知识网关索引.md`，内容与 JS-16/17 完全一致，无新增代码改动，门禁全绿（2664 passed / 6 skipped，37/37 记录通过）。 | JS-20261209-17 |
+
+- 同批（2026-12-09 09:27）：`知识网关索引.md` 已按 JS-16/17 内容重建（卡片 422 / 经验 5597），随本次提交一起入库。 | JS-20261209-17 |
