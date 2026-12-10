@@ -1185,26 +1185,40 @@ class JinshuiyaoScheduler(TaskScheduler):
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
             gaps = mod.find_gaps(7)
-            if not gaps:
-                logger.info("[留痕审计] 最近7天无留痕缺口")
-                return {"gap_count": 0}
-            logger.warning("[留痕审计] 发现 %d 次提交可能有留痕缺口：%s",
-                           len(gaps),
-                           "；".join("%s(%s)" % (g["sha"], g["subject"][:24])
-                                     for g in gaps[:5]))
+            dirty = mod.find_dirty_gaps()
+            if not gaps and not dirty:
+                logger.info("[留痕审计] 最近7天无留痕缺口，工作区也干净")
+                return {"gap_count": 0, "dirty_count": 0}
+            parts = []
+            if gaps:
+                parts.append("近7天 %d 次提交改了代码没写留痕：%s" % (
+                    len(gaps), "、".join(g["sha"] for g in gaps[:5])))
+            if dirty:
+                parts.append("工作区 %d 个文件改了没提交也没留痕（缺 %s）" % (
+                    len(dirty["files"]), "、".join(dirty["missing"])))
+            message = "；".join(parts)
+            logger.warning("[留痕审计] %s", message)
             try:
                 from utils.alert_hub import alert
-                alert("WARN", "留痕缺口",
-                      "最近7天 %d 次提交改了代码但没写留痕：%s" % (
-                          len(gaps), "、".join(g["sha"] for g in gaps[:5])),
+                alert("WARN", "留痕缺口", message,
                       how_to_fix="在交接中心/总索引/经验箱补对应 JS 条目（append-only）")
             except Exception as e:
                 # 告警失败不连累审计本身，但必须留痕（否则告警通道哑了没人知道）
                 logger.warning("[留痕审计] 告警推送失败: %s", e)
-            return {"gap_count": len(gaps), "shas": [g["sha"] for g in gaps[:5]]}
+            return {"gap_count": len(gaps or []),
+                    "dirty_count": len(dirty["files"]) if dirty else 0,
+                    "shas": [g["sha"] for g in (gaps or [])[:5]]}
         except Exception as e:
+            # JS-20261210-04：「查不了」必须如实说，不能返回 gap_count=0 冒充干净。
             logger.warning("[留痕审计] 执行失败（不影响其余任务）: %s", e)
-            return {"error": str(e)}
+            try:
+                from utils.alert_hub import alert
+                alert("WARN", "留痕审计失效",
+                      "审计跑不起来，等于没人管留痕：%s" % e,
+                      how_to_fix="确认 git 可用（PATH 或 E:\\下载\\Git\\bin\\git.exe），再重跑 tools/audit_trail_gap.py")
+            except Exception as e2:
+                logger.warning("[留痕审计] 失效告警也推不出去: %s", e2)
+            return {"error": str(e), "skipped": True}
 
     @staticmethod
     def _task_proactive_reminder():

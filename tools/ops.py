@@ -310,6 +310,24 @@ def _do_start(args, extra):
     print(f"[start]  {'─'*40}")
     for js_id, topic in reversed(_last_js_records(5)):
         print(f"  {js_id}: {topic.strip()}")
+    # 2.5 留痕缺口（JS-20261210-04）
+    # 用户原话：「每个大模型接手处理问题，做完都不会留痕和交接」。
+    # 规矩写再多也会被绕开，所以让它一开工就看见上一轮的账有没有赖。
+    print(f"\n[start]  留痕缺口检查:")
+    print(f"[start]  {'─'*40}")
+    try:
+        import audit_trail_gap
+        dirty = audit_trail_gap.find_dirty_gaps()
+        if dirty:
+            print(f"  ⚠️ 有 {len(dirty['files'])} 个文件改了没提交、当天也没留痕：")
+            for f in dirty["files"][:8]:
+                print(f"    - {f}")
+            print(f"    缺：{'、'.join(dirty['missing'])}")
+            print("    → 先补留痕再开工，别把上一轮的账甩给下一轮")
+        else:
+            print("  ✓ 工作区没有未留痕的改动")
+    except Exception as e:
+        print(f"  ⚠️ 查不了（不等于没问题）：{e}")
     # 3. 索引新鲜度
     print(f"\n[start]  知识索引状态:")
     print(f"[start]  {'─'*40}")

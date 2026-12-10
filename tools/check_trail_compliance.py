@@ -66,6 +66,7 @@ NOISE_PATTERNS = [
     "金水谣数据/log/file_knowledge_index.json",
     "金水谣数据/log/本轮事项清单.json",
     "金水谣数据/log/健康告警.md",
+    "金水谣数据/log/留痕缺口.md",
     "金水谣数据/log/待蒸馏队列.md",
     "金水谣数据/log/system_alerts.md",
 ]
@@ -86,29 +87,28 @@ TRAIL_FILES = {
 TRAIL_FRESHNESS_GRACE = 60
 
 
+# JS-20261210-04：git 定位统一走 tools/git_exe.py。原先这里只试 PATH 和两个
+# 写死路径（其中一个是已失效的 WorkBuddy 目录），漏了本机真实位置
+# `E:\下载\Git\bin\git.exe` → 拿到空暂存区 → 打印「暂存区为空，无需留痕」＝假绿。
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+from git_exe import find_git  # noqa: E402
+
+
 def _run_git(args):
-    """运行 git 命令，返回 (stdout_lines, returncode)"""
+    """运行 git 命令，返回 (stdout_lines, returncode)；找不到 git 返回 rc=127。"""
+    exe = find_git()
+    if not exe:
+        return [], 127
     try:
         r = subprocess.run(
-            ["git"] + args,
+            [exe] + args,
             cwd=BASE_DIR, capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         return r.stdout.splitlines(), r.returncode
-    except FileNotFoundError:
-        # git 不在 PATH（hook 环境可能如此），尝试常见路径
-        for cand in [
-            r"C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.2.0\cmd\git.exe",
-            r"C:\Program Files\Git\cmd\git.exe",
-        ]:
-            if os.path.isfile(cand):
-                try:
-                    r = subprocess.run(
-                        [cand] + args, cwd=BASE_DIR,
-                        capture_output=True, text=True, encoding="utf-8", errors="replace",
-                    )
-                    return r.stdout.splitlines(), r.returncode
-                except Exception:
-                    continue
+    except OSError as e:
+        logger.warning("[留痕检查] git 调用失败: %s", e)
         return [], 127
 
 
@@ -238,6 +238,14 @@ def main():
     if os.environ.get("SKIP_TRAIL_CHECK") == "1":
         print("[trail] SKIP 留痕检查（SKIP_TRAIL_CHECK=1）")
         return 0
+
+    # JS-20261210-04：找不到 git 时，原实现会拿到空暂存区并打印
+    # 「暂存区为空，无需留痕检查」——把「查不了」说成「没问题」，等于放行。
+    # 这里必须先判环境：hook 由 git 自己拉起，正常情况一定能找到 git。
+    if find_git() is None:
+        print("[trail] FAIL 本机找不到 git，无法判断暂存区与留痕（这不等于通过）")
+        print("[trail] 修复：安装 git 或把 git.exe 路径加入 PATH；紧急跳过：SKIP_TRAIL_CHECK=1")
+        return 2
 
     staged = get_staged_files()
     if not staged:

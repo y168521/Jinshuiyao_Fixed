@@ -27,9 +27,15 @@ def test_digit_lot_set_hit_but_no_position_hit_coverage_zero():
 
 
 def test_digit_lot_position_hit_coverage_matches_matched():
-    """按位中1个 → 覆盖1/3、中号列有那个号，两列一致。"""
+    """按位中1个 → 覆盖1/3、中号列有那个号，两列一致。
+
+    JS-20261210-02：「测试假设可证明错误」——本用例原断言 `02 07 05`，
+    建立在「3D 每位补零」的旧显示口径上。3D/排列三 每位就是 0-9 一个数字，
+    补零会读成 6 个号（用户明确要求去补零），故期望改为 `2 7 5`；
+    比对逻辑（按位、覆盖率）一字未动。
+    """
     p = _p("福彩3D", "02,07,05", "02,07,05", coverage=0.999)
-    assert matched_text(p) == "02 07 05"
+    assert matched_text(p) == "2 7 5"
     assert abs(coverage_display(p) - 1.0) < 1e-6
 
 

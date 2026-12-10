@@ -42,8 +42,15 @@ import json
 import os
 import subprocess
 import sys
+import time
+from datetime import date
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+from git_exe import find_git  # noqa: E402
 
 # 留痕四件套（任一出现即视为"本次有留痕"）
 TRAIL_FILES = (
@@ -52,6 +59,22 @@ TRAIL_FILES = (
     os.path.join("金水谣数据", "log", "经验收集箱.md"),
     "工作日志/",
 )
+
+# 三件套的键值形式：未提交改动也要走同一套判定
+TRAIL_PATHS = {
+    "交接中心": "AI协作交接中心.md",
+    "总索引": "工作留痕总索引.md",
+    "经验箱": os.path.join("金水谣数据", "log", "经验收集箱.md"),
+}
+
+
+class GitUnavailable(RuntimeError):
+    """查不了 ≠ 没问题。
+
+    JS-20261210-04：本机 git 不在 PATH。原 `_git` 把 FileNotFoundError 吞成
+    空字符串，于是「一条提交都没读到」被当成「没有缺口」，审计长期假绿。
+    现在找不到 git 一律抛这个异常，调用方必须如实报「查不了」。
+    """
 
 # 需要留痕的改动类型（源码与活文档；不含数据/日志/测试夹具）
 NEED_TRAIL_PREFIXES = (
@@ -75,14 +98,25 @@ def _git(args, cwd=None):
     # 另必须带 -c core.quotepath=false：git 默认把中文文件名转义成
     # "AI\345\215..." 这样的八进制串，导致留痕文件名比对全部失败
     # （会把"写了留痕"误判成"没写"）。同样是测试抓出来的。
+    #
+    # JS-20261210-04：git 不在 PATH 时**必须抛异常**，不能返回空串——
+    # 空串会让"没读到提交"看起来像"没有缺口"，审计就变成了假绿。
+    exe = find_git()
+    if not exe:
+        raise GitUnavailable(
+            "本机找不到 git（不在 PATH，也不在已知安装位置），留痕审计无法执行")
     cwd = cwd or PROJECT_ROOT
     try:
-        p = subprocess.run(["git", "-c", "core.quotepath=false"] + args,
+        p = subprocess.run([exe, "-c", "core.quotepath=false"] + args,
                            cwd=cwd, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=60)
-        return p.stdout or ""
-    except Exception:
-        return ""
+    except OSError as e:
+        raise GitUnavailable("git 调用失败：%s" % e)
+    if p.returncode != 0:
+        raise GitUnavailable(
+            "git %s 失败（rc=%s）：%s" % (args[0], p.returncode,
+                                         (p.stderr or "").strip()[:200]))
+    return p.stdout or ""
 
 
 def _is_trail(path):
@@ -149,35 +183,129 @@ def find_gaps(days=7):
     return gaps
 
 
+def _newest_mtime(paths):
+    """工作区改动文件里最新的修改时间；全都不存在返回 None。"""
+    latest = None
+    for p in paths:
+        try:
+            m = os.path.getmtime(os.path.join(PROJECT_ROOT, p))
+        except OSError:
+            continue
+        if latest is None or m > latest:
+            latest = m
+    return latest
+
+
+def _missing_trail(newest_mtime):
+    """三件套里谁的「当日登记」缺失、或比改动还旧，返回名字列表。"""
+    today = date.today()
+    variants = (
+        today.strftime("%Y-%m-%d"),
+        "%d/%d/%d" % (today.year, today.month, today.day),
+        "%d月%d日" % (today.month, today.day),
+        today.strftime("%Y%m%d"),
+    )
+    missing = []
+    for name, rel in TRAIL_PATHS.items():
+        full = os.path.join(PROJECT_ROOT, rel)
+        if not os.path.isfile(full):
+            missing.append(name)
+            continue
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except OSError:
+            missing.append(name)
+            continue
+        if not any(v in content for v in variants):
+            missing.append(name)
+            continue
+        if newest_mtime and os.path.getmtime(full) < newest_mtime - 60:
+            missing.append(name + "（旧登记）")
+    return missing
+
+
+def find_dirty_gaps():
+    """查「改了源码/文档但还没提交、当天也没写留痕」的工作区改动。
+
+    JS-20261210-04：外部 AI 最常见的做法是改完就走，根本不 git commit。
+    只审计 git log 永远看不到这一类，所以要直接看工作区。
+
+    返回 None 表示干净；否则返回 {"files": [...], "missing": [...]}。
+    """
+    files = []
+    # -uall：git 默认把整个未跟踪目录折叠成「?? core/」，看不到里面具体文件，
+    # 会导致「新建了一堆源码却没留痕」被漏掉（本用例实测抓到）。
+    for line in _git(["status", "--porcelain", "-uall"]).splitlines():
+        if len(line) < 4:
+            continue
+        path = line[3:].strip()
+        if len(path) > 1 and path[0] == '"' and path[-1] == '"':
+            path = path[1:-1]
+        if " -> " in path:            # 重命名只算新路径
+            path = path.split(" -> ")[-1]
+        if _needs_trail(path):
+            files.append(path)
+    if not files:
+        return None
+    missing = _missing_trail(_newest_mtime(files))
+    if not missing:
+        return None
+    return {"files": files, "missing": missing}
+
+
 def main():
     ap = argparse.ArgumentParser(description="留痕缺口事后审计（只读）")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
-    gaps = find_gaps(args.days)
+    gaps = None
+    dirty = None
+    err = None
+    try:
+        gaps = find_gaps(args.days)
+        dirty = find_dirty_gaps()
+    except GitUnavailable as e:
+        err = str(e)
 
     if args.json:
-        print(json.dumps({"days": args.days, "gap_count": len(gaps),
-                          "gaps": gaps}, ensure_ascii=False, indent=2))
-        return 1 if gaps else 0
+        print(json.dumps({"days": args.days,
+                          "gap_count": len(gaps or []),
+                          "gaps": gaps or [],
+                          "dirty": dirty,
+                          "error": err}, ensure_ascii=False, indent=2))
+        return 2 if err else (1 if ((gaps or []) or dirty) else 0)
 
     print("=" * 72)
     print("  留痕缺口审计 · 最近 %d 天" % args.days)
-    print("  （查：改了源码/文档，但同一次提交没写留痕的）")
+    print("  （查：改了源码/文档，但同一次提交没写留痕 / 改了没提交也没留痕）")
     print("=" * 72)
 
-    if not gaps:
+    if err:
+        print("\n  [未知] 查不了，不是「没问题」：%s" % err)
+        print("  修复：确认 git 可用（PATH 或已知安装位置），再重跑本工具。")
+        return 2
+
+    if not gaps and not dirty:
         print("\n  [OK] 未发现留痕缺口。")
         return 0
 
-    print("\n  发现 %d 次提交可能有留痕缺口：" % len(gaps))
-    for g in gaps:
-        print("\n  · %s  %s" % (g["sha"], g["date"][:16]))
-        print("    提交：%s" % g["subject"])
-        print("    动了 %d 个源码/文档文件，但没碰留痕三件套，例如：" % g["src_count"])
-        for f in g["sample"]:
+    if gaps:
+        print("\n  发现 %d 次提交可能有留痕缺口：" % len(gaps))
+        for g in gaps:
+            print("\n  · %s  %s" % (g["sha"], g["date"][:16]))
+            print("    提交：%s" % g["subject"])
+            print("    动了 %d 个源码/文档文件，但没碰留痕三件套，例如：" % g["src_count"])
+            for f in g["sample"]:
+                print("      - %s" % f)
+
+    if dirty:
+        print("\n  工作区有 %d 个文件改了没提交、当天也没留痕：" % len(dirty["files"]))
+        for f in dirty["files"][:10]:
             print("      - %s" % f)
+        print("    缺：%s" % "、".join(dirty["missing"]))
+
     print("\n" + "-" * 72)
     print("  说明：这是事后审计，只保证「查得出」，不拦当时。")
     print("  补法：在交接中心/总索引/经验箱补上对应 JS 条目即可（append-only）。")
