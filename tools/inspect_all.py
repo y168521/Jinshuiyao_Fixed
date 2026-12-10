@@ -22,6 +22,11 @@ import subprocess
 import sys
 import time
 
+# JS-20261210-15：巡检是「机器自己查自己」，发现问题不等于「用户现在要动手」。
+# 原来一律 CRITICAL → 每跑一次就真弹一个窗（历史弹窗大头就是它）。
+# 默认不弹，只落盘 + 摘要 + 开工时打印；需要弹时显式设 JINSHUIYAO_ALERT_POPUP=1。
+os.environ.setdefault("JINSHUIYAO_ALERT_POPUP", "0")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)

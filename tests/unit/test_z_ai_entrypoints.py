@@ -94,3 +94,31 @@ def test_missing_source_is_not_silent(tmp_path, monkeypatch):
     """真源不存在时不许静默通过——返回 2 表示「查不了」。"""
     monkeypatch.setattr(g, "SOURCE", str(tmp_path / "不存在.md"))
     assert g.main(["--check"]) == 2
+
+
+def test_ai_boot_brief_is_small(capsys):
+    """接手包必须足够小：默认输出 ≤ 2KB，否则又变成「塞一堆东西给模型」。"""
+    import ai_boot
+    assert ai_boot.main([]) == 0
+    out = capsys.readouterr().out
+    assert len(out.encode("utf-8")) <= 2048, "接手包 %d 字节，太大了" % len(out.encode("utf-8"))
+    assert "七域" in out
+    assert "3 题" in out or "自检" in out
+
+
+def test_ai_boot_warns_about_big_ledgers(capsys):
+    """四本大账超 200KB 时必须提示「别通读」——这是省 token 的关键。"""
+    import ai_boot
+    ai_boot.main([])
+    out = capsys.readouterr().out
+    assert "别通读" in out
+    assert "--js" in out
+
+
+def test_ai_boot_js_lookup(capsys):
+    """按编号检索能真的搜到四本账里的记录（替代通读）。"""
+    import ai_boot
+    rc = ai_boot.main(["--js", "JS-20261210-14"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "JS-20261210-14" in out

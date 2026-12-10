@@ -54,6 +54,22 @@ POPUP = {
 }
 
 
+def popup_enabled():
+    """桌面弹窗总开关（JS-20261210-15）。
+
+    为什么要这个开关：机器自动检查（gate / inspect_all / 一致性检查）发现问题时
+    原来一律按 CRITICAL 处理 → 每跑一次检查就真弹一个窗。用户在电脑前看到的是
+    「莫名其妙一直弹」，而不是「检查发现了什么」。历史 356 次弹窗里，大头就是
+    这类**自己跑检查**造成的。
+
+    规矩：**需要人现在动手的**（数据断了、任务连续失败）才弹；
+    「机器巡检发现问题」只落盘 + 进摘要 + 开工时打印，不打扰。
+    自动检查脚本里设 `JINSHUIYAO_ALERT_POPUP=0` 即可。
+    """
+    return os.environ.get("JINSHUIYAO_ALERT_POPUP", "1").strip().lower() not in (
+        "0", "false", "no", "off")
+
+
 def _ensure_dir():
     os.makedirs(LOG_DIR, exist_ok=True)
 
@@ -173,7 +189,7 @@ def alert(level: str, check: str, message: str,
     if not suppressed:
         state[fp] = now
         _save_state(state)
-        if POPUP[level]:
+        if POPUP[level] and popup_enabled():
             popped = popup("金水谣告警 · %s" % level,
                            "%s：%s%s" % (check, message[:120],
                                          (" | 处理：" + how_to_fix[:80]) if how_to_fix else ""))

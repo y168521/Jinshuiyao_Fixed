@@ -1,5 +1,10 @@
 # AI 决策卡（自动入知识库 · Layer A+B）
 
+> ⚠️ **本文件已很大（359KB，约 12 万 token），禁止整篇读**——没有任何模型吃得下。
+> 正确读法：`E:\Python314\python.exe tools\ai_boot.py`（约 1KB 摘要）拿最近几条；
+> 要查历史用 `... tools\ai_boot.py --js JS-20261210-14` 按编号取，或直接搜索编号。
+> 本提示由 JS-20261210-15 加入，**不要删**——删了下一个 AI 又会开始通读。
+
 > 每个 AI 会话结束自动追加一条决策卡，记录"改了什么 / 为什么根因 / 验证 / 坑 / 属主"。
 > 由 `core/auto_knowledge.py` 的 `extract_from_ai_decisions` + `extract_triples_from_ai_decisions`
 > 自动抽取为 MiroFish 知识卡片 + GraphRAG 三元组，可被后续 AI 通过知识库检索 / `search_ai_knowledge()`
