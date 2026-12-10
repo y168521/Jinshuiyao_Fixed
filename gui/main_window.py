@@ -3390,6 +3390,22 @@ class App:
         self._report_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
         self._report_text.configure(state='disabled')
+        # JS-20261210-14：不绑定这一下，页签第一次点开就是**空白**（只有点「刷新」
+        # 或从菜单进才会渲染）。用户的第一个反应就是「今日战报空空如也、有什么用」。
+        self._bottom_nb.bind("<<NotebookTabChanged>>",
+                             self._on_bottom_tab_changed, add="+")
+
+    def _on_bottom_tab_changed(self, _event=None):
+        """切到底部页签时，如果切到「今日战报」就自动重算一次。"""
+        try:
+            nb = getattr(self, "_bottom_nb", None)
+            tab = getattr(self, "_report_tab", None)
+            if nb is None or tab is None:
+                return
+            if nb.index(nb.select()) == nb.index(tab):
+                self._render_today_report()
+        except Exception as e:
+            logger.warning("[今日战报] 页签切换刷新失败: %s", e)
 
     def _render_today_report(self):
         """重算并渲染今日战报；失败只留痕，不弹错。"""
@@ -3442,6 +3458,15 @@ class App:
             txt.configure(state='disabled')
         except Exception as e:
             logger.warning("[今日战报] 渲染失败(不影响使用): %s", e)
+            # 不许留白装作没事：空白页签就是用户眼里的"这功能没用"。
+            try:
+                txt.configure(state='normal')
+                txt.delete('1.0', tk.END)
+                txt.insert('1.0', "生成失败：%s\n\n原因已写入运行日志；点右上角「刷新」可重试。"
+                           % e)
+                txt.configure(state='disabled')
+            except Exception as e2:
+                logger.warning("[今日战报] 错误提示也写不进: %s", e2)
 
     def _show_today_report(self):
         """按钮入口：切到今日战报页签并刷新。"""

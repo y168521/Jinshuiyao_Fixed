@@ -2329,3 +2329,16 @@
 - 关联总索引：JS-20261210-10。
 - 反事实对照：若继续只写 AGENTS.md，接 Claude Code 的 AI 从头到尾看不到任何铁律——就会重复「做完不留痕」「吞异常报绿」这些老坑，事后还得人来擦。
 - 置信度：高——9 种工具入口逐文件生成并逐文件校验，且做了手改变红的变异验证。
+
+### 2026-12-10 桌面通知一律 CREATE_NO_WINDOW
+
+- 属主：opencode（会话 2026-12-10）
+- 做了什么：`utils/alert_hub.py::popup` 与 `scripts/daily_fund_monitor.py` 的 PowerShell NotifyIcon 启动参数由 `CREATE_NEW_CONSOLE` 改为 `0x08000000`（CREATE_NO_WINDOW）+ `-WindowStyle Hidden`；`tools/check_recurring_pitfalls.py` 新增 P6（AST 判定真使用，注释不算），注册进提交前闸门；新增 4 项测试。
+- 为什么：每条桌面通知都会弹一个黑色 PowerShell 控制台窗口，提权下标题「管理员:」，停 5~10 秒。用户三次截图，前两次都误判成计划任务。
+- 验证：4 项测试绿；喂坏样本扫描必红、启动器白名单不误报；实测触发真实通知后 40 秒内新增可见窗口 0 个；同一监视器能记录到服务器可见控制台（证明检测有效）。
+- 坑：把 `CREATE_NEW_CONSOLE` 当成「不继承控制台」；只查嫌疑对象不抓现行就宣布修好。
+- 有效方法：`pythonw` 无窗口监视器 + `EnumWindows` 差集 + `IsWindowVisible`；把「可见=False」也记下来，能直接排除无辜对象。
+- 关联文件：utils/alert_hub.py、scripts/daily_fund_monitor.py、tools/check_recurring_pitfalls.py、tests/unit/test_z_alert_no_console.py。
+- 关联总索引：JS-20261210-11。
+- 反事实对照：若不改，每次告警/基金日报都会黑窗一闪；用户会持续认为「AI 修不好弹窗」，这条信任损失比 bug 本身贵。
+- 置信度：高——有「修复后零窗口」的正向实测和「监视器能看见别的可见窗口」的反向对照。

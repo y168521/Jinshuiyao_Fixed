@@ -22,6 +22,11 @@ import re
 GUI_REL = os.path.join('gui', 'main_window.py')
 PS1_REL = '自动同步.ps1'
 
+# 故意要「把日志摊给用户看」的地方，允许新开控制台（附理由，别随手加）
+_CONSOLE_ALLOW = {
+    os.path.join('jinshuiyao-guide', 'launcher.py'),   # 启动器：把服务器日志留在窗口里
+}
+
 
 def _read(path):
     with open(path, encoding='utf-8') as f:
@@ -156,6 +161,53 @@ def check_notify_throttle(ps1_src):
     return errors
 
 
+def check_no_hidden_console_popup(base_dir=None):
+    """P6：后台 PowerShell 不许用 CREATE_NEW_CONSOLE（会真弹一个黑窗）。
+
+    JS-20261210-13 事故：`utils/alert_hub.py` 和 `scripts/daily_fund_monitor.py`
+    发托盘通知时写 `creationflags=CREATE_NEW_CONSOLE`，本意是「别继承父进程的控制台」，
+    实际效果是**新建一个可见控制台窗口**——每次桌面通知都黑窗一闪 5~10 秒，
+    提权运行时标题还带「管理员:」。用户三次截图问「又弹窗了」，前两次都被误判成
+    计划任务（查计划任务确实没窗），真凶是这条通知代码。
+
+    正确写法：`creationflags=0x08000000`（CREATE_NO_WINDOW），配合
+    `-WindowStyle Hidden`。开机启动服务器那种「故意把日志摊给用户看」的地方除外。
+    """
+    if base_dir is None:
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    errors = []
+    for dirpath, dirnames, filenames in os.walk(base_dir):
+        dirnames[:] = [d for d in dirnames if d not in (
+            '.git', '__pycache__', 'node_modules', 'archive', 'deliverables',
+            '.venv', 'tests')]          # tests/ 里会故意写出这个常量做断言
+        for fn in filenames:
+            if not fn.endswith('.py'):
+                continue
+            p = os.path.join(dirpath, fn)
+            rel = os.path.relpath(p, base_dir)
+            if rel.replace('/', '\\') in _CONSOLE_ALLOW:
+                continue
+            try:
+                src = _read(p)
+            except OSError:
+                continue
+            # 用 AST 判「真的用到了这个常量」，而不是字符串包含：
+            # 注释里写「别用 CREATE_NEW_CONSOLE」不能被当成违规（否则讲解=违规）。
+            try:
+                tree = ast.parse(src)
+            except SyntaxError:
+                continue
+            used = any(
+                (isinstance(n, ast.Attribute) and n.attr == 'CREATE_NEW_CONSOLE')
+                or (isinstance(n, ast.Name) and n.id == 'CREATE_NEW_CONSOLE'
+                    and isinstance(n.ctx, ast.Load))
+                for n in ast.walk(tree))
+            if used:
+                errors.append(
+                    '  [P6] %s 用了 CREATE_NEW_CONSOLE（会真弹黑窗）→ 改 0x08000000' % rel)
+    return errors
+
+
 def check_entry_doc_scope(base_dir=None, root_dir=None):
     """P5 入口文档口径：金水谣是「模型/七域」，不是「彩票预测系统」。
 
@@ -230,6 +282,8 @@ def run(base_dir=None, root_dir=None):
         errors.append('  自动同步脚本无法读取：%s' % e)
     # P5：入口文档口径（JS-20261205-26）
     errors += check_entry_doc_scope(base_dir, root_dir)
+    # P6：后台通知不许新开可见控制台（JS-20261210-13）
+    errors += check_no_hidden_console_popup(base_dir)
     return errors
 
 

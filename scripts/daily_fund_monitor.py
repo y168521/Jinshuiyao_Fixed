@@ -1807,10 +1807,13 @@ Start-Sleep -Milliseconds 5500
 $notify.Dispose()
 """
             subprocess.Popen(
-                ["powershell.exe", "-Command", ps_script],
+                ["powershell.exe", "-NoProfile", "-NonInteractive",
+                 "-WindowStyle", "Hidden", "-Command", ps_script],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NEW_CONSOLE if hasattr(subprocess, 'CREATE_NEW_CONSOLE') else 0
+                # JS-20261210-13：原来这里是 CREATE_NEW_CONSOLE，等于「专门开一个
+                # 可见的控制台窗口」来发托盘气泡——每天基金日报一跑就黑窗一闪。
+                creationflags=0x08000000  # CREATE_NO_WINDOW：绝不新建可见控制台
             )
             
             logger.info("Windows系统通知已发送")

@@ -91,6 +91,17 @@ def _append_log(record: dict):
         sys.stderr.write("[ALERT-HUB] 告警日志写入失败: %s\n" % e)
 
 
+# CREATE_NO_WINDOW = 0x08000000。写死常量而不是 getattr 兜底：
+# 兜底成 0 就等于「不设标志位」，Windows 下会照常新建一个可见控制台窗口，
+# 这种「悄悄退化成弹窗」正是 2026-12-10 连续三次被用户截图的原因（JS-20261210-13）。
+CREATE_NO_WINDOW = 0x08000000
+
+
+def _no_window_flag():
+    """子进程启动标志：Windows 下绝不新建控制台窗口。"""
+    return CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
 def popup(title: str, message: str, timeout_ms: int = 5000) -> bool:
     """Windows 桌面弹窗（不阻塞）。
 
@@ -116,9 +127,14 @@ def popup(title: str, message: str, timeout_ms: int = 5000) -> bool:
     ) % (_esc(title), _esc(message), timeout_ms, timeout_ms + 500)
     try:
         subprocess.Popen(
-            ["powershell.exe", "-Command", ps],
+            ["powershell.exe", "-NoProfile", "-NonInteractive",
+             "-WindowStyle", "Hidden", "-Command", ps],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            # JS-20261210-13：这里原来是 CREATE_NEW_CONSOLE —— 每条桌面通知都会真的
+            # 弹出一个黑色 PowerShell 控制台窗口（提权下标题带「管理员:」），
+            # 停留 5~10 秒才自己关。用户连续三次截图问「又弹窗了」就是它。
+            # NotifyIcon 本来就是托盘气泡，不需要控制台；CREATE_NO_WINDOW 才是对的。
+            creationflags=_no_window_flag(),
         )
         return True
     except Exception as e:
