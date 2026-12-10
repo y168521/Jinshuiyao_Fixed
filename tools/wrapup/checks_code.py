@@ -185,13 +185,28 @@ def _count_today_changes(today_str):
     exp_text = _read_text(EXPERIENCE_FILE)
 
     # 估算文件数：数总索引里反引号的文件路径
+    # JS-20261210-20：原来按「提及次数」累加，两个毛病——
+    #   ① 同一个文件在两行各写一次就算 2 个（重复计数）；
+    #   ② 任何含 `/` 的代码片段都当文件（例如 `把该补的补到主表/方案对照/详情`）。
+    # 于是「改动 51 个文件」这种红灯其实是数出来的噪声，逼着人去删留痕里的文件名。
+    # 改成：只认「以已知扩展名结尾」或「以斜杠结尾的目录」，并按路径去重。
+    _FILE_EXT = re.compile(
+        r"\.(py|md|html|htm|json|jsonl|ps1|bat|cmd|vbs|js|css|txt|zip|csv|yaml|yml|toml|ini|cfg)$",
+        re.I)
     file_count = 0
     if trace_text:
         date_num = today_str.replace("-", "")
+        seen = []
         for line in trace_text.splitlines():
             if f"JS-{date_num}-" in line and line.strip().startswith("|"):
-                files = re.findall(r"`([^`]*(?:/|\\|\.py|\.md|\.html)[^`]*)`", line)
-                file_count += len(files)
+                for token in re.findall(r"`([^`]+)`", line):
+                    t = token.strip()
+                    if not (_FILE_EXT.search(t) or t.endswith(("/", "\\"))):
+                        continue
+                    key = t.replace("\\", "/").lstrip("./")
+                    if key not in seen:
+                        seen.append(key)
+        file_count = len(seen)
 
     # 估算行数：经验收集箱里提到的"新增XX行""修改XX行"之类的关键词
     # 只统计今日段落（JS 编号所在行 + 今日经验段），避免历史条目文本被误抓
