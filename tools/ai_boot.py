@@ -175,6 +175,8 @@ def main(argv=None):
     if big:
         print("\n【别通读】%s —— 按 JS 编号查：`python tools/ai_boot.py --js JS-20261210-14`"
               % "、".join("%s %.0fKB" % (n, kb) for n, kb in big))
+        print("  想通读一遍看全貌，看小视图：`交接中心_最近.md`（约 8KB）"
+              "与 `docs/本周摘要.md`（约 10KB），由 `tools/ledger_view.py` 生成")
 
     if args.full:
         print("\n【最近提交】")
