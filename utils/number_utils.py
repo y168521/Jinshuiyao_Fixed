@@ -311,7 +311,9 @@ def format_display(lot, nums_str):
         blues = [f"{int(x):02d}" for x in parts[5:7]]
         return ",".join(reds) + ("+" + ",".join(blues) if blues else "")
     elif lot in ["福彩3D", "排列三"]:
-        return ",".join(f"{int(x):02d}" for x in parts[:3])
+        # JS-20261210-02：球号是 0-9 一个数字，补零会读成两个数（00,02,07 → 0,2,7）。
+        # 复式（5 个号）必须全列，不能截断。
+        return ",".join(str(int(x)) for x in parts)
     elif lot == "七乐彩":
         return ",".join(f"{int(x):02d}" for x in parts[:7])
     elif lot == "七星彩":

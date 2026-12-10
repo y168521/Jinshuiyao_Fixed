@@ -207,6 +207,22 @@ def matched_parts(p):
             list(dict.fromkeys(x for x in pb if x in set_b)))
 
 
+_DIGIT_1LOTS = ("福彩3D", "排列三")
+
+
+def display_lot_nums(lot, nums):
+    """福彩3D/排列三 显示去掉逐位补零（00,02,07 → 0,2,7），其它彩种原样。
+
+    JS-20261210-02：这两个彩种每位就是 0-9 一个数字，补零看着像 6 个号。
+    只改显示；存储、判定、统计一律不动（判定走自己的归一，不看这里）。
+    """
+    if lot not in _DIGIT_1LOTS:
+        return str(nums or "")
+    out = format_display(lot, nums)
+    # 非号码文本（如「（本行主推）」）原样返回，别被格式化清空
+    return out or str(nums or "")
+
+
 def matched_text(p):
     """「中号」列文字：命中的号码紧凑列出；没中/未复盘显示 -。
 
@@ -216,9 +232,11 @@ def matched_text(p):
     front, back = matched_parts(p)
     if not front and not back:
         return "-"
-    s = " ".join("%02d" % x for x in front)
+    # JS-20261210-02：3D/排列三 是 0-9 单位数，补零会显示成「00 02」
+    fmt = "%d" if p.get("lot") in _DIGIT_1LOTS else "%02d"
+    s = " ".join(fmt % x for x in front)
     if back:
-        s = (s + "+" if s else "") + " ".join("%02d" % x for x in back)
+        s = (s + "+" if s else "") + " ".join(fmt % x for x in back)
     return s or "-"
 
 
@@ -2067,7 +2085,7 @@ class App:
         for idx, p in enumerate(rows):
             period = str(p.get("period", ""))
             lot = str(p.get("lot", ""))
-            nums = str(p.get("nums", ""))
+            nums = display_lot_nums(lot, p.get("nums", ""))
             ptype = str(p.get("type", ""))
             scheme = str(p.get("scheme", ""))
             sqi = str(p.get("confidence", "-"))
@@ -3275,10 +3293,12 @@ class App:
                 nums = d.get("main_nums") or []
                 if nums:
                     main_txt = "%s%s" % (
-                        nums[0], (" 等%d注" % len(nums)) if len(nums) > 1 else "")
+                        display_lot_nums(lot, nums[0]),
+                        (" 等%d注" % len(nums)) if len(nums) > 1 else "")
                 else:
                     main_txt = "-"
-                cells = scheme_compare_cells(main_scheme, d.get("others"))
+                cells = [display_lot_nums(lot, c)
+                         for c in scheme_compare_cells(main_scheme, d.get("others"))]
             tree.insert("", "end", values=(
                 " %s " % lot, main_scheme,
                 self._clip(main_txt, 40),
@@ -3339,13 +3359,13 @@ class App:
         nums = d.get("main_nums") or []
         lines = ["主推方案：%s（本批 %d 注）" % (main_scheme, len(nums)), "",
                  "主推本批号码："]
-        lines += ["  " + str(n) for n in nums] if nums else ["  -"]
+        lines += ["  " + display_lot_nums(lot, n) for n in nums] if nums else ["  -"]
         # JS-20261210-01：另外两套也列全，谁当主推都不丢
         others = d.get("others") or {}
         for name in SCHEME_ORDER:
             if name == main_scheme:
                 continue
-            lines += ["", "%s：%s" % (name, others.get(name) or "-")]
+            lines += ["", "%s：%s" % (name, display_lot_nums(lot, others.get(name) or "-"))]
         if d.get("error"):
             lines += ["", "生成失败：%s" % d["error"]]
         messagebox.showinfo("方案对照 · %s" % lot, "\n".join(lines))

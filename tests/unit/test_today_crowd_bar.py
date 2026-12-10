@@ -194,6 +194,52 @@ def test_crowd_history_shows_prize_and_filter_wiring():
     assert "_ALL_LOTS_LABEL" in block, "彩种筛选项默认「全部彩种」"
 
 
+def test_digit_lot_display_drops_zero_padding():
+    """JS-20261210-02：3D/排列三 每位是 0-9，补零会看着像 6 个号。
+
+    只改显示：存储/判定口径不动；复式必须全列不能截断。
+    """
+    from utils.number_utils import format_display
+
+    assert format_display("福彩3D", "08,02,00") == "8,2,0"
+    assert format_display("福彩3D", "00,02,07") == "0,2,7"
+    assert format_display("排列三", "03,04,03") == "3,4,3"
+    # 复式 5 个号不许被截成 3 个
+    assert format_display("福彩3D", "00,01,03,07,08") == "0,1,3,7,8"
+    # 其它彩种照旧补零（球号 1-35，补零是官方写法）
+    assert format_display("双色球", "1,2,3,4,5,6+7") == "01,02,03,04,05,06+07"
+    assert format_display("大乐透", "1,2,3,4,5+6,7") == "01,02,03,04,05+06,07"
+    assert format_display("七星彩", "1,3,8,5,9,7+7") == "01,03,08,05,09,07,07"
+
+
+def test_display_lot_nums_only_touches_digit_lots():
+    """显示归一只能影响 3D/排列三；其它彩种原样返回，非号码文本不能被清空。"""
+    assert mw.display_lot_nums("福彩3D", "00,02,07") == "0,2,7"
+    assert mw.display_lot_nums("排列三", "578") == "578"
+    assert mw.display_lot_nums("大乐透", "02,16,29,33,35+06,12") == "02,16,29,33,35+06,12"
+    assert mw.display_lot_nums("福彩3D", "（本行主推）") == "（本行主推）"
+    assert mw.display_lot_nums("福彩3D", "-") == "-"
+
+
+def test_digit_lot_matched_text_not_padded():
+    """中号列同样不能补零：3D 全中显示「5 2 0」，不是「05 02 00」。"""
+    p = {"lot": "福彩3D", "nums": "520", "actual": "05,02,00", "reviewed": True}
+    assert mw.matched_text(p) == "5 2 0"
+    p2 = {"lot": "双色球", "nums": "01,02,03,04,05,06+07",
+          "actual": "01,02,03,04,05,06+07", "reviewed": True}
+    assert mw.matched_text(p2).startswith("01")
+
+
+def test_pred_table_and_compare_use_display_lot_nums():
+    """接线断言：主表号码列与方案对照都走同一个显示归一，别再各写一套。"""
+    src = _src()
+    assert "nums = display_lot_nums(lot, p.get(\"nums\", \"\"))" in src, \
+        "主表号码列必须走 display_lot_nums"
+    block = src[src.index("def _render_scheme_compare"):src.index("def _scheme_compare_path")]
+    assert "display_lot_nums(lot, nums[0])" in block
+    assert "display_lot_nums(lot, c)" in block
+
+
 def test_web_math_model_tabs_cover_backend_lots():
     """网页「数学模型」的彩种页签必须覆盖后端支持的彩种（别漏七星彩）。
 
