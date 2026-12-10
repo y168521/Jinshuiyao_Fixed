@@ -1278,6 +1278,41 @@ def check_entrypoint_drift():
     return errors
 
 
+def check_ai_entrypoints():
+    """JS-20261210-10：各 AI 工具的入口文件是否还和 `AI开工令.md` 一致。
+
+    为什么要查：用户反馈「有的 AI 大模型也不会自己去看」。根因是各家工具认的文件名
+    不一样（Claude Code 只读 CLAUDE.md、Cursor 读 .cursorrules、Copilot 读
+    .github/copilot-instructions.md…），只写 AGENTS.md 等于对一半工具隐身。
+    这些入口文件是 `tools/gen_ai_entrypoints.py` 的生成物，手改或真源更新后忘了
+    重新生成，就会出现「有的 AI 看到旧规矩、有的看到新规矩」——最难查的那种不一致。
+    """
+    errors = []
+    try:
+        import importlib.util
+        path = os.path.join(BASE_DIR, 'tools', 'gen_ai_entrypoints.py')
+        spec = importlib.util.spec_from_file_location('gen_ai_entrypoints', path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        files = mod.render_all()
+    except Exception as e:
+        return ['  AIENTRY: 生成器跑不起来（查不了 ≠ 没问题）：%s' % e]
+
+    for p, expected in sorted(files.items()):
+        if not os.path.isfile(p):
+            errors.append('  AIENTRY: 入口文件缺失 %s → 运行 tools/gen_ai_entrypoints.py' % p)
+            continue
+        try:
+            with open(p, 'r', encoding='utf-8', errors='replace') as f:
+                actual = f.read()
+        except OSError as e:
+            errors.append('  AIENTRY: 读不了 %s（%s）' % (p, e))
+            continue
+        if actual != expected:
+            errors.append('  AIENTRY: 与开工令不一致 %s（可能被手改或真源改后没重生成）' % p)
+    return errors
+
+
 def check_lease_wiring():
     """JS-20261204-06 P0 防回退闸门：留痕安全追加器必须真的持有会话租约。
 
@@ -1515,6 +1550,7 @@ def run_all(changed_files=None):
         'UI布局规则一致性': check_ui_layout_rules,
         '随机期望值对账': check_expectation_drift,
         '入口文档漂移': check_entrypoint_drift,
+        'AI入口一致性': check_ai_entrypoints,
         '租约接线(防回退)': check_lease_wiring,
         '知识卡失衡闸门': check_knowledge_card_balance,
         '彩票地图同步': check_lottery_map_sync,

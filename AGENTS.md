@@ -1,5 +1,11 @@
 # AGENTS.md — 金水谣 AI 工作规范（薄参考版）
 
+> ⏱️ **只想读最短的那一页**：`AI开工令.md`（一屏读完：三条铁律 + 必读五个 + 3 道自检题）。
+> 它同时生成 `CLAUDE.md` / `GEMINI.md` / `QWEN.md` / `.cursorrules` / `.windsurfrules` /
+> `.clinerules` / `CONVENTIONS.md` / `.github/copilot-instructions.md` 等入口，
+> **Claude Code / Cursor / Copilot / Aider 不必读 AGENTS.md 也能看到同一份规矩**
+> （JS-20261210-10；改规矩只改 `AI开工令.md`，再跑 `tools/gen_ai_entrypoints.py`）。
+
 > 🗺️ **第一次来 / 搞不清"模型"文件夹里都是啥**：先读 `模型/先看这里.md`（全景总地图——项目分类、
 > 根目录每项用途、人话架构图、开工路径）。读完再按下面顺序深入，不必挨个文件翻。
 > JS-20261204-04 建立；那份地图是目录不是内容，真正细节在它指向的文件里。
