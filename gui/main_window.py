@@ -350,6 +350,45 @@ def crowd_shape_text(lot, report):
     return ("形态：" + " · ".join(parts)) if parts else ""
 
 
+def clip_nums_text(text, limit=30):
+    """号码串按「逗号边界」截断（纯函数，JS-20261210-01）。
+
+    此前对照面板用按字符数的 _clip，把快乐8 截成
+    「02,03,04,10,13,15,66,67,7…」——78 被切成 7，看着像写错号。
+    这里只在逗号处断开；一个号码都放不下时才退回按字符截。
+    只改显示，不动号码、不落库。
+    """
+    s = str(text or "").strip()
+    if len(s) <= limit:
+        return s
+    cut = s.rfind(",", 0, limit)
+    if cut <= 0:
+        return s[:max(1, limit - 1)] + "…"
+    return s[:cut] + "…"
+
+
+# 三套方案固定顺序（对照面板每套一列，谁当主推都不许把另一套挤掉）
+SCHEME_ORDER = ("默认方案", "参考方案", "智能融合")
+
+
+def scheme_compare_cells(main_scheme, others):
+    """把「主推 + 另外两套」摊平成三列（纯函数，JS-20261210-01）。
+
+    返回顺序固定为 默认方案 / 参考方案 / 智能融合；
+    本行主推那一列写「（本行主推）」，另外两列写各自 1 注。
+    缺数据如实写「-」，不拿别的方案顶替。
+    """
+    others = others or {}
+    main_scheme = str(main_scheme or "")
+    out = []
+    for name in SCHEME_ORDER:
+        if name == main_scheme:
+            out.append("（本行主推）")
+        else:
+            out.append(str(others.get(name) or "-"))
+    return out
+
+
 def build_brain_status_text(state):
     """把智能大脑的真实学习状态写成一句人话（JS-20261203-05，纯函数可测）。
 
@@ -3161,21 +3200,26 @@ class App:
                  fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
         self._scheme_compare_label = tk.Label(
             head,
-            text="点「今日预测」后显示：主推首注 + 另外两套各 1 注对照（双击某行看完整号码）",
+            text="点「今日预测」后显示：三套方案各一列，本行主推那列标「本行主推」"
+                 "（双击某行看完整号码）",
             bg=T.BG_CARD, fg=T.TEXT_MUTED, font=(T.FONT_FAMILY, 9))
         self._scheme_compare_label.pack(side=tk.LEFT, padx=10)
 
         box = tk.Frame(parent, bg=T.BG_CARD)
         box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 8))
-        cols = ("lot", "scheme", "main", "ref", "fusion")
+        # JS-20261210-01：三套方案各占一列。此前列固定成「参考方案/智能融合」，
+        # 一旦主推选的是两者之一，对应列就只剩「-」，另一套「默认方案」明明算
+        # 出来了却没地方放（用户截图：福彩3D 主推参考方案，默认方案整列消失）。
+        cols = ("lot", "scheme", "main", "def", "ref", "fusion")
         self._scheme_compare_tree = ttk.Treeview(
             box, columns=cols, show='headings', height=6)
         for cid, title, w, stretch in (
-                ("lot", "彩种", 82, False),
+                ("lot", "彩种", 78, False),
                 ("scheme", "主推方案", 96, False),
-                ("main", "主推号码（首注 / 注数）", 360, True),
-                ("ref", "参考方案 1 注", 190, True),
-                ("fusion", "智能融合 1 注", 190, True)):
+                ("main", "主推号码（首注 / 注数）", 300, True),
+                ("def", "默认方案 1 注", 210, True),
+                ("ref", "参考方案 1 注", 210, True),
+                ("fusion", "智能融合 1 注", 210, True)):
             self._scheme_compare_tree.heading(cid, text=title)
             self._scheme_compare_tree.column(
                 cid, width=w, minwidth=70,
@@ -3223,9 +3267,10 @@ class App:
         lots = [l for l in order if l in data] + [l for l in data if l not in order]
         for lot in lots:
             d = data[lot]
+            main_scheme = str(d.get("scheme") or "-")
             if d.get("error"):
-                main_txt = d["scheme"]
-                ref = fusion = "生成失败"
+                main_txt = main_scheme
+                cells = ["生成失败"] * 3
             else:
                 nums = d.get("main_nums") or []
                 if nums:
@@ -3233,18 +3278,19 @@ class App:
                         nums[0], (" 等%d注" % len(nums)) if len(nums) > 1 else "")
                 else:
                     main_txt = "-"
-                ref = d["others"].get("参考方案") or "-"
-                fusion = d["others"].get("智能融合") or "-"
+                cells = scheme_compare_cells(main_scheme, d.get("others"))
             tree.insert("", "end", values=(
-                " %s " % lot, d["scheme"],
-                self._clip(main_txt, 46),
-                self._clip(ref, 26),
-                self._clip(fusion, 26)))
+                " %s " % lot, main_scheme,
+                self._clip(main_txt, 40),
+                clip_nums_text(cells[0], 30),
+                clip_nums_text(cells[1], 30),
+                clip_nums_text(cells[2], 30)))
         try:
             ts = getattr(self, "_scheme_compare_saved_at", "")
             prefix = ("上次结果：%s" % ts) if ts else "最近一次今日预测"
             self._scheme_compare_label.config(
-                text="%s · 主推为首注，括号内为本批注数；双击行看完整号码（不落库、不参与统计）"
+                text="%s · 三套方案各一列（本行主推那列标「本行主推」），主推为首注、"
+                     "括号内为本批注数；双击行看完整号码（不落库、不参与统计）"
                      % prefix)
         except Exception as e:
             logger.debug("[方案对照] 标题更新失败(不影响表格): %s", e)
@@ -3289,11 +3335,19 @@ class App:
             return
         lot = str(tree.item(sel[0], "values")[0]).strip()
         d = (getattr(self, "_scheme_compare_data", {}) or {}).get(lot) or {}
-        lines = ["主推方案：%s" % d.get("scheme", "-"), "", "本批号码："]
+        main_scheme = str(d.get("scheme") or "-")
         nums = d.get("main_nums") or []
-        lines += ["  " + n for n in nums] if nums else ["  -"]
-        for k, v in (d.get("others") or {}).items():
-            lines += ["", "%s：%s" % (k, v)]
+        lines = ["主推方案：%s（本批 %d 注）" % (main_scheme, len(nums)), "",
+                 "主推本批号码："]
+        lines += ["  " + str(n) for n in nums] if nums else ["  -"]
+        # JS-20261210-01：另外两套也列全，谁当主推都不丢
+        others = d.get("others") or {}
+        for name in SCHEME_ORDER:
+            if name == main_scheme:
+                continue
+            lines += ["", "%s：%s" % (name, others.get(name) or "-")]
+        if d.get("error"):
+            lines += ["", "生成失败：%s" % d["error"]]
         messagebox.showinfo("方案对照 · %s" % lot, "\n".join(lines))
 
     def _build_today_report_panel(self, parent):
