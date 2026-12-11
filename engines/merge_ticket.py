@@ -75,3 +75,63 @@ def merge_single(lot, tickets, weights=None):
     if nums in tickets or not validate_prediction(lot, nums):
         return None
     return nums
+
+
+def coverage_single(lot, tickets, weights=None):
+    """补位单注：优先选 3 注没覆盖的号，按号码区间分层各取一个，避免全挤一端。
+
+    目标不是提概率，而是把第 4 注用来“补盲区”：3 注并集越大，理论上
+    “开奖主区全落在 4 注并集内”的机会才略高。仍不与已有注重复。
+    """
+    if lot not in MERGE_LOTS or not tickets:
+        return None
+    rule = LOTTERY_RULES.get(lot) or {}
+    red = rule.get("red")
+    if not red:
+        return None
+    lo, hi, k = red
+    pool = list(range(lo, hi + 1))
+
+    fronts, backs = [], []
+    for t in tickets:
+        f, b = parse_nums(t, lot)
+        if len(f) >= k:
+            fronts.append(f[:k])
+        if b:
+            backs.append(b)
+    if not fronts:
+        return None
+    used = Counter(x for f in fronts for x in f)
+    chosen = []
+    # 分层：每层取一个，优先未覆盖，其次出现次数最少，最后取层内较大的号
+    step = len(pool) / float(k)
+    for i in range(k):
+        a = lo + int(i * step)
+        b = lo + int((i + 1) * step) - 1
+        cand = [x for x in pool if a <= x <= b and x not in chosen]
+        if not cand:
+            cand = [x for x in pool if x not in chosen]
+        cand.sort(key=lambda x: (0 if x not in used else 1, used.get(x, 0), -x))
+        chosen.append(cand[0])
+    chosen = sorted(chosen)
+
+    nums = ",".join("%02d" % x for x in chosen)
+    if backs:
+        used_back = Counter(x for b in backs for x in b)
+        if rule.get("blue"):
+            blo, bhi, need = rule["blue"]
+        elif lot == "七乐彩":
+            blo, bhi, need = 1, 16, 1   # 七乐彩特别号 1-16
+        else:
+            blo, bhi, need = 0, -1, 0
+        if need:
+            back_pool = list(range(blo, bhi + 1))
+            back_pool.sort(key=lambda x: (0 if x not in used_back else 1,
+                                          used_back.get(x, 0), -x))
+            chosen_back = sorted(back_pool[:need])
+            if chosen_back:
+                nums += "+" + ",".join("%02d" % x for x in chosen_back)
+
+    if nums in tickets or not validate_prediction(lot, nums):
+        return None
+    return nums

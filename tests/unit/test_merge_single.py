@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from engines.merge_ticket import merge_single
+from engines.merge_ticket import coverage_single, merge_single
 from engines.prediction_service import PredictionService
 from utils.number_utils import validate_prediction
 
@@ -68,3 +68,44 @@ def test_gui_wires_merge_checkbox():
     assert "self.merge_var = tk.BooleanVar(value=False)" in src
     assert 'text="合并单注(+2元)"' in src
     assert src.count("merge_single=self.merge_var.get()") >= 2
+
+
+def test_coverage_single_prefers_uncovered_and_spreads():
+    """补位单注：优先没被 3 注覆盖的号，且按区间分层，不能全挤一端。"""
+    ts = ["01,02,03,04,05,06+07", "01,02,03,10,11,12+08", "01,02,13,14,15,16+07"]
+    got = coverage_single("双色球", ts)
+    assert got and got not in ts
+    assert validate_prediction("双色球", got)
+    used = set()
+    for t in ts:
+        used |= set(int(x) for x in t.split("+")[0].split(","))
+    nums = [int(x) for x in got.split("+")[0].split(",")]
+    assert len(set(nums) & used) <= 2, "补位应尽量选未覆盖号：%s vs used=%s" % (nums, used)
+    assert max(nums) - min(nums) > 15, "分层取号应覆盖大跨度，不能全挤低端"
+
+
+def test_qlc_coverage_special_stays_in_1_to_16():
+    ts = ["01,02,03,04,05,06,07+08",
+          "01,02,03,10,11,12,13+09",
+          "01,02,14,15,16,17,18+08"]
+    got = coverage_single("七乐彩", ts)
+    assert got and got not in ts
+    back = int(got.split("+")[1])
+    assert 1 <= back <= 16
+    assert validate_prediction("七乐彩", got)
+
+
+def test_service_coverage_is_opt_in_and_distinct():
+    svc = PredictionService(evolve=None, brain=None)
+    plan = [{"type": "单注", "count": 3, "config": {}}]
+    on = svc.generate("双色球", play_plan=plan, coverage_single=True)
+    cov = on.get("tickets", {}).get("补位单注") or []
+    assert len(cov) == 1 and cov[0] not in on["tickets"].get("单注", [])
+    assert validate_prediction("双色球", cov[0])
+
+
+def test_gui_wires_coverage_checkbox():
+    src = open(os.path.join(ROOT, "gui", "main_window.py"), encoding="utf-8").read()
+    assert "self.coverage_var = tk.BooleanVar(value=False)" in src
+    assert 'text="补位单注(+2元)"' in src
+    assert src.count("coverage_single=self.coverage_var.get()") >= 2

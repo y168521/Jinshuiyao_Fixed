@@ -179,6 +179,7 @@
 | `engines/sync_network.py` | 离线优先同步管理器子模块：NetworkDetector 轻量网络状态检测（JS-20260810-10 拆分） |
 | `engines/sync_queue.py` | 离线优先同步管理器子模块：OfflineQueue 离线请求队列（本地 JSONL 持久化，联网后回放，JS-20260810-10 拆分） |
 | `engines/crowd_avoid.py` | 撞号风险检查：单独组一注 + 极端形态规避（不提高中奖率，只降低分奖风险，JS-20261127-01） |
+| `engines/merge_ticket.py` | 合并/补位单注（可选第 4 注：共识号优先/覆盖盲区；不提高中奖率，JS-20261211-05） |
 | `engines/group6_utils.py` | 排列三/福彩3D 组选六复式展开与校验单一真源（C(n,3) 可断言，替代注释里的空口公式） |
 | `engines/lottery_probability.py` | 大乐透中奖概率数学真源：命中分布/期望/方差/随机性检验，只描述不预测（JS-20261002-14） |
 | `engines/self_iteration.py` | 智能大脑自迭代闭环守卫：感知→推理→决策三段链路失配检测，防空转 |

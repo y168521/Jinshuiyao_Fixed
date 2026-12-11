@@ -1193,6 +1193,7 @@ class App:
         self.budget_var = tk.BooleanVar(value=True)
         self.vote_var = tk.BooleanVar(value=False)
         self.merge_var = tk.BooleanVar(value=False)
+        self.coverage_var = tk.BooleanVar(value=False)
         self.debug_mode = tk.BooleanVar(value=False)
 
         # ----- 预算 -----
@@ -2689,6 +2690,14 @@ class App:
                                   bd=0)
         merge_cb.pack(side=tk.LEFT, padx=8)
         self._action_btns.append(merge_cb)
+
+        coverage_cb = tk.Checkbutton(row1, text="补位单注(+2元)", font=(T.FONT_FAMILY, 9),
+                                     variable=self.coverage_var, bg=T.BG_DEEP,
+                                     fg=T.TEXT_SECONDARY, selectcolor=T.BG_INPUT,
+                                     activebackground=T.BG_DEEP, activeforeground=T.TEXT_PRIMARY,
+                                     bd=0)
+        coverage_cb.pack(side=tk.LEFT, padx=8)
+        self._action_btns.append(coverage_cb)
 
         debug_cb = tk.Checkbutton(row1, text="调试", font=(T.FONT_FAMILY, 9),
                                   variable=self.debug_mode, bg=T.BG_DEEP,
@@ -4612,7 +4621,8 @@ class App:
                     hot_window=None,
                     per_value=per_value,
                     vote_value=self.vote_var.get(),
-                    merge_single=self.merge_var.get()
+                    merge_single=self.merge_var.get(),
+                    coverage_single=self.coverage_var.get()
                 )
 
                 if result["success"]:
@@ -4629,7 +4639,7 @@ class App:
                     sqi_label = _SQI_LABEL.get(sqi_level, "-")
                     sqi_display = f"{sqi_label}" if sqi_score is None else f"{sqi_label}{sqi_score}"
                     total_count = 0
-                    for play_type in ("单注", "复式", "胆拖", "直选推荐", "合并单注"):
+                    for play_type in ("单注", "复式", "胆拖", "直选推荐", "合并单注", "补位单注"):
                         for nums in tickets.get(play_type, []):
                             if not nums:
                                 continue
@@ -5781,7 +5791,8 @@ class App:
             # hot_window=None：让方案自己决定窗口（JS-20261203-08，此前传死 50 会覆盖方案）
             result = svc.generate(lot, play_plan=play_plan, scheme=scheme, hot_window=None,
                                   per_value=per_value, vote_value=vote_value,
-                                  merge_single=self.merge_var.get())
+                                  merge_single=self.merge_var.get(),
+                                  coverage_single=self.coverage_var.get())
             if result["success"]:
                 now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
                 per = result.get("period", "")
@@ -5826,7 +5837,7 @@ class App:
                                      % (_batch_no - 1))
                     except Exception as e:
                         logger.warning("[选号档案] 批次对照失败（不影响选号）: %s", e)
-                for play_type in ("单注", "复式", "胆拖", "直选推荐", "合并单注"):
+                for play_type in ("单注", "复式", "胆拖", "直选推荐", "合并单注", "补位单注"):
                     for nums in tickets.get(play_type, []):
                         if not nums:
                             continue
