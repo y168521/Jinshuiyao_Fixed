@@ -38,6 +38,7 @@ from models.lottery_data import Data
 from utils.lottery_prize import judge_prize
 from utils.number_utils import count_match
 from utils.ticket_cost import ticket_cost
+from utils.ticket_expand import evaluate_ticket
 
 LEDGER = os.path.join(ROOT, "金水谣数据", "log", "paper_test.jsonl")
 LOTS = ["双色球", "大乐透", "七乐彩", "快乐8"]
@@ -184,13 +185,29 @@ def review(path=LEDGER):
         wins = 0
         hits = 0
         tiers = []
+        floating = 0
         partial = 0
+        ntickets = 0
         for t in p.get("tickets", []):
             try:
-                if (ticket_cost(p["lot"], t) or 0) > 2.0:
-                    partial += 1
+                compound = (ticket_cost(p["lot"], t) or 0) > 2.0
             except Exception as e:
                 logger.debug("[paper] 票面成本计算失败(按单注计): %s", e)
+                compound = False
+            if compound:
+                r = evaluate_ticket(p["lot"], t, actual)
+                if r.get("status") != "ok":
+                    partial += 1
+                    ntickets += 1
+                else:
+                    ntickets += int(r.get("n") or 1)
+                    wins += int(r.get("wins") or 0)
+                    hits += int(r.get("hits") or 0)
+                    prize += float(r.get("prize_fixed") or 0)
+                    floating += int(r.get("floating") or 0)
+                    tiers.extend(r.get("tiers") or [])
+                continue
+            ntickets += 1
             try:
                 r = judge_prize(p["lot"], t, actual)
             except Exception:
@@ -200,6 +217,8 @@ def review(path=LEDGER):
                 tiers.append(r.get("tier"))
                 if isinstance(r.get("prize"), (int, float)):
                     prize += float(r["prize"])
+                else:
+                    floating += 1
             try:
                 h, _ = count_match(p["lot"], t, actual)
                 hits += h
@@ -207,8 +226,8 @@ def review(path=LEDGER):
                 logger.debug("[paper] 命中数计算失败(跳过该票): %s", e)
         append_event({"type": "review", "key": k, "actual": actual,
                       "wins": wins, "hits": hits, "prize_fixed": prize,
-                      "tiers": tiers, "ntickets": len(p.get("tickets", [])),
-                      "partial": partial}, path)
+                      "tiers": tiers, "ntickets": ntickets, "partial": partial,
+                      "floating": floating}, path)
         done += 1
     return done
 
@@ -221,7 +240,7 @@ def report(path=LEDGER):
     for k, p in picks.items():
         name = p["strategy"]
         a = agg.setdefault(name, {"n": 0, "cost": 0.0, "prize": 0.0, "wins": 0, "hits": 0,
-                                  "ntickets": 0, "partial": 0, "pending": 0})
+                                  "ntickets": 0, "partial": 0, "floating": 0, "pending": 0})
         r = revs.get(k)
         if not r:
             a["pending"] += 1
@@ -233,6 +252,7 @@ def report(path=LEDGER):
         a["hits"] += int(r.get("hits") or 0)
         a["ntickets"] += int(r.get("ntickets") or 0)
         a["partial"] += int(r.get("partial") or 0)
+        a["floating"] += int(r.get("floating") or 0)
     return agg
 
 
@@ -262,8 +282,8 @@ def main():
                 ret = "判奖未展开（不可比）"
             else:
                 ret = "回报 %+.0f%%" % ((a["prize"] / a["cost"] - 1) * 100 if a["cost"] else 0)
-            print("%s | 已回填 %d 期 | 待开奖 %d | 成本 %.0f 元 | 固定奖 %.0f 元 | %s | 命中/票 %.2f"
-                  % (name, n, a["pending"], a["cost"], a["prize"], ret, hpt))
+            print("%s | 已回填 %d 期 | 待开奖 %d | 成本 %.0f 元 | 固定奖 %.0f 元 | 浮动奖 %d 注 | %s | 命中/票 %.2f"
+                  % (name, n, a["pending"], a["cost"], a["prize"], a["floating"], ret, hpt))
 
 
 if __name__ == "__main__":

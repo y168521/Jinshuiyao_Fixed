@@ -32,6 +32,7 @@ from scripts.backtest_lottery_honest import override_lot
 from utils.lottery_prize import judge_prize
 from utils.number_utils import count_match
 from utils.ticket_cost import ticket_cost
+from utils.ticket_expand import evaluate_ticket
 
 LOTS = ["双色球", "大乐透", "七乐彩", "快乐8"]
 
@@ -46,29 +47,40 @@ def evaluate(lot, tickets, actual):
     prize = 0.0
     wins = 0
     hits = 0
+    floating = 0
     partial = 0
     union = set()
     for typ, nums, _c in tickets:
         if typ in ("复式", "胆拖"):
-            partial += 1   # judge_prize 只按单注下限，未展开整票，不参与横向回报
-        try:
-            res = judge_prize(lot, nums, actual, pred_type=typ)
-        except Exception:
-            res = None
-        if isinstance(res, dict) and res.get("status") == "win":
-            wins += 1
-            p = res.get("prize")
-            if isinstance(p, (int, float)):
-                prize += float(p)
-        try:
-            h, _ = count_match(lot, nums, actual)
-            hits += h
-        except Exception as e:
-            logger.debug("[replay] 命中数计算失败(跳过该票): %s", e)
+            r = evaluate_ticket(lot, nums, actual)
+            if r.get("status") != "ok":
+                partial += 1
+            else:
+                wins += r.get("wins", 0)
+                hits += r.get("hits", 0)
+                prize += float(r.get("prize_fixed") or 0)
+                floating += int(r.get("floating") or 0)
+        else:
+            try:
+                res = judge_prize(lot, nums, actual, pred_type=typ)
+            except Exception:
+                res = None
+            if isinstance(res, dict) and res.get("status") == "win":
+                wins += 1
+                p = res.get("prize")
+                if isinstance(p, (int, float)):
+                    prize += float(p)
+                else:
+                    floating += 1
+            try:
+                h, _ = count_match(lot, nums, actual)
+                hits += h
+            except Exception as e:
+                logger.debug("[replay] 命中数计算失败(跳过该票): %s", e)
         union |= set(int(x) for x in _main(nums).replace("，", ",").split(",") if x.strip().isdigit())
     act_main = set(int(x) for x in _main(actual).replace("，", ",").split(",") if x.strip().isdigit())
     return {"cost": cost, "prize": prize, "wins": wins, "hits": hits,
-            "ntickets": len(tickets), "partial": partial,
+            "floating": floating, "ntickets": len(tickets), "partial": partial,
             "union_full": 1 if act_main <= union else 0,
             "union": len(union)}
 
@@ -83,7 +95,7 @@ def replay(lot, n_draws=20, seed=20261211):
     胆拖 = next((p for p in plans if p.get("type") == "胆拖"), None)
 
     stats = defaultdict(lambda: {"cost": 0.0, "prize": 0.0, "wins": 0, "hits": 0,
-                                "ntickets": 0, "partial": 0,
+                                "floating": 0, "ntickets": 0, "partial": 0,
                                 "union_full": 0, "union": 0, "n": 0})
     import engines.brain_daily as bd
     from engines.prediction_service import PredictionService as PS
@@ -188,14 +200,14 @@ def main():
                 ret = "不可比（复式/胆拖判奖未展开）"
             else:
                 ret = "回报(仅固定奖) %+.0f%%" % ((s["prize"] / s["cost"] - 1) * 100 if s["cost"] else 0)
-            lines.append("%s | 成本 %.0f 元/期 | 中奖 %.1f 注/期 | 固定奖 %.0f 元/期 | %s | 命中/票 %.2f | 并集全覆盖 %d/%d"
+            lines.append("%s | 成本 %.0f 元/期 | 中奖 %.1f 注/期 | 固定奖 %.0f 元/期 | 浮动奖 %d 注 | %s | 命中/票 %.2f | 并集全覆盖 %d/%d"
                          % (name, s["cost"] / n, s["wins"] / n, s["prize"] / n,
-                            ret, hpt, s["union_full"], n))
+                            s["floating"], ret, hpt, s["union_full"], n))
     out = os.path.join(ROOT, "docs", "额外票回放_近%d期.md" % args.draws)
     io.open(out, "w", encoding="utf-8").write(
         "# 额外票策略回放（近 %d 期，seed=%d）\n\n"
         "> 只描述已发生数据；不提高中奖率。\n"
-        "> 成本按票面组合数重算（utils.ticket_cost）；复式/胆拖未展开判奖，标为不可比。\n"
+        "> 成本按票面组合数重算（utils.ticket_cost）；复式/胆拖已展开逐注判奖；浮动奖未计入金额。\n"
         "> 回报率只计固定奖；浮动奖未计入（所以是下限）。\n\n" % (args.draws, args.seed)
         + "\n".join(lines))
     print("ok ->", out)

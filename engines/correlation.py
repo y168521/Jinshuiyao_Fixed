@@ -14,6 +14,9 @@ from utils.safe_json import safe_load_json, safe_write_json
 class CorrelationMatrix:
     def __init__(self, lot):
         self.lot = lot
+        base, ext = os.path.splitext(MATRIX_CACHE)
+        # 每个彩种一个文件：旧实现七彩种共用一份，双色球会读到最后一个彩种的矩阵。
+        self.path = "%s_%s%s" % (base, lot, ext or ".json")
         self.matrix = defaultdict(lambda: defaultdict(float))
         self.transition = defaultdict(lambda: defaultdict(float))
         self.load()
@@ -137,19 +140,22 @@ class CorrelationMatrix:
 
     def save(self):
         ser = {
+            "lot": self.lot,
             "matrix": {str(k): {str(kk): vv for kk, vv in v.items()}
                        for k, v in self.matrix.items()},
             "transition": {str(k): {str(kk): vv for kk, vv in v.items()}
                            for k, v in self.transition.items()},
         }
         with json_lock:
-            safe_write_json(MATRIX_CACHE, ser)
+            safe_write_json(self.path, ser)
 
     def load(self):
-        if not os.path.exists(MATRIX_CACHE):
+        if not os.path.exists(self.path):
             return
         try:
-            data = safe_load_json(MATRIX_CACHE, default={})
+            data = safe_load_json(self.path, default={})
+            if isinstance(data, dict) and data.get("lot") not in (None, self.lot):
+                return  # 文件不属于本彩种，宁可重建也不串用
             # 兼容旧格式（仅有 matrix）和新格式（matrix + transition）
             self.matrix = defaultdict(lambda: defaultdict(float))
             if isinstance(data, dict) and "matrix" in data:
