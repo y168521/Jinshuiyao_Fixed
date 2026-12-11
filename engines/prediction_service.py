@@ -314,6 +314,35 @@ class PredictionService:
             logger.debug("[%s] 玩法近期健康度读取失败(降级不调权): %s", lot, e)
             return None
 
+    def _signal_gate(self, lot, arr, kind):
+        """检验「遗漏」或「关联」信号在样本外还有没有延续性。
+
+        不通过就不许参与加权（分析/展示仍保留）。异常时保守不生效。
+        """
+        try:
+            from engines.smart_brain import (_LOT_PICK_SIZES, _LOT_RANGES,
+                                             _expected_hit_rate, main_zone_digits)
+            from utils.learning_digest import (verify_correlation_signal,
+                                               verify_omission_signal)
+            rows = []
+            for d in arr or []:
+                per = str(d.get("period", "") or "")
+                try:
+                    ds = main_zone_digits(lot, d.get("nums", ""))
+                except Exception:
+                    ds = []
+                if per and ds:
+                    rows.append((per, ds))
+            rmin, rmax = _LOT_RANGES.get(lot, (1, 35))
+            expected = _expected_hit_rate(
+                lot, rmax - rmin + 1, _LOT_PICK_SIZES.get(lot, 3)) or 0.05
+            fn = (verify_omission_signal if kind == "omission"
+                  else verify_correlation_signal)
+            return fn(lot, rows, expected, num_tests=len(_LOT_RANGES))
+        except Exception as e:
+            logger.debug("[%s] 信号闸门计算失败(%s)，保守不参与加权: %s", lot, kind, e)
+            return {"verdict": "error", "reason": "闸门计算异常，保守不生效"}
+
     def _brain_play_health(self, lot, play_plan):
         """🧠 大脑玩法健康度调整（JS-20261203-56 / JS-20261211-03 修正）。
 
@@ -583,6 +612,22 @@ class PredictionService:
                 # JS-20260921-03：遗漏分析失败 → 冷号突破/回补预警全丢，是"预测变差"的高危静默点
                 logger.debug("[%s] 遗漏分析失败(降级无遗漏数据): %s", lot, e)
 
+            # ===== 🧠 信号消化闸门：遗漏/关联也必须先证明样本外有效 =====
+            # 用户原话：「把该补的都修复好做到极致」。热号和号码偏差已经过闸，
+            # 遗漏/关联这两条还在直接改权重；这里用同一套「按期号 70/30 + z 检验」，
+            # 不通过就不参与加权（仍保留分析/展示，只是不改号码）。
+            omission_gate = self._signal_gate(lot, arr, "omission")
+            corr_gate = (self._signal_gate(lot, arr, "corr") if corr
+                         else {"verdict": "not_applicable", "reason": "本彩种未启用关联信号"})
+            omission_ok = omission_gate.get("verdict") == "absorbed"
+            corr_ok = corr_gate.get("verdict") == "absorbed"
+            if not omission_ok:
+                self.log("🧠 %s 遗漏信号未过样本外检验: %s → 不参与加权"
+                         % (lot, omission_gate.get("reason")))
+            if corr and not corr_ok:
+                self.log("🧠 %s 关联信号未过样本外检验: %s → 不参与加权"
+                         % (lot, corr_gate.get("reason")))
+
             # 多维参考特征（福彩3D/排列三）：遗漏/冷热/振幅/奇偶/大小/区间/和值/跨度
             ref_features = None
             if lot in ["福彩3D", "排列三"]:
@@ -629,7 +674,7 @@ class PredictionService:
                     self.log(f"📚 知识库增强热号权重(+{boost_count})")
                 # cold_factor > 1.05 → 增强冷号突破权重（联动遗漏预警）
                 cf = kb_adjustments["cold_factor"]
-                if cf > 1.05 and cold_tunnel and isinstance(hot, dict) and hot:
+                if cf > 1.05 and cold_tunnel and omission_ok and isinstance(hot, dict) and hot:
                     try:
                         alerts = []
                         if isinstance(miss_data, dict):
@@ -744,8 +789,8 @@ class PredictionService:
                 fg = FormatGen(lot, kill, hot, play=play, recent_stats=recent_stats, morph_data=morph_data,
                                kill_check=self.engine_states.get("killcheck", False), history=arr,
                                smart_kill_scorer=smart_killer, play_plan=play_plan,
-                               corr_matrix=corr, cold_tunnel_enabled=cold_tunnel, vote_mode=vote,
-                               hot_window=hw, miss_data=miss_data, position_aware=True,
+                               corr_matrix=(corr if corr_ok else None), cold_tunnel_enabled=cold_tunnel, vote_mode=vote,
+                               hot_window=hw, miss_data=(miss_data if omission_ok else None), position_aware=True,
                                consensus_order=consensus_order, extra_hot=ai_extra)
                 # 智能大脑修正
                 self._apply_brain_adjustments(lot, fg, uniform=_uniform_hot)
@@ -787,8 +832,8 @@ class PredictionService:
                 fg = FormatGen(lot, kill, hot, play=play, recent_stats=recent_stats, morph_data=morph_data,
                                kill_check=self.engine_states.get("killcheck", False), history=arr,
                                smart_kill_scorer=smart_killer, play_plan=play_plan,
-                               corr_matrix=corr, cold_tunnel_enabled=cold_tunnel, vote_mode=vote,
-                               hot_window=hw, miss_data=miss_data, extra_hot=ai_extra)
+                               corr_matrix=(corr if corr_ok else None), cold_tunnel_enabled=cold_tunnel, vote_mode=vote,
+                               hot_window=hw, miss_data=(miss_data if omission_ok else None), extra_hot=ai_extra)
                 self._apply_brain_adjustments(lot, fg, uniform=_uniform_hot)
                 tickets = fg.gen()
 
@@ -1147,6 +1192,14 @@ class PredictionService:
                     hit.append("%s×%.2f" % (d, factor))
             if hit:
                 self.log("🧠 %s 大脑修正热号权重: %s" % (lot, ", ".join(hit[:6])))
+            else:
+                try:
+                    st = self.brain.learning_gate_status(lot)
+                    if st:
+                        self.log("🧠 %s 学习消化闸门: %s → 本次不改号码（只保留热号分布）"
+                                 % (lot, st.get("reason")))
+                except Exception as e:
+                    logger.debug("[%s] 学习闸门状态读取失败(不影响出号): %s", lot, e)
         except Exception as e:
             # JS-20260921-03：大脑号码修正失效 → 出号退回未修正状态
             logger.debug("[%s] 大脑号码修正应用失败(降级不修正): %s", lot, e)

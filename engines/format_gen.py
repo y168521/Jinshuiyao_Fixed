@@ -4,6 +4,7 @@
 import re
 import random
 import logging
+import math
 from collections import Counter
 from utils.number_utils import parse_reds, clean_nums, normalize_ticket, validate_prediction
 from config import LOTTERY_RULES
@@ -20,6 +21,42 @@ logger = logging.getLogger(__name__)
 # JS-20261211-02：额外加权（AI简报/知识库）与热号权重的量纲换算倍数。
 # 1 表示"最重的一条额外加权 = 平均热号权重"；2 表示允许它的影响力是平均号的两倍。
 EXTRA_HOT_MAX_RATIO = 2.0
+
+# JS-20261211-03：无论几条学习信号叠加，最终权重的最强/最弱比不得超过这个数。
+# 实测当前各彩种 1.6~4.9 倍，取 6 留出余量：现在不改任何号，只在未来失控时兜底。
+FINAL_HOT_MAX_RATIO = 6.0
+# extra_hot（AI简报/知识库）在最终权重里的总占比上限。单个号已限 2 倍均值，
+# 但条数一多仍可能集体垄断；这里给总量再上一道闸。
+EXTRA_HOT_TOTAL_SHARE = 0.20
+
+
+def scale_extra_share(hot, extra, max_share=EXTRA_HOT_TOTAL_SHARE):
+    """把 extra 的总占比压到 max_share 以内（按比例缩，不改 hot 本身）。"""
+    if not extra:
+        return {}
+    base_total = sum(v for v in (hot or {}).values() if v and v > 0)
+    extra_total = sum(v for v in extra.values() if v and v > 0)
+    if base_total <= 0 or extra_total <= 0:
+        return dict(extra)
+    allowed = max_share / max(1e-9, 1.0 - max_share) * base_total
+    if extra_total <= allowed:
+        return dict(extra)
+    s = allowed / extra_total
+    return {k: v * s for k, v in extra.items()}
+
+
+def clamp_weight_ratio(weights, max_ratio=FINAL_HOT_MAX_RATIO):
+    """最终权重兜底：最强/最弱比超过 max_ratio 时，向均值夹取（不改中间的号）。"""
+    vals = [v for v in (weights or {}).values() if v and v > 0]
+    if len(vals) < 2:
+        return dict(weights or {})
+    lo, hi = min(vals), max(vals)
+    if hi / lo <= max_ratio:
+        return dict(weights or {})
+    mean = sum(vals) / len(vals)
+    cap = math.sqrt(max_ratio)
+    return {k: max(mean / cap, min(mean * cap, float(v)))
+            for k, v in weights.items()}
 
 def weighted_sample_no_replacement(population, weights, k):
     """加权无重复抽样：从 population 中根据 weights 加权抽取 k 个不重复的元素
@@ -116,6 +153,9 @@ class FormatGen:
                 _scale = (EXTRA_HOT_MAX_RATIO * _mean_hot) / _emax
                 _extra = {k: v * _scale for k, v in _extra.items()}
         self.extra_hot = _extra
+        # JS-20261211-03：单号限了 2 倍均值还不够——条数一多，extra 总量仍可能
+        # 集体垄断。这里再按总占比封顶（20%），超了就整体等比缩，不改 hot 本身。
+        self.extra_hot = scale_extra_share(self.hot, self.extra_hot)
         combined_keys = set(self.hot.keys()) | set(self.extra_hot.keys())
         self.final_hot = {k: self.hot.get(k, 0.01) + self.extra_hot.get(k, 0) for k in combined_keys}
         self.hot_window = hot_window
@@ -175,6 +215,10 @@ class FormatGen:
                     logger.info("[%s] 关联权重融合完成(转移+共现)", lot)
             except Exception as e:
                 logger.warning("关联权重融合失败: %s", e)
+
+        # JS-20261211-03：最终兜底。遗漏/关联/额外加权可以叠加，但最终权重的
+        # 最强/最弱比一旦超过 6 倍就向均值夹取（当前实测 1.6~4.9，不改任何号）。
+        self.final_hot = clamp_weight_ratio(self.final_hot)
 
     def gen(self):
         results = {"单注": [], "复式": [], "胆拖": []}

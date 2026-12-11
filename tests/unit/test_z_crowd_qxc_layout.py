@@ -224,5 +224,5 @@ def test_brain_status_is_wired_into_window():
     assert "def _open_brain_console" in src
     assert "after(850, self._refresh_brain_status)" in src
     assert "self._refresh_brain_status()" in src, "60秒自动刷新要带上大脑状态"
-    assert "build_brain_status_text(state)" in src
+    assert "build_brain_status_text(state, gate_stats)" in src
     assert "CONSOLE_ROUTE" in src, "点击入口走单一真源路由，不硬编码"

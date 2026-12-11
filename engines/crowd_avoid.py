@@ -42,6 +42,9 @@ SUM_BAND = {
     "快乐8": (300, 440),   # 选十：10 号均值约 40.5，和值约 405
 }
 CROWD_NOTE = "提示：本组号不提高中奖率，只尽量避开大众扎堆的形态，减少万一中奖后的分奖人数。"
+# JS-20261211-03：只有「浮动奖」彩种才存在分奖人数问题；固定奖彩种
+# （3D/排列三/七星彩/快乐8）撞不撞号都不影响奖金，不能拿"少分奖"当卖点。
+PARI_MUTUEL_LOTS = {"双色球", "大乐透", "七乐彩"}
 
 # JS-20261130-11：各彩种「最大相邻跳空」的历史 90 分位，达到即重抽。
 # 来源 tools/verify_crowd_gap.py 实算：双色球 890 期=15、大乐透 888 期=18、
@@ -107,6 +110,31 @@ def max_gap(nums):
     return max(b - a for a, b in zip(s, s[1:]))
 
 
+def max_arithmetic_run(nums):
+    """最长等差号段长度（如 05,10,15,20 是 4 个）。
+
+    JS-20261211-03：外部 4 亿注研究把「投注单直线/规律号」列为大众常选形态；
+    等差号不会降低中奖率（任何合法组合等概率），但中奖后更容易跟人分。
+    这里只做识别，是否避开由调用方决定。
+    """
+    s = sorted(set(nums))
+    n = len(s)
+    if n < 3:
+        return n
+    best = 2
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = s[j] - s[i]
+            if d <= 0:
+                continue
+            cur, nxt = 2, s[j] + d
+            while nxt in s:
+                cur += 1
+                nxt += d
+            best = max(best, cur)
+    return best
+
+
 def check_crowd(lot, nums_str):
     """检查一注的撞号风险，返回 {风险, 提示[], 形态{}}。
 
@@ -122,11 +150,13 @@ def check_crowd(lot, nums_str):
     band = SUM_BAND.get(lot)
     consec = max_consecutive(front)
     gap = max_gap(front)
+    ap = max_arithmetic_run(front)
     span = (max(front) - min(front)) if front else 0
     small_crowd = sum(1 for x in front if lo <= x <= lo + 11)  # 1-12 生日月份区
+    pari = lot in PARI_MUTUEL_LOTS
 
     shape = {"个数": len(front), "和值": total, "最长连号": consec,
-             "最大跳空": gap, "首尾跨度": span,
+             "最大跳空": gap, "最长等差": ap, "首尾跨度": span,
              "小号区个数": small_crowd, "含后区": bool(back)}
     tips, level = [], "低"
 
@@ -148,15 +178,22 @@ def check_crowd(lot, nums_str):
             level = "高"
         elif level == "低":
             level = "中"
+    if pari and ap >= 4:
+        tips.append("含 %d 个等差号（投注单直线，大众常选）" % ap)
+        level = "高"
     if rule.get("digit"):
         # 3D/排列三/七星彩：生日概念弱，只看连号和极端和值
         pass
-    elif small_crowd >= len(front) - 1 and len(front) >= 4:
+    elif pari and small_crowd >= len(front) - 1 and len(front) >= 4:
         tips.append("号码几乎全挤在 %d~%d（生日月份区），别人最容易撞这一片"
                     % (lo, lo + 11))
         level = "高" if level == "高" else "中"
     if not tips:
         tips.append("形态不扎堆，撞号风险较低")
+    if not pari:
+        # JS-20261211-03：固定奖彩种不存在"分奖人数"问题，先把话说清楚。
+        # 放最后：界面「避撞理由」取第一条提示，前面应留给真正的形态说明。
+        tips.append("本彩种是固定奖，撞号不影响奖金")
     # JS-20261130-11：极端大跳空只作如实说明，不升风险等级、不改概率结论。
     # 放最前面，界面「避撞理由」取第一条提示时正好能看到这句人话。
     limit = GAP_LIMIT.get(lot)
@@ -165,7 +202,8 @@ def check_crowd(lot, nums_str):
         # 措辞压紧到「…选的人反而少；」正好一句完整话，不留半截。
         tips.insert(0, "空档大属正常随机，不影响中奖机会，选的人反而少；"
                        "开奖完全随机，任何合法号机会相同，只是看着特别而已")
-    tips.append(CROWD_NOTE)
+    tips.append(CROWD_NOTE if pari else
+                "提示：本组号不提高中奖率；本彩种为固定奖，撞号不影响奖金。")
     return {"风险": level, "提示": tips, "形态": shape}
 
 
@@ -237,6 +275,10 @@ def gen_single(lot, avoid_crowd=True, seed=None):
             # GAP_LIMIT 只含选号型，数字型/快乐8 自动跳过，不误伤。
             limit = GAP_LIMIT.get(lot)
             if limit is not None and max_gap(front) >= limit:
+                continue
+            # JS-20261211-03：等差号/投注单直线是大众常选形态（仅浮动奖彩种
+            # 存在分奖问题），能避开就避开，不降中奖率。
+            if lot in PARI_MUTUEL_LOTS and max_arithmetic_run(front) >= 4:
                 continue
         break
     else:

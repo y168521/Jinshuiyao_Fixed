@@ -288,8 +288,12 @@ def test_unreviewed_new_tickets_do_not_pollute_health():
 
 from utils.learning_digest import (  # noqa: E402
     ABSORBED_RANGE, MAX_RATIO, cap_ratio, gate_weights, verify_digit_bias,
+    verify_correlation_signal, verify_omission_signal,
 )
 from engines.evolve import HOT_MAX_RATIO, cap_weight_ratio  # noqa: E402
+from engines.format_gen import (  # noqa: E402
+    EXTRA_HOT_TOTAL_SHARE, FINAL_HOT_MAX_RATIO, clamp_weight_ratio, scale_extra_share,
+)
 
 
 def _rows(n, learn_actual, verify_actual, pred="01,02,03,04,05,06"):
@@ -377,13 +381,99 @@ def test_brain_verdict_reads_reviews_and_rejects_reversed_signal():
         assert v["verdict"] == "rejected", v
 
 
-# ---------------------------------------------------------------- 权重换算不许截断
+# ---------------------------------------------------------------- 另外两条信号 / 最终兜底
 
-from engines.prediction_service import cold_boost_weight  # noqa: E402
+def _seq_rows(draws):
+    return [(str(2026000 + i), ds) for i, ds in enumerate(draws)]
+
+
+def test_omission_signal_absorbs_when_cold_really_returns():
+    """学习段前期开 1~3、后期只开 7~9（1~3 变冷），验证段 1~3 真回补 → 吸收。"""
+    draws = [{1, 2, 3}] * 10 + [{7, 8, 9}] * 60 + [{1, 2, 3}] * 30
+    v = verify_omission_signal("福彩3D", _seq_rows(draws), 0.271, num_tests=7)
+    assert v["verdict"] == "absorbed", v
+    assert v["z"] > v["threshold"]
+
+
+def test_omission_signal_rejects_when_cold_never_returns():
+    """学习段冷号 1~3 在验证段一次没开 → 必须拒绝。"""
+    draws = [{1, 2, 3}] * 10 + [{7, 8, 9}] * 60 + [{7, 8, 9}] * 30
+    v = verify_omission_signal("福彩3D", _seq_rows(draws), 0.271, num_tests=7)
+    assert v["verdict"] == "rejected", v
+    assert v["z"] < 0
+
+
+def test_correlation_signal_absorbs_when_transition_persists():
+    """学习段 A→B 稳定，验证段仍 A→B → 转移信号吸收。"""
+    a, b = {1, 2, 3}, {4, 5, 6}
+    draws = []
+    for _ in range(70):
+        draws += [a, b]
+    for _ in range(30):
+        draws += [a, b]
+    v = verify_correlation_signal("福彩3D", _seq_rows(draws), 0.271, num_tests=7)
+    assert v["verdict"] == "absorbed", v
+
+
+def test_correlation_signal_rejects_when_transition_flips():
+    """学习段 A→B，验证段一直开 A（B 再没出现）→ 必须拒绝。"""
+    a, b = {1, 2, 3}, {4, 5, 6}
+    draws = []
+    for _ in range(70):
+        draws += [a, b]
+    draws += [a] * 30
+    v = verify_correlation_signal("福彩3D", _seq_rows(draws), 0.271, num_tests=7)
+    assert v["verdict"] == "rejected", v
+    assert v["z"] < 0
+
+
+def test_omission_and_correlation_need_enough_samples():
+    rows = _seq_rows([{1, 2, 3}] * 20)
+    for fn in (verify_omission_signal, verify_correlation_signal):
+        v = fn("福彩3D", rows, 0.271, num_tests=7)
+        assert v["verdict"] == "insufficient", v
+
+
+def test_extra_total_share_capped():
+    hot = {i: 1.0 / 33 for i in range(1, 34)}
+    extra = {i: 0.5 for i in range(1, 11)}
+    scaled = scale_extra_share(hot, extra)
+    total = sum(hot.values()) + sum(scaled.values())
+    assert sum(scaled.values()) / total <= EXTRA_HOT_TOTAL_SHARE + 1e-9
+    vals = list(scaled.values())
+    assert max(vals) / min(vals) == pytest.approx(1.0), "等比缩，不许改变优先级"
+
+
+def test_final_weight_ratio_is_capped():
+    out = clamp_weight_ratio({1: 100.0, 2: 1.0, 3: 0.01})
+    vals = [v for v in out.values() if v > 0]
+    assert max(vals) / min(vals) <= FINAL_HOT_MAX_RATIO + 1e-9
+    assert out[1] > out[2] >= out[3]
+    normal = {1: 0.03, 2: 0.02, 3: 0.01}
+    assert clamp_weight_ratio(normal) == normal, "没超上限时不许动任何号"
+
+
+def test_brain_gate_summary_counts():
+    with tempfile.TemporaryDirectory() as tmp:
+        brain = _brain(tmp)
+        brain.history = []
+        s = brain.gate_summary(["双色球", "大乐透"])
+        assert s == {"total": 2, "absorbed": 0, "rejected": 0, "insufficient": 2}
+
+
+def test_status_text_shows_gate_verdict():
+    from gui.main_window import build_brain_status_text
+    txt = build_brain_status_text(
+        {"total_reviews": 10, "strategy_weights": {"双色球": 1}},
+        {"total": 7, "absorbed": 0, "rejected": 7, "insufficient": 0})
+    assert "偏差闸门 0/7 生效" in txt
+
+
 
 
 def test_cold_boost_keeps_weight_scale():
     """知识库冷号增强：0.02 不许被 int() 截断后抬成 1。"""
+    from engines.prediction_service import cold_boost_weight
     assert cold_boost_weight(0.02, 1.2) == pytest.approx(0.026)
     assert cold_boost_weight(1.0, 1.2) == pytest.approx(1.3)
     assert cold_boost_weight(0.02, 1.2) < 0.1, "量纲被放大 = 冷号变成垄断"

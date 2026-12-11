@@ -407,7 +407,7 @@ def scheme_compare_cells(main_scheme, others):
     return out
 
 
-def build_brain_status_text(state):
+def build_brain_status_text(state, gate_stats=None):
     """把智能大脑的真实学习状态写成一句人话（JS-20261203-05，纯函数可测）。
 
     用户反馈「有的功能智能大脑好像都没用过」——核查发现后台其实一直在用：
@@ -435,6 +435,12 @@ def build_brain_status_text(state):
     # 否则不显示——宁可少一行，不给用户看错的东西。
     if updated and ("-" in updated or ":" in updated):
         txt += " · 最近 %s" % updated[:16]
+    # JS-20261211-03：把「号码偏差闸门」的结论也显示出来，用户不用再问
+    # "学了怎么不改号"。0/7 生效是当前真实结论（样本外没通过），不是故障。
+    if gate_stats and gate_stats.get("total"):
+        ok = int(gate_stats.get("absorbed") or 0)
+        total = int(gate_stats.get("total") or 0)
+        txt += " · 偏差闸门 %d/%d 生效" % (ok, total)
     return txt
 
 
@@ -4955,7 +4961,13 @@ class App:
         try:
             brain = getattr(self, "brain", None)
             state = getattr(brain, "state", None) if brain is not None else None
-            lbl.config(text=build_brain_status_text(state))
+            gate_stats = None
+            try:
+                if brain is not None and hasattr(brain, "gate_summary"):
+                    gate_stats = brain.gate_summary(LOT_ALL or None)
+            except Exception as e:
+                logger.debug("[大脑状态] 闸门汇总失败(只影响显示): %s", e)
+            lbl.config(text=build_brain_status_text(state, gate_stats))
         except Exception as e:
             logger.warning("[大脑状态] 刷新失败(保留旧值): %s", e)
 

@@ -28,6 +28,30 @@ def test_check_crowd_flags_birthday_cluster():
     assert any("生日月份区" in t for t in r["提示"])
 
 
+def test_check_crowd_flags_arithmetic_progression():
+    """等差号/投注单直线是大众常选形态（仅浮动奖有分奖问题）。"""
+    r = ca.check_crowd("双色球", "05,10,15,20,25,30+08")
+    assert r["风险"] == "高"
+    assert any("等差" in t for t in r["提示"])
+
+
+def test_fixed_payout_does_not_claim_sharing_benefit():
+    """3D/排列三/七星彩/快乐8 是固定奖，撞号不影响奖金，不许拿'少分奖'当卖点。"""
+    r = ca.check_crowd("福彩3D", "123")
+    assert any("固定奖" in t and "不影响" in t for t in r["提示"])
+    assert not any("分奖人数" in t for t in r["提示"])
+
+
+def test_gen_single_avoids_arithmetic_progression():
+    for seed in range(10):
+        nums, rep = ca.gen_single("双色球", seed=seed)
+        tips = rep.get("提示") or []
+        if any("退化为随机" in t for t in tips):
+            continue
+        front, _ = ca.parse_nums(nums)
+        assert ca.max_arithmetic_run(front) < 4, (seed, nums)
+
+
 def test_check_crowd_low_risk_normal():
     r = ca.check_crowd("双色球", "04,11,18,23,29,32+09")
     assert r["风险"] == "低"

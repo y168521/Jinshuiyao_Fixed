@@ -985,6 +985,25 @@ class SmartBrain:
         cal = self.confidence_calibration(lot)
         return bool(cal.get("usable")), cal
 
+    def learning_gate_status(self, lot):
+        """给界面/日志看的闸门结论（只读、带缓存）。"""
+        self._ensure_fresh()
+        reviews = [p for p in self.history if p.get('lot') == lot]
+        return self._digit_bias_verdict(lot, reviews)
+
+    def gate_summary(self, lots=None):
+        """跨彩种的闸门结论汇总（给界面看，只读）。"""
+        out = {"total": 0, "absorbed": 0, "rejected": 0, "insufficient": 0}
+        for lot in (lots or list(_LOT_RANGES)):
+            try:
+                v = self.learning_gate_status(lot)
+            except Exception:
+                v = {"verdict": "insufficient"}
+            out["total"] += 1
+            key = v.get("verdict") if v.get("verdict") in out else "insufficient"
+            out[key] += 1
+        return out
+
     def _update_digit_bias(self, lot, predictions, actual_nums):
         """更新号码偏差"""
         if not actual_nums:
