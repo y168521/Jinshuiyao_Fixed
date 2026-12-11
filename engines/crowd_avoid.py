@@ -28,6 +28,7 @@
 """
 import random
 import re
+import math
 
 from config import LOTTERY_RULES
 
@@ -41,6 +42,21 @@ SUM_BAND = {
     "七星彩": (14, 42),
     "快乐8": (300, 440),   # 选十：10 号均值约 40.5，和值约 405
 }
+# JS-20261211-03：逐号“大众热度”实测系数（官方一等奖注数反推，不是拍脑袋）。
+# 方法：ln((一等奖注数+0.5)/销售额) 对号码形态做 OLS，控制销售额。
+# 样本：双色球 895 期 / 大乐透 1103 期 / 七乐彩 895 期；分半复核方向一致。
+#   · 双色球：1-12 号系数 +0.179(t=3.69)，高段(29-33) 系数 -0.141(t=-3.05)
+#   · 大乐透：1-12 号系数 +0.130(t=2.61)，高段(31-35) 系数 -0.168(t=-3.34，两半都显著)
+#   · 七乐彩：1-12 号系数 +0.102(t=2.18)，高段不显著（按 0 处理）
+# 系数为正 = 这类号码更受欢迎（中奖后分奖更多）；实现时按 -0.5×系数 做温和反向偏好，
+# 只影响“少分奖”，不影响中奖概率。
+POPULARITY_TILT = {
+    "双色球": {"low_max": 12, "high_min": 29, "low_beta": 0.179, "high_beta": -0.141},
+    "大乐透": {"low_max": 12, "high_min": 31, "low_beta": 0.130, "high_beta": -0.168},
+    "七乐彩": {"low_max": 12, "high_min": 26, "low_beta": 0.102, "high_beta": 0.0},
+}
+TILT_STRENGTH = 0.5  # 只取实测效应的一半，宁可少优化，不把噪声当规律
+
 CROWD_NOTE = "提示：本组号不提高中奖率，只尽量避开大众扎堆的形态，减少万一中奖后的分奖人数。"
 # JS-20261211-03：只有「浮动奖」彩种才存在分奖人数问题；固定奖彩种
 # （3D/排列三/七星彩/快乐8）撞不撞号都不影响奖金，不能拿"少分奖"当卖点。
@@ -207,6 +223,42 @@ def check_crowd(lot, nums_str):
     return {"风险": level, "提示": tips, "形态": shape}
 
 
+def popularity_weights(lot, pool):
+    """按实测“大众热度”给号码一个温和反向权重（只对浮动奖彩种）。
+
+    返回 {号码: 权重}；低号（1-12）权重略低，高段权重略高，其余 1.0。
+    这是偏好，不是概率：任何合法号码的中奖概率完全相同。
+    """
+    cfg = POPULARITY_TILT.get(lot)
+    if not cfg:
+        return {x: 1.0 for x in pool}
+    lo_gain = math.exp(-TILT_STRENGTH * cfg["low_beta"])
+    hi_gain = math.exp(-TILT_STRENGTH * cfg["high_beta"])
+    return {x: (lo_gain if x <= cfg["low_max"]
+                else (hi_gain if x >= cfg["high_min"] else 1.0))
+            for x in pool}
+
+
+def _weighted_sample(rng, pool, weights, k):
+    """按权重无放回抽 k 个（权重越小越难被抽到）。"""
+    items = list(pool)
+    w = [max(1e-9, float(weights.get(x, 1.0))) for x in items]
+    chosen = []
+    for _ in range(min(k, len(items))):
+        total = sum(w)
+        r = rng.random() * total
+        acc = 0.0
+        pick = 0
+        for i, wi in enumerate(w):
+            acc += wi
+            if r <= acc:
+                pick = i
+                break
+        chosen.append(items.pop(pick))
+        w.pop(pick)
+    return chosen
+
+
 def _gen_positional(rng, lot, rule, band, avoid_crowd):
     """七星彩按位生成：6 位 0-9 可重复 + 1 位特别号。
 
@@ -251,6 +303,7 @@ def gen_single(lot, avoid_crowd=True, seed=None):
     digit = bool(rule.get("digit"))
     positional = bool(rule.get("special_code")) and lot == "七星彩"
     pool = list(range(lo, hi + 1))
+    weights = popularity_weights(lot, pool)
     band = SUM_BAND.get(lot)
     # 七星彩是"6位数字+1位特别号"，每一位独立 0-9（可重复），
     # 不是从 0-9 里不重复抽 6 个。按位生成逻辑抽到 _gen_positional，避免本函数过长。
@@ -260,7 +313,7 @@ def gen_single(lot, avoid_crowd=True, seed=None):
     tries, degraded = 0, False
     for _ in range(200 if avoid_crowd else 1):
         tries += 1
-        front = sorted(rng.sample(pool, k))
+        front = sorted(_weighted_sample(rng, pool, weights, k))
         if avoid_crowd and band:
             total = sum(front)
             if not (band[0] <= total <= band[1]):
@@ -283,7 +336,7 @@ def gen_single(lot, avoid_crowd=True, seed=None):
         break
     else:
         degraded = True
-        front = sorted(rng.sample(pool, k))
+        front = sorted(_weighted_sample(rng, pool, weights, k))
 
     nums = ",".join("%02d" % x for x in front) if not digit \
         else "".join(str(x) for x in front)

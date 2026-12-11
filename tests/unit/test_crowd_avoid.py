@@ -52,6 +52,29 @@ def test_gen_single_avoids_arithmetic_progression():
         assert ca.max_arithmetic_run(front) < 4, (seed, nums)
 
 
+def test_popularity_weights_are_measured_and_mild():
+    """官方一等奖注数反推的偏好：低号略降、高段略升；固定奖/七乐彩高段不动。"""
+    w = ca.popularity_weights("双色球", list(range(1, 34)))
+    assert w[5] < 1.0 < w[32], w
+    assert 1.0 < w[32] / w[5] < 1.5, "只做温和偏好，不许把号码筛极端"
+    assert w[20] == 1.0
+    assert ca.popularity_weights("福彩3D", list(range(10))) == {i: 1.0 for i in range(10)}
+    assert ca.popularity_weights("七乐彩", list(range(1, 31)))[30] == 1.0
+
+
+def test_weighted_sample_really_prefers_high_end():
+    rng = __import__("random").Random(7)
+    pool = list(range(1, 36))
+    w = ca.popularity_weights("大乐透", pool)
+    counts = {x: 0 for x in pool}
+    for _ in range(2000):
+        for x in ca._weighted_sample(rng, pool, w, 5):
+            counts[x] += 1
+    low = sum(counts[x] for x in range(1, 13)) / 12.0
+    high = sum(counts[x] for x in range(31, 36)) / 5.0
+    assert high > low, (low, high)
+
+
 def test_check_crowd_low_risk_normal():
     r = ca.check_crowd("双色球", "04,11,18,23,29,32+09")
     assert r["风险"] == "低"
