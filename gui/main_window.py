@@ -5939,16 +5939,12 @@ class App:
                 # （原走 else 分支按集合算，7 位数字随机也必中 → 命中率恒 100%）。
                 from utils.number_utils import count_match
                 hits, _ = count_match(lot, pn, ac)
-                # 多球种保留后区（蓝球）计数：本文件系统口径为「红+蓝」，
-                # 与 domains/lottery/domain.py 的纯前区口径存在既存差异，另行统一。
-                if lot not in ("福彩3D", "排列三", "七星彩", "快乐8") and "+" in pn and "+" in ac:
-                    hits += len(set(parse_reds(pn.split("+")[1])) & set(parse_reds(ac.split("+")[1])))
                 # 命中类型判定（直选/组选/未中）—— JS-20260724-02 口径统一 + JS-20261106-03 按预测类型分判
                 # （直选类三码全中但顺序错 = 未中，绝不标组选；逻辑抽成纯函数 determine_hit_type 以便单测）
                 hit_type = determine_hit_type(lot, p.get("type", ""), pn, ac, hits)
-                # 复式覆盖度 = 命中号码数 / 开奖号码总数 —— JS-20260724-03
-                # 衡量候选集合对开奖号码的覆盖程度（复式选更多号应覆盖更多）
-                act_num_count = len(parse_reds(ac.replace("+", ",")))
+                # 复式覆盖度 = 命中号码数 / 主区开奖号码数 —— JS-20260724-03 / JS-20261211-04
+                # 只按前区算，与 count_match 的 hits 同口径（蓝球/后区由 prize_tier 单独判）。
+                act_num_count = len(parse_reds(ac.split("+")[0]))
                 # JS-20260924-32：回写统一走单一真源。此前此处手写 5 个字段却漏了
                 # actual（开奖号），与 core/infra/scheduler.py 是同一个遗漏。
                 stamp_review(p, actual=act, draw_date=(dt if dt else ""),

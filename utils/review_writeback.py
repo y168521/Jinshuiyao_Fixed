@@ -56,9 +56,9 @@ def stamp_review(pred, actual=None, draw_date=None, hits=None,
         dict: 传入的 pred（便于链式使用）
 
     Note:
-        传 None 的字段跳过不写。命中数的计算口径不在本函数内统一 ——
-        domains 走 utils.number_utils.count_match，scheduler / GUI 另有既存口径，
-        统一口径属独立议题，未在这里顺手改动（避免历史统计口径突变）。
+        传 None 的字段跳过不写。命中数统一走 `utils.number_utils.count_match`
+        （JS-20261211-04）：前端区集合/3D 多重集/七星彩按位，**不再把蓝球或后区
+        加成进 hits**；官方奖级由 `prize_tier` 单独判定，两者各司其职。
     """
     if not isinstance(pred, dict):
         raise TypeError("stamp_review 需要 dict，收到 %r" % type(pred).__name__)

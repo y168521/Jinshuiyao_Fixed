@@ -333,9 +333,8 @@ class JinshuiyaoScheduler(TaskScheduler):
             from utils.safe_json import safe_write_json
             from utils.locks import preds_lock
             from models.lottery_data import Data
-            from utils.number_utils import clean_nums, parse_reds
+            from utils.number_utils import clean_nums, count_match, parse_reds
             from utils.review_writeback import stamp_review
-            from collections import Counter as _Ctr
 
             preds_data = _load_pred_cache_cached()
             if not isinstance(preds_data, list) or not preds_data:
@@ -389,19 +388,11 @@ class JinshuiyaoScheduler(TaskScheduler):
 
                 pn = clean_nums(pred.get("nums", ""))
                 ac = clean_nums(act)
-                hits = 0
-                if lot in ("福彩3D", "排列三"):
-                    pc = _Ctr(parse_reds(pn))
-                    ac_ctr = _Ctr(parse_reds(ac))
-                    hits = sum(min(pc[d], ac_ctr.get(d, 0)) for d in pc)
-                elif lot == "快乐8":
-                    hits = len(set(parse_reds(pn)) & set(parse_reds(ac)))
-                else:
-                    pr = pn.split("+")[0] if "+" in pn else pn
-                    ar = ac.split("+")[0] if "+" in ac else ac
-                    hits = len(set(parse_reds(pr)) & set(parse_reds(ar)))
-                    if "+" in pn and "+" in ac:
-                        hits += len(set(parse_reds(pn.split("+")[1])) & set(parse_reds(ac.split("+")[1])))
+                # JS-20261211-04：命中数统一走 count_match（前端区/多重集/按位），
+                # 不再在这里手写“集合交集 + 蓝球后区加成”。旧写法与 GUI/domains
+                # 三套口径打架：3D 组三被去重少算、七星彩按集合算随机也必中、
+                # 双色球蓝球单独命中还会让 hits 超过红球个数。
+                hits, _ = count_match(lot, pn, ac)
 
                 hit_type = "未中"
                 if lot in ("福彩3D", "排列三"):
@@ -412,7 +403,8 @@ class JinshuiyaoScheduler(TaskScheduler):
                 else:
                     if hits > 0:
                         hit_type = "组选"
-                act_num_count = len(parse_reds(ac.replace("+", ",")))
+                # 覆盖度按主区（前区）开奖号个数算，与 hits 同口径。
+                act_num_count = len(parse_reds(ac.split("+")[0]))
                 # JS-20260924-32：回写统一走单一真源。此前此处手写 5 个字段却漏了
                 # actual（开奖号）→ 自动复盘每天新增约 30 条「已复盘但查不到开奖号、
                 # 事后无法重算」的记录。同类项在 gui/main_window.py 同样存在。

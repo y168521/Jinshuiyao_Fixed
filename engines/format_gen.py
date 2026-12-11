@@ -268,7 +268,55 @@ class FormatGen:
                 generated.add(cleaned)
                 results["单注"].append(cleaned)
             attempts += 1
+        # JS-20261211-04：3 注合并覆盖。用户实测历史「单注全中 0、但 3 注并集
+        # 有可能覆盖开奖号」——并集越大，理论上“主区全落在并集内”的机会越大。
+        # 只对选号型浮动奖彩种做，且只保证并集达到随机 3 注的期望水平，不硬凑。
+        if self.lot in ("双色球", "大乐透", "七乐彩") and len(results["单注"]) >= 2:
+            results["单注"] = self._ensure_batch_union(results["单注"])
         return results
+
+    def _batch_union_size(self, tickets):
+        s = set()
+        for t in tickets:
+            s |= set(parse_reds(str(t).split("+")[0]))
+        return len(s)
+
+    def _batch_union_target(self):
+        lo, hi, k = self.rule["red"]
+        pool = hi - lo + 1
+        expected = pool * (1 - (1 - k / float(pool)) ** 3)
+        return max(k + 1, int(round(expected)))
+
+    def _ensure_batch_union(self, tickets):
+        """把 3 注的并集覆盖拉到「随机 3 注的期望」，减少 3 注挤在一起。"""
+        target = self._batch_union_target()
+        best = list(tickets)
+        for _ in range(40):
+            cur = self._batch_union_size(best)
+            if cur >= target:
+                break
+            # 找出最冗余的一注：拿掉它并集最大
+            best_idx = max(range(len(best)),
+                           key=lambda i: self._batch_union_size(best[:i] + best[i + 1:]))
+            used = set()
+            for t in best:
+                used |= set(parse_reds(str(t).split("+")[0]))
+            saved = dict(self._my_used_reds)
+            self._my_used_reds = Counter({n: 3 for n in used})
+            try:
+                t = self._make_single({})
+            finally:
+                self._my_used_reds = saved
+            if not t:
+                continue
+            cleaned = normalize_ticket(self.lot, t, keep_structure=False)
+            if not cleaned or not validate_prediction(self.lot, cleaned) or cleaned in best:
+                continue
+            cand = list(best)
+            cand[best_idx] = cleaned
+            if self._batch_union_size(cand) > cur:
+                best = cand
+        return best
 
     def _gen_3d_hot_freq(self):
         """3D/排列三 漏斗式选号引擎（V2）
@@ -889,6 +937,11 @@ class FormatGen:
             n = len(pool)
 
         if self.lot == "快乐8":
+            # JS-20261211-04：旧「区域聚焦」会把 10 个号集中到 2-3 个区，
+            # 实测和值标准差 133（随机 68）、3+连号 33%（随机 9.7%）。
+            # 改为全池加权无放回：保留热号倾向（已限幅），形态回到自然分布。
+            w = [max(1e-6, self.final_hot.get(x, 0.01)) for x in pool]
+            return sorted(weighted_sample_no_replacement(pool, w, n))
             intervals = [list(range(1, 21)), list(range(21, 41)), list(range(41, 61)), list(range(61, 81))]
             chosen = []
             # 【优化】区域聚焦策略：随机选择1-2个重点区域，从该区域多取号
@@ -945,6 +998,17 @@ class FormatGen:
 
         if not self.final_hot or not self.history:
             chosen = random.sample(pool, n)
+            self._my_used_reds.update(chosen)
+            return sorted(chosen)
+
+        # JS-20261211-04：快乐8/七乐彩不再走「热/温/冷分桶 + 区间均衡」。
+        # 实测这样会把号码分群：快乐8 单注和值标准差 138（随机 68）、3+连号 28%
+        # （随机 9.7%）；七乐彩和值均值 94（历史 108）、低号偏多。
+        # 这两个彩种改用「全池加权无放回」：权重仍然来自热号（已限幅），
+        # 但不再按桶硬分组，形态回到接近随机的自然分布。
+        if self.lot in ("快乐8", "七乐彩"):
+            w = [max(1e-6, self.final_hot.get(x, 0.01)) for x in pool]
+            chosen = weighted_sample_no_replacement(pool, w, n)
             self._my_used_reds.update(chosen)
             return sorted(chosen)
 

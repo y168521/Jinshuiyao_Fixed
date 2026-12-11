@@ -16,6 +16,26 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from utils.number_utils import count_match
 
 
+def test_blue_only_does_not_count_as_hit():
+    """统一口径：hits 只算主区（前区）；蓝球单独命中不算命中号码数。
+
+    官方奖级由 prize_tier 单独判定，不能把蓝球加进 hits —— 否则双色球
+    6 红 + 1 蓝会出现 hits=7，hit_rate=hits/6 > 1，统计与置信度校准全被带偏。
+    """
+    n, hit = count_match("双色球", "01,02,03,04,05,06+07", "11,12,13,14,15,16+07")
+    assert n == 0 and hit is False
+
+
+def test_review_paths_do_not_add_blue_manually():
+    """GUI/调度器复盘必须直接用 count_match，不许再手写“集合交集 + 蓝球”。"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    gui = open(os.path.join(root, "gui", "main_window.py"), encoding="utf-8").read()
+    sch = open(os.path.join(root, "core", "infra", "scheduler.py"), encoding="utf-8").read()
+    assert 'hits += len(set(parse_reds(pn.split("+")[1])' not in gui
+    assert "count_match(lot, pn, ac)" in sch
+    assert "len(set(parse_reds(pr)) & set(parse_reds(ar)))" not in sch
+
+
 class TestDigitalLotteryMultiset:
     """福彩3D/排列三：必须用多重集，set 去重会少算重复数字。"""
 
