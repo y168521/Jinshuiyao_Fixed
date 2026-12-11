@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""合并单注（可选第 4 注）——把已生成的 3 注「共识号」合并成一注。
+
+【先说清楚，免得被当成提概率】
+  · 任何一注的中奖概率都由玩法规则定死；多买一注只是多一个组合，
+    不会因为“合并”而更容易中大奖。3 注合并成一注 6 个号，也装不下 3 注的全部号码。
+  · 本模块只做两件事：①把 3 注里出现次数多的号（共识号）挑出来，
+    让第 4 注“看起来确实是 3 注的合并”；②绝不与已有注重复（重复=白花钱）。
+  · 只对选号型彩种（双色球/大乐透/七乐彩/快乐8）生效；固定奖彩种没有“合并”意义。
+
+纯函数，不改历史、不写库；调用方决定要不要买。
+"""
+from collections import Counter
+
+from config import LOTTERY_RULES
+from engines.crowd_avoid import parse_nums
+from utils.number_utils import validate_prediction
+
+MERGE_LOTS = ("双色球", "大乐透", "七乐彩", "快乐8")
+
+
+def _score(num, cnt, weights):
+    """共识优先、热号次之、小数优先（确定性，便于测试）。"""
+    return (cnt.get(num, 0), float((weights or {}).get(num, 0.0)), -num)
+
+
+def merge_single(lot, tickets, weights=None):
+    """从已生成的单注里合并出一注（不与任何已有注重复）。
+
+    Args:
+        lot: 彩种
+        tickets: 已生成的单注号码串列表
+        weights: 可选，号码权重（热号）；只用于同频次时排序
+
+    Returns:
+        str or None: 合并后的号码串；条件不足/无法避免重复时返回 None
+    """
+    if lot not in MERGE_LOTS or not tickets:
+        return None
+    rule = LOTTERY_RULES.get(lot) or {}
+    red = rule.get("red")
+    if not red:
+        return None
+    lo, hi, k = red
+    pool = list(range(lo, hi + 1))
+
+    fronts, backs = [], []
+    for t in tickets:
+        f, b = parse_nums(t, lot)
+        if len(f) >= k:
+            fronts.append(f[:k])
+        if b:
+            backs.append(b)
+    if not fronts:
+        return None
+
+    cnt = Counter(x for f in fronts for x in f)
+    chosen = sorted(sorted(pool, key=lambda x: _score(x, cnt, weights), reverse=True)[:k])
+    existing = {tuple(sorted(f)) for f in fronts}
+    if tuple(chosen) in existing:
+        rest = [x for x in pool if x not in chosen]
+        rest.sort(key=lambda x: _score(x, cnt, weights), reverse=True)
+        if rest:
+            chosen = sorted(chosen[:-1] + [rest[0]])
+
+    nums = ",".join("%02d" % x for x in chosen)
+    if backs:
+        back_cnt = Counter(x for b in backs for x in b)
+        need = (rule.get("blue") or (0, 0, 0))[2] or 1
+        chosen_back = sorted(sorted(set(x for b in backs for x in b),
+                                    key=lambda x: (back_cnt[x], -x), reverse=True)[:need])
+        if chosen_back:
+            nums += "+" + ",".join("%02d" % x for x in chosen_back)
+
+    if nums in tickets or not validate_prediction(lot, nums):
+        return None
+    return nums

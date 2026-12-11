@@ -427,7 +427,7 @@ class PredictionService:
 
     def generate(self, lot, play_plan=None, scheme="默认方案",
                  hot_window=None, per_value=None, play_value=None,
-                 vote_value=None, preds_snapshot=None):
+                 vote_value=None, preds_snapshot=None, merge_single=False):
         """生成预测（服务化版本）
 
         完整复刻 App.gen_one 的核心逻辑，去除所有GUI依赖。
@@ -837,6 +837,21 @@ class PredictionService:
                 self._apply_brain_adjustments(lot, fg, uniform=_uniform_hot)
                 tickets = fg.gen()
 
+            # JS-20261211-04：可选的「合并单注」（第 4 注，+2 元）。
+            # 只做共识号合并，不提高中奖率；默认关闭，由界面复选框决定。
+            if merge_single and tickets.get("单注"):
+                try:
+                    from engines.merge_ticket import merge_single as _merge
+                    merged = _merge(lot, tickets["单注"], hot)
+                    if merged:
+                        tickets.setdefault("合并单注", []).append(merged)
+                        self.log("🧩 %s 额外合并单注（+1 注/2 元，不提高中奖率）: %s"
+                                 % (lot, merged))
+                    else:
+                        self.log("🧩 %s 该彩种无合并单注（固定奖/按位玩法不适用）" % lot)
+                except Exception as e:
+                    logger.debug("[%s] 合并单注失败(降级不加): %s", lot, e)
+
             # ===== 维度共识分析（吸收朋友三路系统/位置热码覆盖率/逐号码共识度） =====
             dim_consensus = None
             six_ref = None
@@ -883,6 +898,11 @@ class PredictionService:
                 cleaned = sanitize_prediction(lot, t, "单注")
                 if cleaned and cleaned not in all_nums:
                     self.log(f"单注: {cleaned}")
+                    all_nums.append(cleaned)
+            for t in tickets.get("合并单注", []):
+                cleaned = sanitize_prediction(lot, t, "单注")
+                if cleaned and cleaned not in all_nums:
+                    self.log(f"合并单注: {cleaned}")
                     all_nums.append(cleaned)
             for t in tickets.get("复式", []):
                 cleaned = sanitize_prediction(lot, t, "复式")
