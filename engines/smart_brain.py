@@ -183,6 +183,9 @@ class SmartBrain:
         # 线程锁：服务线程化后多实例可能并发写同一个 brain_state.json，串行化防互相覆盖
         self._state_lock = threading.RLock()
 
+        # 消化闸门结果缓存：{彩种: (复盘指纹, verdict)}。复盘不增加就不重复验算。
+        self._digest_cache = {}
+
         logger.info("智能大脑就绪 (学习记录: %d条)", len(self.history))
 
     def _load_state(self):
@@ -549,12 +552,19 @@ class SmartBrain:
                 else:
                     adjustments[d] = 1.0
             cold_bonus = self._get_cold_breakthrough(lot, all_digits)
+            adjustments = self._digest_gate(lot, adjustments, lot_reviews)
             for d, bonus in cold_bonus.items():
                 # 只给"还没有足够学习样本"的号加冷号奖励；已有学习信号的号
                 # 不能被冷号奖励覆盖/混淆（两条信号分开计量）。
                 if d in learned_digits:
                     continue
                 adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
+            # 冷号奖励加上后仍要守住"最强/最弱乘数之比"上限（防压窄号码池）
+            try:
+                from utils.learning_digest import cap_ratio
+                adjustments = cap_ratio(adjustments)
+            except Exception as e:
+                logger.debug("[%s] 乘数比值封顶失败(降级不封顶): %s", lot, e)
             logger.info("[%s] 号码修正(复用学习偏差): 升权TOP3=%s, 降权TOP3=%s",
                         lot,
                         sorted(adjustments.items(), key=lambda x: -x[1])[:3],
@@ -616,15 +626,26 @@ class SmartBrain:
             adj = 1.0 + (bias - 1.0) * 0.35
             adjustments[d] = max(0.8, min(1.25, adj))
 
+        # 学到的偏差先原样记账（这是"吃进去的饭"）；能不能用在出号上由闸门另判
+        learned_adjustments = dict(adjustments)
+
         # 冷号突破修正：只给"没有足够学习样本"的号加权，避免两条信号叠加
+        adjustments = self._digest_gate(lot, adjustments, lot_reviews)
         cold_bonus = self._get_cold_breakthrough(lot, all_digits)
         for d, bonus in cold_bonus.items():
             if d in learned_digits:
                 continue
             adjustments[d] = min(1.5, adjustments.get(d, 1.0) + bonus)
+        try:
+            from utils.learning_digest import cap_ratio
+            adjustments = cap_ratio(adjustments)
+        except Exception as e:
+            logger.debug("[%s] 乘数比值封顶失败(降级不封顶): %s", lot, e)
 
-        # 缓存；同时写 digit_bias_stat，供下次读侧按单号样本量过滤
-        self.state.setdefault("digit_bias", {})[lot] = {str(k): round(v, 3) for k, v in adjustments.items()}
+        # 缓存「学习记录」而不是「生效值」：闸门今天拒绝，明天证据够了可以直接生效，
+        # 不会被一串 1.0 永久覆盖。digit_bias_stat 记录单号样本计数。
+        self.state.setdefault("digit_bias", {})[lot] = {
+            str(k): round(v, 3) for k, v in learned_adjustments.items()}
         stat = self.state.setdefault("digit_bias_stat", {}).setdefault(lot, {})
         for d in all_digits:
             stat[str(d)] = [digit_pred_count.get(d, 0), digit_hit_count.get(d, 0)]
@@ -635,6 +656,67 @@ class SmartBrain:
                     sorted(adjustments.items(), key=lambda x: x[1])[:3])
 
         return adjustments
+
+    def _digest_gate(self, lot, adjustments, reviews=None):
+        """学习消化闸门：号码偏差必须先通过「样本外检验」才允许影响出号。
+
+        用户原话：「不然智能大脑乱出号，相当于把吃进去的饭没有消化又乱吐出来」。
+        闸门做三件事：
+          1. 按时间切分：前 70% 复盘学偏差，后 30% 看升权组是否真的更准；
+          2. 双侧比例 z + Bonferroni（七个彩种一起测）判显著；
+          3. 不显著 → 全部 1.0（学习成果保留在 state 里，只是不许改出号）。
+        通过时也不是放开：乘数夹到 ±10%，且全池最强/最弱比 ≤ 1.25。
+        """
+        try:
+            verdict = self._digit_bias_verdict(lot, reviews)
+        except Exception as e:  # 闸门自己出错时保守处理，绝不带着异常去改号
+            logger.debug("[%s] 消化闸门计算失败，按未通过处理: %s", lot, e)
+            verdict = {"lot": lot, "verdict": "error", "reason": "闸门计算异常，保守不生效"}
+        if verdict.get("verdict") != "absorbed":
+            logger.info("[%s] 学习消化闸门: %s → 本期不改号码权重", lot, verdict.get("reason"))
+            return {d: 1.0 for d in (adjustments or {})}
+        try:
+            from utils.learning_digest import ABSORBED_RANGE, gate_weights
+            gated = gate_weights(adjustments, verdict)
+            logger.info("[%s] 学习消化闸门: %s → 已放行（±%.0f%%）",
+                        lot, verdict.get("reason"), ABSORBED_RANGE * 100)
+            return gated
+        except Exception as e:
+            logger.debug("[%s] 消化闸门放行失败，保守不生效: %s", lot, e)
+            return {d: 1.0 for d in (adjustments or {})}
+
+    def _digit_bias_verdict(self, lot, reviews=None):
+        """按时间切分检验「号码偏差」本身的样本外有效性（结果按复盘指纹缓存）。"""
+        source = reviews if reviews is not None else [
+            p for p in self.history if p.get('lot') == lot]
+        rows = []
+        for p in source:
+            actual = p.get('actual')
+            if not actual:
+                continue
+            pred = set(_split_zone_digits(p.get('nums', ''), lot))
+            act = set(_split_zone_digits(actual, lot))
+            if pred and act:
+                rows.append((str(p.get('period', '')), pred, act))
+        rows.sort(key=lambda r: r[0])
+        fingerprint = (len(rows), rows[0][0] if rows else "",
+                       rows[-1][0] if rows else "")
+        cached = self._digest_cache.get(lot)
+        if cached and cached[0] == fingerprint:
+            return cached[1]
+
+        rmin, rmax = _LOT_RANGES.get(lot, (1, 35))
+        expected = _expected_hit_rate(
+            lot, rmax - rmin + 1, _LOT_PICK_SIZES.get(lot, 3))
+        from utils.learning_digest import record, verify_digit_bias
+        verdict = verify_digit_bias(lot, rows, expected or 0.05,
+                                    num_tests=len(_LOT_RANGES))
+        self._digest_cache[lot] = (fingerprint, verdict)
+        try:
+            record(self.data_dir, lot, "digit_bias", verdict)
+        except Exception as e:
+            logger.debug("[%s] 学习消化账本写入失败(不影响出号): %s", lot, e)
+        return verdict
 
     def _get_cold_breakthrough(self, lot, all_digits):
         """冷号突破检测：从真实开奖历史算遗漏，只给最冷的 N 个号有限加权。
@@ -838,7 +920,11 @@ class SmartBrain:
                 continue
             rec["actual_hits"] = round(mean_hits, 3)
             rec["hit_rate"] = round(mean_hits / max(1, size), 4)
-            rec["baseline_rate"] = round(min(1.0, size / pool), 4)
+            # JS-20261211-03：基准不能用 size/pool。逐位开奖（3D/排列三/七星彩）
+            # 允许重复号，正确概率是 1-(9/10)^n（七星彩 0.522，不是 7/10=0.7），
+            # 用错基准会让"置信度 vs 命中率"的校准整体偏移。
+            rec["baseline_rate"] = round(
+                _expected_hit_rate(lot, pool, size), 4)
             filled += 1
         return filled
 

@@ -125,6 +125,25 @@ def test_confidence_backfill_ignores_other_period():
         assert brain.state["confidence_history"][0]["actual_hits"] is None
 
 
+def test_confidence_baseline_uses_positional_probability():
+    """3D/七星彩是逐位开奖允许重复，基准不能用 size/pool。
+
+    3D 单号真实出现概率 = 1-0.9^3 = 0.271，不是 3/10 = 0.3；
+    基准偏大会让"置信度 vs 命中率"的校准整体偏移。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        brain = _brain(tmp)
+        brain.state["confidence_history"] = [
+            {"lot": "福彩3D", "period": "2026331", "confidence": 0.8, "actual_hits": None},
+        ]
+        brain._backfill_confidence(
+            "福彩3D", [{"lot": "福彩3D", "period": "2026331", "hits": 1, "nums": "1,2,3"}],
+            [1, 2, 3])
+        rec = brain.state["confidence_history"][-1]
+        assert rec["baseline_rate"] == pytest.approx(1 - 0.9 ** 3, abs=1e-4)
+        assert rec["baseline_rate"] < 0.3
+
+
 def test_calibration_needs_enough_samples():
     with tempfile.TemporaryDirectory() as tmp:
         brain = _brain(tmp)
@@ -206,7 +225,8 @@ class _FakeBrain:
 
 
 def _play_service(tmp, hits_list, lot="福彩3D", play="单注"):
-    rows = [{"lot": lot, "type": play, "hits": h, "prize_tier": None} for h in hits_list]
+    rows = [{"lot": lot, "type": play, "hits": h, "prize_tier": None, "reviewed": True}
+            for h in hits_list]
     path = os.path.join(tmp, "predictions.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(rows, f)
@@ -226,10 +246,148 @@ def test_play_not_disabled_on_five_noisy_samples():
         assert any("不显著" in m for m in logs)
 
 
-def test_play_disabled_when_deficit_is_significant():
-    """30 期平均 0.3、随机期望 0.9：z≈−3.5，显著偏低才停用。"""
+def test_play_kept_but_flagged_when_deficit_is_significant():
+    """30 期平均 0.3、随机期望 0.9：z≈−3.5，显著偏低——只提示，不删玩法。
+
+    命中号数不等于中奖；删掉用户点的玩法会表现为"出号不全"。
+    """
     with tempfile.TemporaryDirectory() as tmp:
         plan, logs = _play_service(tmp, [1] * 9 + [0] * 21)
-        assert not plan, "显著偏低应停用"
-        assert any("显著偏低" in m for m in logs)
+        assert any(p.get("type") == "单注" for p in plan), "不许静默删除用户要的玩法"
+        assert any("建议人工复核" in m for m in logs)
+        assert any("仍按计划生成" in m for m in logs)
+
+
+def test_dantuo_is_not_unconditionally_dropped():
+    """旧代码无条件删胆拖，理由是「7彩种命中率均低于随机」——实测是假话。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        plan, logs = _play_service(tmp, [], lot="双色球", play="胆拖")
+        assert any(p.get("type") == "胆拖" for p in plan), "胆拖不许被无条件删除"
+        assert not any("胆拖已自动停用" in m for m in logs)
+
+
+def test_unreviewed_new_tickets_do_not_pollute_health():
+    """点「今日预测」新增的未复盘票（hits=0）不得影响玩法健康度。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = ([{"lot": "福彩3D", "type": "单注", "hits": 1, "reviewed": True}] * 30
+                + [{"lot": "福彩3D", "type": "单注", "hits": 0, "reviewed": False}] * 50)
+        path = os.path.join(tmp, "predictions.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rows, f)
+        from engines.prediction_service import PredictionService
+        logs = []
+        svc = PredictionService(evolve=None, brain=_FakeBrain(path),
+                                on_log=lambda m, level="INFO": logs.append(m))
+        plan = svc._brain_play_health("福彩3D", [{"type": "单注", "count": 1, "config": {}}])
+        assert any(p.get("type") == "单注" for p in plan)
+        assert not any("命中率" in m and "不显著" in m for m in logs), \
+            "未复盘票把健康度拉低并触发了提示，说明污染未拦住"
+
+
+# ---------------------------------------------------------------- 学习消化闸门
+
+from utils.learning_digest import (  # noqa: E402
+    ABSORBED_RANGE, MAX_RATIO, cap_ratio, gate_weights, verify_digit_bias,
+)
+from engines.evolve import HOT_MAX_RATIO, cap_weight_ratio  # noqa: E402
+
+
+def _rows(n, learn_actual, verify_actual, pred="01,02,03,04,05,06"):
+    out = []
+    for i in range(n):
+        act = learn_actual if i < n * 0.7 else verify_actual
+        out.append((str(2026000 + i), set(map(int, pred.split(","))),
+                    set(map(int, act.split(",")))))
+    return out
+
+
+def test_digest_insufficient_without_enough_reviews():
+    v = verify_digit_bias("双色球", _rows(20, "01,02,03", "01,02,03"), 6 / 33, num_tests=7)
+    assert v["verdict"] == "insufficient"
+    assert "样本不足" in v["reason"] or "太少" in v["reason"]
+
+
+def test_digest_absorbs_persistent_signal():
+    """真·持续信号：学习段常开 1~3、验证段还常开 → 才允许生效。"""
+    v = verify_digit_bias("双色球", _rows(100, "01,02,03", "01,02,03"), 6 / 33, num_tests=7)
+    assert v["verdict"] == "absorbed", v
+    assert v["z"] > v["threshold"]
+
+
+def test_digest_rejects_signal_that_flips_out_of_sample():
+    """喂坏样本必红：学习段 1~3 常开、验证段反过来 → 必须拒绝。"""
+    v = verify_digit_bias("双色球", _rows(100, "01,02,03", "04,05,06"), 6 / 33, num_tests=7)
+    assert v["verdict"] == "rejected", v
+    assert v["z"] < 0
+
+
+def test_gate_weights_zeroes_when_rejected():
+    out = gate_weights({1: 1.15, 2: 0.85}, {"verdict": "rejected"})
+    assert out == {1: 1.0, 2: 1.0}
+
+
+def test_gate_weights_caps_when_absorbed():
+    out = gate_weights({1: 1.5, 2: 0.5}, {"verdict": "absorbed"})
+    assert abs(out[1] - (1.0 + ABSORBED_RANGE)) < 1e-9
+    assert abs(out[2] - (1.0 - ABSORBED_RANGE)) < 1e-9
+    assert max(out.values()) / min(out.values()) <= MAX_RATIO + 1e-9
+
+
+def test_cap_ratio_bounds_and_keeps_order():
+    out = cap_ratio({1: 100.0, 2: 1.0, 3: 0.01})
+    vals = list(out.values())
+    assert max(vals) / min(vals) <= MAX_RATIO + 1e-9
+    assert out[1] > out[2] > out[3], "夹取只能压幅度，不许打乱排序"
+
+
+def test_evolve_hot_ratio_is_capped():
+    out = cap_weight_ratio({1: 100.0, 2: 1.0, 3: 0.01})
+    vals = list(out.values())
+    assert max(vals) / min(vals) <= HOT_MAX_RATIO + 1e-9
+    assert abs(sum(vals) - 1.0) < 1e-9, "夹取后必须重新归一化"
+    assert out[1] > out[2] > out[3]
+
+
+def test_brain_gate_blocks_and_caps():
+    with tempfile.TemporaryDirectory() as tmp:
+        brain = _brain(tmp)
+        from unittest import mock
+        with mock.patch.object(brain, "_digit_bias_verdict",
+                               return_value={"verdict": "rejected", "reason": "证据不足"}):
+            blocked = brain._digest_gate("双色球", {1: 1.15, 2: 0.85})
+        assert blocked == {1: 1.0, 2: 1.0}
+        with mock.patch.object(brain, "_digit_bias_verdict",
+                               return_value={"verdict": "absorbed", "reason": "显著"}):
+            passed = brain._digest_gate("双色球", {1: 1.5, 2: 0.5})
+        assert passed[1] == pytest.approx(1.1)
+        assert passed[2] == pytest.approx(0.9)
+
+
+def test_brain_verdict_reads_reviews_and_rejects_reversed_signal():
+    with tempfile.TemporaryDirectory() as tmp:
+        brain = _brain(tmp)
+        brain.history = []
+        for i in range(100):
+            act = "01,02,03,07,08,09" if i < 70 else "04,05,06,07,08,09"
+            brain.history.append({
+                "lot": "双色球", "period": 2026000 + i, "reviewed": True, "hits": 3,
+                "nums": "01,02,03,04,05,06", "actual": act,
+            })
+        v = brain._digit_bias_verdict("双色球")
+        assert v["verdict"] == "rejected", v
+
+
+# ---------------------------------------------------------------- 权重换算不许截断
+
+from engines.prediction_service import cold_boost_weight  # noqa: E402
+
+
+def test_cold_boost_keeps_weight_scale():
+    """知识库冷号增强：0.02 不许被 int() 截断后抬成 1。"""
+    assert cold_boost_weight(0.02, 1.2) == pytest.approx(0.026)
+    assert cold_boost_weight(1.0, 1.2) == pytest.approx(1.3)
+    assert cold_boost_weight(0.02, 1.2) < 0.1, "量纲被放大 = 冷号变成垄断"
+    assert cold_boost_weight(None, 1.2) == 0.0
+
+
 

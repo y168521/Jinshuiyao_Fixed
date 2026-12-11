@@ -41,12 +41,6 @@
       "first_seen": "2026-12-04",
       "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
     },
-    "tests.unit.test_self_iteration.TestDigitAdjustmentReuse::test_get_digit_adjustments_prefers_persisted_bias": {
-      "kind": "failure",
-      "message": "AssertionError: 1.2 != 1.0 : 学习到的偏差 1 未被决策阶段复用 self = <tests.unit.test_self_iteration.TestDigitAdjustmentReuse testMethod=test_get_digit_adjustments_prefers_per",
-      "first_seen": "2026-12-04",
-      "note": "JS-20261204-06 P1：补建档历史遗留的 10 项存量红。证据：源码定稿后干净全量重跑两次结果一致；GUI except 数 HEAD/当前同为 85、最长函数 2614→3510 远超本轮约 10 行改动；其余 8 项涉及产品代码本轮未修改；首次建档 failures 为空属历史遗漏。本轮新增 6 个测试文件 33 项断言全绿。"
-    },
     "tests.unit.test_z_crowd_qxc_layout::test_crowd_detail_cols_fills_width_but_never_squeezes": {
       "kind": "failure",
       "message": "AssertionError: 宽窗口还写死 3 列，右侧仍空一大片 assert 2 >= 4 + where 2 = <function crowd_detail_cols at 0x0000020BDBC98880>(2008) + where <function crowd_detail_cols at 0x0",

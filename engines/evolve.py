@@ -16,6 +16,30 @@ from config import LOTTERY_RULES
 # 默认只用最近80期数据计算热号
 DEFAULT_HOT_WINDOW = 80
 
+# JS-20261211-03：热号权重的「最强/最弱」比上限。
+# 实测热号/冷热对下一期没有预测力（走查回溯 z 全在 ±2），它只是"号码分布形状"。
+# 不设上限时实测最强/最弱能到 13 倍，等于让一条没有证据的信号主导选号。
+# 压到 4 倍以内：排序与倾向仍在（不是纯随机），但不会再压成少数几个号。
+HOT_MAX_RATIO = 4.0
+
+
+def cap_weight_ratio(hot, max_ratio=HOT_MAX_RATIO):
+    """把权重的「最强/最弱」比压到 max_ratio 以内，再归一化。
+
+    用幂次收缩而不是硬夹：w' = w^γ，γ = log(max_ratio)/log(最强/最弱)。
+    这样既严格守住比值上限，又不会把两个不同的号压成同一个权重（保持排序）。
+    """
+    vals = [v for v in (hot or {}).values() if v and v > 0]
+    if len(vals) < 2:
+        return dict(hot or {})
+    lo, hi = min(vals), max(vals)
+    if lo <= 0 or hi / lo <= max_ratio:
+        return dict(hot or {})
+    gamma = math.log(max_ratio) / math.log(hi / lo)
+    out = {k: (float(v) ** gamma if v and v > 0 else 0.0) for k, v in hot.items()}
+    total = sum(out.values()) or 1.0
+    return {k: v / total for k, v in out.items()}
+
 
 class Evolve:
     def __init__(self, lambda_decay=0.15):
@@ -104,4 +128,4 @@ class Evolve:
                 mult = max(0.80, min(1.25, mult))
                 hot[n] = hot[n] * mult if n in hot else 0.01 * mult
         t2 = sum(hot.values()) or 1
-        return {k: v / t2 for k, v in hot.items()}
+        return cap_weight_ratio({k: v / t2 for k, v in hot.items()})

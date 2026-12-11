@@ -47,24 +47,37 @@ class _Base(unittest.TestCase):
 
 
 class TestDigitAdjustmentReuse(_Base):
-    def test_get_digit_adjustments_prefers_persisted_bias(self):
-        """决策阶段应复用复盘学到的精确偏差，而非重算后覆盖（修复空转）。
+    def test_unverified_bias_does_not_move_numbers(self):
+        """JS-20261211-03：没通过样本外检验的偏差，学习照记，但不许改出号。
 
-        JS-20261207-04：冷号奖励与学习偏差是两条独立信号；且读侧必须按
-        **单号累计样本量**过滤。原断言要求"所有 persisted key 都原样等于 adj"，
-        但从未预测过的号也会被写入 [0,0] 条目，它们本就该拿冷号奖励，
-        等值断言等于要求"冷号奖励永远不许生效"。
-        现在：样本 >=20 的号必须原样复用；样本不足的号必须回到 1.0。
+        旧行为是「学到就乘」——实测号码冷热对下一期没有预测力，等于拿噪声改号码。
+        新契约：`state["digit_bias"]` 是学习账本（保留），`get_digit_adjustments`
+        返回的是「能生效的值」；证据不足时必须是 1.0（冷号探索另算）。
         """
         brain = _mk_brain(self._tmp)
         _seed_preds(brain.pred_file, 25, hits=1)
         brain.history = brain._load_history()
 
-        # 连续 25 期只预测 01，开奖 1~5（大乐透主区 5 个号）：1 号累计样本 25，
-        # 2~5 号留下 [0,0]
-        # 测试假设可证明错误（JS-20261208-11）：原用 [1..7] 七个数字当大乐透开奖，
-        # 那是"副区也算主区"的旧口径；大乐透主区只有 5 个号，学习侧现在会截断。
-        # 冷号奖励改用主区内的 2 号（同样从未被预测过、留 [0,0] 条目）。
+        actual = [1, 2, 3, 4, 5]
+        for _ in range(25):
+            brain.learn_from_review("大乐透", [{"nums": "01", "hits": 1}], actual)
+
+        with mock.patch.object(
+                brain, "_get_cold_breakthrough", lambda lot, ds: {d: 0.0 for d in ds}):
+            adj = brain.get_digit_adjustments("大乐透")
+
+        self.assertEqual(len(adj), 35)  # 大乐透 1..35 全覆盖
+        self.assertEqual(adj.get(1), 1.0,
+                         "复盘样本不足以做样本外检验时，学到的偏差不许生效")
+        self.assertGreater(brain.state["digit_bias"]["大乐透"]["1"], 1.0,
+                           "学习账本必须保留（闸门只拦生效，不销毁学习成果）")
+
+    def test_verified_bias_is_reused_within_cap(self):
+        """通过样本外检验后，持久偏差原样复用，但夹在 ±10% 以内。"""
+        brain = _mk_brain(self._tmp)
+        _seed_preds(brain.pred_file, 25, hits=1)
+        brain.history = brain._load_history()
+
         actual = [1, 2, 3, 4, 5]
         for _ in range(25):
             brain.learn_from_review("大乐透", [{"nums": "01", "hits": 1}], actual)
@@ -72,22 +85,19 @@ class TestDigitAdjustmentReuse(_Base):
                      for k, v in brain.state["digit_bias"]["大乐透"].items()}
         stat = brain.state["digit_bias_stat"]["大乐透"]
 
-        # 人为指定 2 号拿到冷号奖励（不依赖全局配置/历史排序）
         with mock.patch.object(
-                brain, "_get_cold_breakthrough",
-                lambda lot, ds: {d: (0.2 if d == 2 else 0.0) for d in ds}):
+                brain, "_get_cold_breakthrough", lambda lot, ds: {d: 0.0 for d in ds}), \
+                mock.patch.object(brain, "_digit_bias_verdict",
+                                  lambda lot, reviews=None: {"lot": lot, "verdict": "absorbed"}):
             adj = brain.get_digit_adjustments("大乐透")
 
-        self.assertEqual(len(adj), 35)  # 大乐透 1..35 全覆盖
         for k, v in persisted.items():
             if int((stat.get(str(k)) or [0, 0])[0]) >= 20:
-                self.assertEqual(adj.get(k), v,
-                                 "学习到的偏差 %s 未被决策阶段复用" % k)
-            elif k != 2:
+                self.assertAlmostEqual(adj.get(k), max(0.9, min(1.1, v)), places=3,
+                                       msg="过闸后学习偏差 %s 应被复用（±10%% 内）" % k)
+            else:
                 self.assertEqual(adj.get(k), 1.0,
                                  "样本不足的 %s 号不许套用偏差" % k)
-        self.assertGreater(adj[2], persisted[2],
-                           "从未预测过的 2 号应拿到冷号奖励（[0,0] 不算学习信号）")
 
 
 class TestCumulativeDigitBias(_Base):
@@ -129,12 +139,14 @@ class TestReadSideSampleGate(_Base):
         brain.history = brain._load_history()
 
         # 5 号学到的偏差 1.15，但累计样本只有 3（噪声，不许用）
-        # 6 号学到的偏差 1.10，累计样本 30（可信，必须原样复用）
+        # 6 号学到的偏差 1.10，累计样本 30（可信，过闸后复用）
         brain.state["digit_bias"] = {"大乐透": {"5": 1.15, "6": 1.10}}
         brain.state["digit_bias_stat"] = {"大乐透": {"5": [3, 1], "6": [30, 9]}}
 
         with mock.patch.object(
-                brain, "_get_cold_breakthrough", lambda lot, ds: {}):
+                brain, "_get_cold_breakthrough", lambda lot, ds: {}), \
+                mock.patch.object(brain, "_digit_bias_verdict",
+                                  lambda lot, reviews=None: {"lot": lot, "verdict": "absorbed"}):
             adj = brain.get_digit_adjustments("大乐透")
 
         self.assertAlmostEqual(

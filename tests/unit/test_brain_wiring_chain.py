@@ -67,16 +67,21 @@ class TestGuiPassesBrain(unittest.TestCase):
         self.assertIn("self.brain = SmartBrain()", src)
 
 
+class _StubBrain:
+    """只验证「接线」：真实大脑现在要过样本外检验，证据不足时返回 1.0，
+    那样这条测试就分不清「没接线」和「接线了但闸门拦住」。用替身把两件事隔开。"""
+
+    def get_digit_adjustments(self, lot):
+        return {i: (1.10 if i <= 5 else 0.95) for i in range(1, 34)}
+
+
 class TestBrainAdjustmentActuallyApplied(unittest.TestCase):
     """② 反向验证：有没有传 brain，行为必须不同。"""
 
     def setUp(self):
-        from engines.smart_brain import SmartBrain
         from engines.prediction_service import PredictionService
-        self.brain = SmartBrain()
-        self.bias = self.brain.get_digit_adjustments("双色球") or {}
-        self.base = {k: 1.0 for k in list(self.bias.keys())[:10]} \
-            if self.bias else {i: 1.0 for i in range(1, 11)}
+        self.brain = _StubBrain()
+        self.base = {i: 1.0 for i in range(1, 11)}
         self.svc_no = PredictionService()                    # 漏传 brain
         self.svc_yes = PredictionService(brain=self.brain)   # 正确传 brain
 

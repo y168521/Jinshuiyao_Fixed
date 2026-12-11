@@ -26,6 +26,19 @@ logger = logging.getLogger(__name__)
 from config.expected_hits import PLAY_EXPECTED as _PLAY_EXPECTED
 
 
+def cold_boost_weight(weight, cold_factor):
+    """知识库「冷号增强」的权重换算（单一真源，禁止 int() 截断）。
+
+    JS-20261211-03：旧实现 `max(1, int(w * (1 + (cf-1)*1.5)))` 会把 0.02 这类
+    归一化权重截成 0，再 max(1, 0) 抬成 1 —— 等于把"冷号增强"变成"该号垄断"。
+    这里只做浮点乘法，量纲与热号权重一致。
+    """
+    try:
+        return float(weight) * (1.0 + (float(cold_factor) - 1.0) * 1.5)
+    except (TypeError, ValueError):
+        return float(weight or 0.0)
+
+
 def get_probability_baseline(lot):
     """取彩种的理论概率基线（公平随机模型）。
 
@@ -282,7 +295,13 @@ class PredictionService:
                 return None
             with open(self.brain.pred_file, encoding="utf-8") as f:
                 rows = json.load(f)
-            rows = [r for r in rows if r.get("lot") == lot and r.get("type") == play_type][-window:]
+            # JS-20261211-03：必须先滤掉未复盘记录。点「今日预测」会把新票写进
+            # predictions.json（reviewed=False, hits=0），旧写法直接取最后 30 条，
+            # 等于每点一次就用一串 0 命中把玩法健康度拉低 —— 这就是"点一下就污染数据"。
+            rows = [r for r in rows
+                    if r.get("lot") == lot and r.get("type") == play_type
+                    and r.get("reviewed")]
+            rows = rows[-window:]
             if len(rows) < 5:
                 return None
             from utils.bet_evidence import is_high_tier
@@ -296,17 +315,17 @@ class PredictionService:
             return None
 
     def _brain_play_health(self, lot, play_plan):
-        """🧠 大脑玩法健康度调整（JS-20261203-56 修正加注口径）。
+        """🧠 大脑玩法健康度调整（JS-20261203-56 / JS-20261211-03 修正）。
 
-        原逻辑：命中数 > 随机期望 140% → 自动加注。
-        **错在哪**（用户日志实证 + 归因数据）：命中数只反映"中几个号"，
-        19.46% 的命中率里高档奖只有 0.52%——几乎全是五块钱小奖。
-        拿小奖命中当加注理由，会让用户多花钱买"看起来很准"的错觉。
-
+        原逻辑：命中数 > 随机期望 140% → 自动加注；< 60% → 自动停用；胆拖一律停用。
+        **错在哪**（用户日志实证 + 归因数据）：
+          · 命中数只反映"中几个号"，19.46% 的命中率里高档奖只有 0.52%；
+          · 实测「7 彩种胆拖命中率均低于随机」是假话——七乐彩 z=+0.53、快乐8 z=+0.64
+            反而高于随机，只有 3D/排列三显著偏低；无条件删掉胆拖会让用户点的玩法
+            静默消失（表现为"出号不全"）。
         新规则：
-          · 低于随机 60% → 停用（保护性，保留）
-          · 想加注 → 必须有**高档奖证据**（近30期 ≥1 次）且命中率 >140%；
-            没有高档奖证据就绝不加注，并如实说明原因。
+          · **绝不自动删除任何玩法**；显著偏低只在日志里提示人工复核。
+          · 想加注 → 必须有高档奖证据（近30期 ≥1 次）且命中率 >140%，否则不加。
         """
         if not play_plan:
             return play_plan
@@ -314,9 +333,6 @@ class PredictionService:
         new_plan = []
         for p in play_plan:
             t = p.get("type", "")
-            if t == "胆拖":
-                changes.append("胆拖已自动停用(7彩种实测命中率均低于随机基准)")
-                continue
             exp = _PLAY_EXPECTED.get((lot, t))
             if exp:
                 st = self._play_recent_health(lot, t, 30)
@@ -325,15 +341,15 @@ class PredictionService:
                     # JS-20261211-02：停用/加注都必须先排除"小样本噪声"。
                     # 5 期样本的平均命中本身就有 ±2σ 的波动，旧写法 ratio<0.6 就停用，
                     # 等于让运气决定功能开关（实测 3D 单注 5 期平均 0.4 就触发停用，
-                    # 而随机期望 0.9、z 只有 −1.2，完全不显著）。改为要求 z<−2 才停用。
+                    # 而随机期望 0.9、z 只有 −1.2，完全不显著）。
                     _n = max(1, st.get("n", 0))
                     _se = math.sqrt(max(1e-9, exp / _n))
                     _z = (st["avg"] - exp) / _se if _se else 0.0
                     if ratio < 0.6 and _z < -2.0:
-                        changes.append(f"{t}自动停用(近{_n}期命中{st['avg']:.2f}/随机期望{exp:.2f}, "
-                                       f"仅{ratio*100:.0f}%, z={_z:.1f} 显著偏低)")
-                        continue
-                    if ratio < 0.6:
+                        changes.append(
+                            f"{t}命中数显著低于随机期望(近{_n}期{st['avg']:.2f}/期望{exp:.2f}, "
+                            f"z={_z:.1f})，建议人工复核；命中号数不等于中奖，本次仍按计划生成")
+                    elif ratio < 0.6:
                         changes.append(f"{t}命中率{ratio*100:.0f}%但样本仅{_n}期(z={_z:.1f} 不显著)→不停用")
                     if ratio > 1.4:
                         from utils.bet_evidence import can_double
@@ -345,13 +361,12 @@ class PredictionService:
                             new_plan.append(p2)
                             changes.append(
                                 f"{t}加注：命中率{ratio*100:.0f}%且近{st['n']}期有{high}次高档奖证据")
-                        else:
-                            changes.append(
-                                f"{t}命中率{ratio*100:.0f}%但{reason}→不加注")
-                        continue
+                            continue
+                        changes.append(
+                            f"{t}命中率{ratio*100:.0f}%但{reason}→不加注")
             new_plan.append(p)
         for ch in changes:
-            self.log(f"🧠 {lot} 大脑自动调整: {ch}")
+            self.log(f"🧠 {lot} 大脑调整: {ch}")
         return new_plan
 
     def _brain_consensus_order(self, lot, arr, kill, morph_data):
@@ -623,7 +638,12 @@ class PredictionService:
                             boosted = 0
                             for num, _ in alerts[:3]:
                                 if isinstance(num, int) and num in hot:
-                                    hot[num] = max(1, int(hot[num] * (1 + (cf - 1.0) * 1.5)))
+                                    # JS-20261211-03：这里原来写
+                                    #   max(1, int(hot[num] * (1+...)))
+                                    # int(0.02*1.3)=0 再 max(1,0)=1，等于把该号从
+                                    # 0.02 直接抬到 1（约 30~50 倍），"冷号增强"变成
+                                    # "垄断"。改为浮点乘法，保持原有量纲。
+                                    hot[num] = cold_boost_weight(hot[num], cf)
                                     boosted += 1
                             if boosted:
                                 alert_nums = [f"{n:02d}" for n, _ in alerts[:3]]
@@ -697,9 +717,11 @@ class PredictionService:
             # ===== 🧠 实测追热无益彩种：热号权重均匀化（防追热负贡献） =====
             _uniform_hot = False
             if isinstance(hot, dict) and hot and lot in ("快乐8", "大乐透"):
-                hot = {k: 1.0 for k in hot}
-                # JS-20261203-18：均匀化后必须让 _apply_brain_adjustments 闭嘴，
-                # 否则它紧接着又把 digit_bias 乘回去（日志里"均匀化"下一秒又"修正1.25"）。
+                # JS-20261211-03：均匀化也要保持量纲。旧写法把每个号设成 1.0，
+                # 而 FormatGen 里"没出现在 hot 的号"默认只用 0.01 —— 同一个池子
+                # 两套刻度；extra_hot 的均值缩放也会跟着失真。改成 1/号码数，
+                # 与 Evolve 输出的归一化权重同量纲（相对概率不变，出号不受影响）。
+                hot = {k: 1.0 / len(hot) for k in hot}
                 _uniform_hot = True
                 self.log(f"🧠 {lot} 实测命中率低于随机基准, 大脑热号权重均匀化(回归随机采样)")
 
