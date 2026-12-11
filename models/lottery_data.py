@@ -45,6 +45,29 @@ def suggest_fresh_threshold(name):
     return gap_days * 1440 + FRESH_SLACK_MINUTES
 
 
+def freshness_text(name, minutes):
+    """把"数据距今多少分钟"翻译成界面文案 —— JS-20261212-01。
+
+    判据统一走 suggest_fresh_threshold(name)（按该彩种开奖日程算的尺子），
+    不再由界面写死"2天就标红"。大乐透周一三六开奖、隔2天是正常的，
+    用它的阈值(3天+12h缓冲)就不会误报"建议抓取"。
+
+    name: 彩种名；minutes: 数据距今分钟数（None 表示无数据）。
+    返回 (文案, 级别)：级别 ∈ fresh/normal/stale/none，供界面选颜色。
+    """
+    if minutes is None:
+        return "暂无", "none"
+    threshold = suggest_fresh_threshold(name)
+    if minutes < 120:
+        return "刚刚更新", "fresh"
+    if minutes >= threshold:
+        return "%d天前·建议抓取" % int(minutes // 1440), "stale"
+    # 未超过该彩种自己的阈值：即使是1~2天也只是正常隔期，不吓人
+    if minutes >= 1440:
+        return "%d天前·正常（隔期开奖）" % int(minutes // 1440), "normal"
+    return "%d分钟前·偏旧" % int(minutes), "normal"
+
+
 class Data:
     _cache = {}           # {name: data} — 缓存按彩种名隔离（当前subsystem的彩种不会与其他subsystem冲突）
     _cache_lock = threading.Lock()

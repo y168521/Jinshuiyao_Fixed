@@ -2347,27 +2347,21 @@ class App:
                     break
             labels["overview_period"].config(text=latest or "暂无")
             # 数据新鲜度：最旧的一个今日彩种距现在多少分钟
-            fresh = []
+            fresh = []  # [(彩种名, 分钟数)] —— 成对记录，避免索引错位取错彩种
             for lot in lots:
                 m = Data.freshness_minutes(lot)
                 if m is not None:
-                    fresh.append(m)
+                    fresh.append((lot, m))
             if fresh:
-                worst = max(fresh)
-                # JS-20261203-34：原来的阈值把"1 天前"直接标红——可彩票本来就是
-                # 隔天开奖，早上看昨天的数据完全正常（用户看到"1天前·建议抓取"
-                # 以为出问题）。改为：≥2 天才算陈旧要抓；1~2 天只做中性提示。
-                if worst >= 2880:
-                    txt = "%d天前·建议抓取" % int(worst // 1440)
-                    labels["overview_fresh"].config(text=txt, fg=T.COPPER)
-                elif worst >= 1440:
-                    txt = "1天前·正常（隔天开奖）"
-                    labels["overview_fresh"].config(text=txt, fg=T.TEXT_SECONDARY)
-                elif worst >= 120:
-                    txt = "%d分钟前·偏旧" % int(worst)
-                    labels["overview_fresh"].config(text=txt, fg=T.GOLD)
-                else:
-                    labels["overview_fresh"].config(text="刚刚更新", fg=T.JADE)
+                worst_lot, worst = max(fresh, key=lambda x: x[1])
+                # JS-20261212-01：界面不再自己写死"2天就标红"，改用与后台出号
+                # 同一把尺子——freshness_text() 按各彩种开奖日程(suggest_fresh_threshold)
+                # 判断。大乐透周一三六开奖、隔2天正常，不会再误报"建议抓取"。
+                from models.lottery_data import freshness_text
+                txt, level = freshness_text(worst_lot, worst)
+                _fresh_color = {"stale": T.COPPER, "normal": T.TEXT_SECONDARY,
+                                "fresh": T.JADE, "none": T.TEXT_MUTED}.get(level, T.TEXT_SECONDARY)
+                labels["overview_fresh"].config(text=txt, fg=_fresh_color)
             else:
                 labels["overview_fresh"].config(text="暂无", fg=T.TEXT_MUTED)
             # 复盘进度
