@@ -27,6 +27,7 @@ from engines.merge_ticket import coverage_single, merge_single
 from engines.prediction_service import PredictionService
 from gui.play_plans import PLAY_PLANS
 from models.lottery_data import Data
+from scripts.backtest_lottery_honest import override_lot
 from utils.lottery_prize import judge_prize
 from utils.number_utils import count_match
 
@@ -88,10 +89,8 @@ def replay(lot, n_draws=20):
     stats = defaultdict(lambda: {"cost": 0.0, "prize": 0.0, "wins": 0, "hits": 0,
                                 "union_full": 0, "union": 0, "n": 0})
     import engines.brain_daily as bd
-    import models.lottery_data as ld
     from engines.prediction_service import PredictionService as PS
 
-    orig_load = ld.Data.load
     orig_brief = bd.ensure_daily_brief
     orig_health = PS._brain_play_health
     orig_kb = PS._consult_knowledge
@@ -104,49 +103,50 @@ def replay(lot, n_draws=20):
         for target in targets:
             per = int(target["period"])
             hist = [x for x in data if int(x.get("period") or 0) < per]
-            ld.Data.load = staticmethod(lambda name: hist if name == lot else orig_load(name))
-            svc = PredictionService(evolve=Evolve(), brain=None)
             actual = target["nums"]
-            base_plan = [{"type": "单注", "count": 3, "config": {}}]
-            # A 3 单注
-            ra = svc.generate(lot, play_plan=base_plan, per_value=per)
-            a_tickets = [(t, t, 2.0) for t in (ra.get("tickets") or {}).get("单注", [])]
-            if a_tickets:
-                stats["A_3单注"]["n"] += 1
-                e = evaluate(lot, a_tickets, None, actual)
-                for k, v in e.items():
-                    stats["A_3单注"][k] += v
-                # B 合并 / C 补位：复用 A 的 3 注
-                base_nums = [t for t, _n, _c in a_tickets]
-                for name, fn in (("B_+合并", merge_single), ("C_+补位", coverage_single)):
-                    extra = fn(lot, base_nums)
-                    if not extra:
+            # 复用既有诚实回测的 override_lot：load/latest/has_period 三处一起截断，
+            # 避免只改 load 导致 latest/has_period 仍看到未来数据。
+            with override_lot(lot, hist):
+                svc = PredictionService(evolve=Evolve(), brain=None)
+                base_plan = [{"type": "单注", "count": 3, "config": {}}]
+                # A 3 单注
+                ra = svc.generate(lot, play_plan=base_plan, per_value=per)
+                a_tickets = [(t, t, 2.0) for t in (ra.get("tickets") or {}).get("单注", [])]
+                if a_tickets:
+                    stats["A_3单注"]["n"] += 1
+                    e = evaluate(lot, a_tickets, None, actual)
+                    for k, v in e.items():
+                        stats["A_3单注"][k] += v
+                    # B 合并 / C 补位：复用 A 的 3 注
+                    base_nums = [t for t, _n, _c in a_tickets]
+                    for name, fn in (("B_+合并", merge_single), ("C_+补位", coverage_single)):
+                        extra = fn(lot, base_nums)
+                        if not extra:
+                            continue
+                        ts = a_tickets + [("单注", extra, 2.0)]
+                        stats[name]["n"] += 1
+                        e = evaluate(lot, ts, None, actual)
+                        for k, v in e.items():
+                            stats[name][k] += v
+                # D 胆拖 / E 复式
+                for name, extra_plan in (("D_+胆拖", 胆拖), ("E_+复式", 复式)):
+                    if not extra_plan:
                         continue
-                    ts = a_tickets + [("单注", extra, 2.0)]
-                    stats[name]["n"] += 1
-                    e = evaluate(lot, ts, None, actual)
-                    for k, v in e.items():
-                        stats[name][k] += v
-            # D 胆拖 / E 复式
-            for name, extra_plan in (("D_+胆拖", 胆拖), ("E_+复式", 复式)):
-                if not extra_plan:
-                    continue
-                rd = svc.generate(lot, play_plan=base_plan + [extra_plan], per_value=per)
-                ts = []
-                tickets = rd.get("tickets") or {}
-                for t in tickets.get("单注", []):
-                    ts.append(("单注", t, 2.0))
-                for t in tickets.get("复式", []):
-                    ts.append(("复式", t, float(extra_plan.get("cost") or 0)))
-                for t in tickets.get("胆拖", []):
-                    ts.append(("胆拖", t, float(extra_plan.get("cost") or 4)))
-                if ts:
-                    stats[name]["n"] += 1
-                    e = evaluate(lot, ts, None, actual)
-                    for k, v in e.items():
-                        stats[name][k] += v
+                    rd = svc.generate(lot, play_plan=base_plan + [extra_plan], per_value=per)
+                    ts = []
+                    tickets = rd.get("tickets") or {}
+                    for t in tickets.get("单注", []):
+                        ts.append(("单注", t, 2.0))
+                    for t in tickets.get("复式", []):
+                        ts.append(("复式", t, float(extra_plan.get("cost") or 0)))
+                    for t in tickets.get("胆拖", []):
+                        ts.append(("胆拖", t, float(extra_plan.get("cost") or 4)))
+                    if ts:
+                        stats[name]["n"] += 1
+                        e = evaluate(lot, ts, None, actual)
+                        for k, v in e.items():
+                            stats[name][k] += v
     finally:
-        ld.Data.load = orig_load
         bd.ensure_daily_brief = orig_brief
         PS._brain_play_health = orig_health
         PS._consult_knowledge = orig_kb

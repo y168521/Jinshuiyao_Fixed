@@ -1,0 +1,238 @@
+# -*- coding: utf-8 -*-
+"""真实数据实测台账（前向，不是回放）。
+
+为什么需要它：
+  · 回放/模拟再干净，也是“用历史生成、再和历史比”，存在生成随机性与口径偏差；
+  · 用户要的是“开奖前先把票记下来，开奖后用真实开奖号回填”的真实数据；
+  · 本工具不改 predictions.json，独立账本，追加写，幂等，可长期跑。
+
+用法：
+    python tools/paper_test.py --generate          # 开奖前记录下一期 A~E 五套票
+    python tools/paper_test.py --review            # 开奖后回填真实结果
+    python tools/paper_test.py --report            # 汇总真实数据（只统计已回填）
+
+账本：金水谣数据/log/paper_test.jsonl（追加事件，不覆盖历史）
+事件：
+    {"type":"pick","key":"双色球|2026143|A",...}
+    {"type":"review","key":"双色球|2026143|A",...}
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import io
+import json
+import logging
+import os
+import sys
+
+logger = logging.getLogger(__name__)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from gui.play_plans import PLAY_PLANS
+from engines.evolve import Evolve
+from models.lottery_data import Data
+from utils.lottery_prize import judge_prize
+from utils.number_utils import count_match
+
+LEDGER = os.path.join(ROOT, "金水谣数据", "log", "paper_test.jsonl")
+LOTS = ["双色球", "大乐透", "七乐彩", "快乐8"]
+STRATEGIES = ("A_3单注", "B_+合并", "C_+补位", "D_+胆拖", "E_+复式")
+
+
+def _now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def key_of(lot, period, strategy):
+    return "%s|%s|%s" % (lot, period, strategy)
+
+
+def load_events(path=LEDGER):
+    if not os.path.isfile(path):
+        return []
+    out = []
+    with io.open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                continue
+    return out
+
+
+def append_event(ev, path=LEDGER):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ev = dict(ev)
+    ev.setdefault("ts", _now())
+    with io.open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    return ev
+
+
+def latest_picks(events):
+    picks = {}
+    for e in events:
+        if e.get("type") == "pick" and e.get("key"):
+            picks[e["key"]] = e
+    return picks
+
+
+def latest_reviews(events):
+    revs = {}
+    for e in events:
+        if e.get("type") == "review" and e.get("key"):
+            revs[e["key"]] = e
+    return revs
+
+
+def build_strategies(lot, service):
+    """返回 {strategy: (tickets, cost)}；A 生成一次，B/C 复用 A。"""
+    from engines.merge_ticket import coverage_single, merge_single
+    plans = PLAY_PLANS.get(lot) or []
+    extra_fushi = next((p for p in plans if p.get("type") == "复式"), None)
+    extra_dantuo = next((p for p in plans if p.get("type") == "胆拖"), None)
+    base = [{"type": "单注", "count": 3, "config": {}}]
+    out = {}
+    ra = service.generate(lot, play_plan=base)
+    singles = (ra.get("tickets") or {}).get("单注", []) if ra.get("success") else []
+    if not singles:
+        return out
+    out["A_3单注"] = (list(singles), 6.0)
+    m = merge_single(lot, singles)
+    if m:
+        out["B_+合并"] = (list(singles) + [m], 8.0)
+    c = coverage_single(lot, singles)
+    if c:
+        out["C_+补位"] = (list(singles) + [c], 8.0)
+    if extra_dantuo:
+        rd = service.generate(lot, play_plan=base + [extra_dantuo])
+        t = (rd.get("tickets") or {})
+        if t.get("单注"):
+            out["D_+胆拖"] = (list(t.get("单注")) + list(t.get("胆拖", [])),
+                             6.0 + float(extra_dantuo.get("cost") or 4))
+    if extra_fushi:
+        rd = service.generate(lot, play_plan=base + [extra_fushi])
+        t = (rd.get("tickets") or {})
+        if t.get("单注"):
+            out["E_+复式"] = (list(t.get("单注")) + list(t.get("复式", [])),
+                             6.0 + float(extra_fushi.get("cost") or 0))
+    return out
+
+
+def generate(lot=None, path=LEDGER):
+    from engines.prediction_service import PredictionService
+    events = load_events(path)
+    picks = latest_picks(events)
+    svc = PredictionService(evolve=Evolve(), brain=None)
+    # 实测台账只记录“票”，不去改知识库 use_count（避免并发写盘冲突/污染）。
+    svc._consult_knowledge = lambda lot: {
+        "kill_factor": 1.0, "hot_factor": 1.0, "cold_factor": 1.0, "cards_used": 0}
+    added = 0
+    for l in ([lot] if lot else LOTS):
+        per = Data.latest(l) + 1
+        if Data.has_period(l, per):
+            continue
+        for name, (tickets, cost) in build_strategies(l, svc).items():
+            k = key_of(l, per, name)
+            if k in picks:
+                continue
+            append_event({"type": "pick", "key": k, "lot": l, "period": per,
+                          "strategy": name, "tickets": tickets, "cost": cost}, path)
+            added += 1
+    return added
+
+
+def review(path=LEDGER):
+    events = load_events(path)
+    picks = latest_picks(events)
+    revs = latest_reviews(events)
+    done = 0
+    for k, p in picks.items():
+        if k in revs:
+            continue
+        res = Data.result(p["lot"], p["period"])
+        if not res:
+            continue
+        actual, _dt = res
+        prize = 0.0
+        wins = 0
+        hits = 0
+        tiers = []
+        for t in p.get("tickets", []):
+            try:
+                r = judge_prize(p["lot"], t, actual)
+            except Exception:
+                r = None
+            if isinstance(r, dict) and r.get("status") == "win":
+                wins += 1
+                tiers.append(r.get("tier"))
+                if isinstance(r.get("prize"), (int, float)):
+                    prize += float(r["prize"])
+            try:
+                h, _ = count_match(p["lot"], t, actual)
+                hits += h
+            except Exception as e:
+                logger.debug("[paper] 命中数计算失败(跳过该票): %s", e)
+        append_event({"type": "review", "key": k, "actual": actual,
+                      "wins": wins, "hits": hits, "prize_fixed": prize,
+                      "tiers": tiers}, path)
+        done += 1
+    return done
+
+
+def report(path=LEDGER):
+    events = load_events(path)
+    picks = latest_picks(events)
+    revs = latest_reviews(events)
+    agg = {}
+    for k, p in picks.items():
+        name = p["strategy"]
+        a = agg.setdefault(name, {"n": 0, "cost": 0.0, "prize": 0.0, "wins": 0, "hits": 0,
+                                  "pending": 0})
+        r = revs.get(k)
+        if not r:
+            a["pending"] += 1
+            continue
+        a["n"] += 1
+        a["cost"] += float(p.get("cost") or 0)
+        a["prize"] += float(r.get("prize_fixed") or 0)
+        a["wins"] += int(r.get("wins") or 0)
+        a["hits"] += int(r.get("hits") or 0)
+    return agg
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--generate", action="store_true")
+    ap.add_argument("--review", action="store_true")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--lot")
+    ap.add_argument("--ledger", default=LEDGER)
+    args = ap.parse_args()
+    if args.generate:
+        print("added picks:", generate(args.lot, args.ledger))
+    if args.review:
+        print("reviewed:", review(args.ledger))
+    if args.report or not (args.generate or args.review):
+        agg = report(args.ledger)
+        if not agg:
+            print("暂无实测数据（先跑 --generate，开奖后跑 --review）")
+        for name in STRATEGIES:
+            a = agg.get(name)
+            if not a:
+                continue
+            n = a["n"]
+            ret = (a["prize"] / a["cost"] - 1) * 100 if a["cost"] else 0
+            print("%s | 已回填 %d 期 | 待开奖 %d | 成本 %.0f 元 | 固定奖 %.0f 元 | 回报 %+.0f%%"
+                  % (name, n, a["pending"], a["cost"], a["prize"], ret))
+
+
+if __name__ == "__main__":
+    main()
