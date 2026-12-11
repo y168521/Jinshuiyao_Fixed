@@ -9,27 +9,27 @@ PLAY_PLANS = {
     "双色球": [
         {"type": "单注", "count": 3, "cost": 6, "config": {}},
         {"type": "复式", "count": 1, "cost": 14, "config": {"red_extra": 1, "blue_extra": 0}},
-        {"type": "胆拖", "count": 1, "cost": 4, "config": {}},
+        {"type": "胆拖", "count": 1, "cost": 10, "config": {}},
     ],
     "大乐透": [
         {"type": "单注", "count": 3, "cost": 6, "config": {}},
-        {"type": "复式", "count": 1, "cost": 12, "config": {"red_extra": 2, "blue_extra": 1}},
-        {"type": "胆拖", "count": 1, "cost": 4, "config": {}},
+        {"type": "复式", "count": 1, "cost": 12, "config": {"red_extra": 1, "blue_extra": 0}},
+        {"type": "胆拖", "count": 1, "cost": 8, "config": {}},
     ],
     "福彩3D": [
         {"type": "单注", "count": 3, "cost": 6, "config": {"zu3_min": 1}},
         {"type": "复式", "count": 1, "cost": 20, "config": {"digit_count": 5, "play": "组六"}},
-        {"type": "胆拖", "count": 1, "cost": 2, "config": {}},
+        {"type": "胆拖", "count": 1, "cost": 6, "config": {}},
     ],
     "排列三": [
         {"type": "单注", "count": 3, "cost": 6, "config": {"zu3_min": 1}},
         {"type": "复式", "count": 1, "cost": 20, "config": {"digit_count": 5, "play": "组六"}},
-        {"type": "胆拖", "count": 1, "cost": 2, "config": {}},
+        {"type": "胆拖", "count": 1, "cost": 6, "config": {}},
     ],
     "七乐彩": [
         {"type": "单注", "count": 3, "cost": 6, "config": {}},
-        {"type": "复式", "count": 1, "cost": 8, "config": {}},
-        {"type": "胆拖", "count": 1, "cost": 4, "config": {}},
+        {"type": "复式", "count": 1, "cost": 16, "config": {"code_count": 8}},
+        {"type": "胆拖", "count": 1, "cost": 12, "config": {}},
     ],
     "七星彩": [
         {"type": "单注", "count": 3, "cost": 6, "config": {}},
@@ -39,7 +39,7 @@ PLAY_PLANS = {
     "快乐8": [
         {"type": "单注", "count": 3, "cost": 6, "config": {}},
         {"type": "复式", "count": 1, "cost": 22, "config": {"code_count": 11, "play": "选10"}},
-        {"type": "胆拖", "count": 1, "cost": 4, "config": {}},
+        {"type": "胆拖", "count": 1, "cost": 16, "config": {}},
     ],
 }
 

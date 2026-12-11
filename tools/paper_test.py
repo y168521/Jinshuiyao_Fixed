@@ -37,6 +37,7 @@ from engines.evolve import Evolve
 from models.lottery_data import Data
 from utils.lottery_prize import judge_prize
 from utils.number_utils import count_match
+from utils.ticket_cost import ticket_cost
 
 LEDGER = os.path.join(ROOT, "金水谣数据", "log", "paper_test.jsonl")
 LOTS = ["双色球", "大乐透", "七乐彩", "快乐8"]
@@ -104,48 +105,66 @@ def build_strategies(lot, service):
     singles = (ra.get("tickets") or {}).get("单注", []) if ra.get("success") else []
     if not singles:
         return out
-    out["A_3单注"] = (list(singles), 6.0)
+    def _cost(ts):
+        return float(sum(ticket_cost(lot, t) or 0 for t in ts))
+    out["A_3单注"] = (list(singles), _cost(singles))
     m = merge_single(lot, singles)
     if m:
-        out["B_+合并"] = (list(singles) + [m], 8.0)
+        out["B_+合并"] = (list(singles) + [m], _cost(list(singles) + [m]))
     c = coverage_single(lot, singles)
     if c:
-        out["C_+补位"] = (list(singles) + [c], 8.0)
+        out["C_+补位"] = (list(singles) + [c], _cost(list(singles) + [c]))
     if extra_dantuo:
         rd = service.generate(lot, play_plan=base + [extra_dantuo])
         t = (rd.get("tickets") or {})
         if t.get("单注"):
-            out["D_+胆拖"] = (list(t.get("单注")) + list(t.get("胆拖", [])),
-                             6.0 + float(extra_dantuo.get("cost") or 4))
+            ts = list(t.get("单注")) + list(t.get("胆拖", []))
+            out["D_+胆拖"] = (ts, _cost(ts))
     if extra_fushi:
         rd = service.generate(lot, play_plan=base + [extra_fushi])
         t = (rd.get("tickets") or {})
         if t.get("单注"):
-            out["E_+复式"] = (list(t.get("单注")) + list(t.get("复式", [])),
-                             6.0 + float(extra_fushi.get("cost") or 0))
+            ts = list(t.get("单注")) + list(t.get("复式", []))
+            out["E_+复式"] = (ts, _cost(ts))
     return out
 
 
 def generate(lot=None, path=LEDGER):
     from engines.prediction_service import PredictionService
+    import core.infra.audit_log as al
     events = load_events(path)
     picks = latest_picks(events)
     svc = PredictionService(evolve=Evolve(), brain=None)
     # 实测台账只记录“票”，不去改知识库 use_count（避免并发写盘冲突/污染）。
     svc._consult_knowledge = lambda lot: {
         "kill_factor": 1.0, "hot_factor": 1.0, "cold_factor": 1.0, "cards_used": 0}
+    orig_audit = al.log_predict
+    al.log_predict = lambda *a, **k: None
+    try:
+        from engines.correlation import CorrelationMatrix
+        orig_corr_save = CorrelationMatrix.save
+    except Exception:
+        CorrelationMatrix = None
+        orig_corr_save = None
+    if CorrelationMatrix is not None:
+        CorrelationMatrix.save = lambda self: None
     added = 0
-    for l in ([lot] if lot else LOTS):
-        per = Data.latest(l) + 1
-        if Data.has_period(l, per):
-            continue
-        for name, (tickets, cost) in build_strategies(l, svc).items():
-            k = key_of(l, per, name)
-            if k in picks:
+    try:
+        for l in ([lot] if lot else LOTS):
+            per = Data.latest(l) + 1
+            if Data.has_period(l, per):
                 continue
-            append_event({"type": "pick", "key": k, "lot": l, "period": per,
-                          "strategy": name, "tickets": tickets, "cost": cost}, path)
-            added += 1
+            for name, (tickets, cost) in build_strategies(l, svc).items():
+                k = key_of(l, per, name)
+                if k in picks:
+                    continue
+                append_event({"type": "pick", "key": k, "lot": l, "period": per,
+                              "strategy": name, "tickets": tickets, "cost": cost}, path)
+                added += 1
+    finally:
+        al.log_predict = orig_audit
+        if CorrelationMatrix is not None:
+            CorrelationMatrix.save = orig_corr_save
     return added
 
 
@@ -165,7 +184,13 @@ def review(path=LEDGER):
         wins = 0
         hits = 0
         tiers = []
+        partial = 0
         for t in p.get("tickets", []):
+            try:
+                if (ticket_cost(p["lot"], t) or 0) > 2.0:
+                    partial += 1
+            except Exception as e:
+                logger.debug("[paper] 票面成本计算失败(按单注计): %s", e)
             try:
                 r = judge_prize(p["lot"], t, actual)
             except Exception:
@@ -182,7 +207,8 @@ def review(path=LEDGER):
                 logger.debug("[paper] 命中数计算失败(跳过该票): %s", e)
         append_event({"type": "review", "key": k, "actual": actual,
                       "wins": wins, "hits": hits, "prize_fixed": prize,
-                      "tiers": tiers}, path)
+                      "tiers": tiers, "ntickets": len(p.get("tickets", [])),
+                      "partial": partial}, path)
         done += 1
     return done
 
@@ -195,7 +221,7 @@ def report(path=LEDGER):
     for k, p in picks.items():
         name = p["strategy"]
         a = agg.setdefault(name, {"n": 0, "cost": 0.0, "prize": 0.0, "wins": 0, "hits": 0,
-                                  "pending": 0})
+                                  "ntickets": 0, "partial": 0, "pending": 0})
         r = revs.get(k)
         if not r:
             a["pending"] += 1
@@ -205,6 +231,8 @@ def report(path=LEDGER):
         a["prize"] += float(r.get("prize_fixed") or 0)
         a["wins"] += int(r.get("wins") or 0)
         a["hits"] += int(r.get("hits") or 0)
+        a["ntickets"] += int(r.get("ntickets") or 0)
+        a["partial"] += int(r.get("partial") or 0)
     return agg
 
 
@@ -229,9 +257,13 @@ def main():
             if not a:
                 continue
             n = a["n"]
-            ret = (a["prize"] / a["cost"] - 1) * 100 if a["cost"] else 0
-            print("%s | 已回填 %d 期 | 待开奖 %d | 成本 %.0f 元 | 固定奖 %.0f 元 | 回报 %+.0f%%"
-                  % (name, n, a["pending"], a["cost"], a["prize"], ret))
+            hpt = (a["hits"] / a["ntickets"]) if a["ntickets"] else 0
+            if a["partial"]:
+                ret = "判奖未展开（不可比）"
+            else:
+                ret = "回报 %+.0f%%" % ((a["prize"] / a["cost"] - 1) * 100 if a["cost"] else 0)
+            print("%s | 已回填 %d 期 | 待开奖 %d | 成本 %.0f 元 | 固定奖 %.0f 元 | %s | 命中/票 %.2f"
+                  % (name, n, a["pending"], a["cost"], a["prize"], ret, hpt))
 
 
 if __name__ == "__main__":

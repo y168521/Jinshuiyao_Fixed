@@ -84,15 +84,31 @@ def test_coverage_single_prefers_uncovered_and_spreads():
     assert max(nums) - min(nums) > 15, "分层取号应覆盖大跨度，不能全挤低端"
 
 
-def test_qlc_coverage_special_stays_in_1_to_16():
+def test_qlc_coverage_special_stays_in_1_to_30():
     ts = ["01,02,03,04,05,06,07+08",
           "01,02,03,10,11,12,13+09",
-          "01,02,14,15,16,17,18+08"]
+          "01,02,14,15,16,17,18+20"]
     got = coverage_single("七乐彩", ts)
     assert got and got not in ts
     back = int(got.split("+")[1])
-    assert 1 <= back <= 16
+    assert 1 <= back <= 30
     assert validate_prediction("七乐彩", got)
+
+
+def test_merge_does_not_duplicate_front_even_if_blue_differs():
+    """只比前区：换一个号后落到另一注前区，也属于重复，必须继续换。"""
+    ts = ["01,02,03,04,05,06+07",
+          "01,02,03,04,05,07+08",
+          "01,02,03,04,06,07+09"]
+    got = merge_single("双色球", ts)
+    assert got is None or [int(x) for x in got.split("+")[0].split(",")] not in (
+        [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 7], [1, 2, 3, 4, 6, 7])
+
+
+def test_qlc_validate_rejects_overrange_special():
+    assert validate_prediction("七乐彩", "01,02,03,04,05,06,07+30")
+    assert not validate_prediction("七乐彩", "01,02,03,04,05,06,07+31")
+    assert not validate_prediction("七乐彩", "00,02,03,04,05,06,07")
 
 
 def test_service_coverage_is_opt_in_and_distinct():

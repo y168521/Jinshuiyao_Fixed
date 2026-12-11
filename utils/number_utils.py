@@ -484,9 +484,15 @@ def validate_prediction(lot, nums_str):
         if len(nums) >= 3 and len(set(nums[:3])) == 1:
             return False
     elif lot == "七乐彩":
-        nums = all_nums
-        if len(nums) < 7:
+        main = [int(x) for x in re.findall(r'\d+', parts[0])] if parts else []
+        if not (7 <= len(main) <= 30):
             return False
+        if not all(1 <= n <= 30 for n in main):
+            return False
+        if len(parts) == 2:
+            back = [int(x) for x in re.findall(r'\d+', parts[1])]
+            if len(back) != 1 or not (1 <= back[0] <= 30):
+                return False
     elif lot == "七星彩":
         if len(parts) == 2:
             front = [int(x) for x in re.findall(r'\d+', parts[0])]

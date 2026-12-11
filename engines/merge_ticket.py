@@ -56,12 +56,16 @@ def merge_single(lot, tickets, weights=None):
 
     cnt = Counter(x for f in fronts for x in f)
     chosen = sorted(sorted(pool, key=lambda x: _score(x, cnt, weights), reverse=True)[:k])
-    existing = {tuple(sorted(f)) for f in fronts}
-    if tuple(chosen) in existing:
-        rest = [x for x in pool if x not in chosen]
-        rest.sort(key=lambda x: _score(x, cnt, weights), reverse=True)
-        if rest:
-            chosen = sorted(chosen[:-1] + [rest[0]])
+    seen_fronts = {tuple(sorted(f)) for f in fronts}
+    rest = [x for x in pool if x not in chosen]
+    rest.sort(key=lambda x: _score(x, cnt, weights), reverse=True)
+    # 最多换 20 次，直到前区不再与任何已有注完全相同（只比前区，蓝球不同也算重复）
+    for _ in range(20):
+        if tuple(sorted(chosen)) not in seen_fronts or not rest:
+            break
+        chosen = sorted(chosen[:-1] + [rest.pop(0)])
+    if tuple(sorted(chosen)) in seen_fronts:
+        return None
 
     nums = ",".join("%02d" % x for x in chosen)
     if backs:
@@ -121,7 +125,7 @@ def coverage_single(lot, tickets, weights=None):
         if rule.get("blue"):
             blo, bhi, need = rule["blue"]
         elif lot == "七乐彩":
-            blo, bhi, need = 1, 16, 1   # 七乐彩特别号 1-16
+            blo, bhi, need = 1, 30, 1   # 七乐彩特别号真实范围 1-30（不是双色球 1-16）
         else:
             blo, bhi, need = 0, -1, 0
         if need:

@@ -686,7 +686,7 @@ class FormatGen:
             nums = normalize_pool(self._pick_reds(digit_count))
             return ",".join(f"{x:02d}" for x in nums)
         elif self.lot == "七乐彩":
-            nums = self._pick_reds(10)
+            nums = self._pick_reds(cfg.get("code_count", 8))
             # 去重（JS-20261020 同类防御）
             return ",".join(f"{x:02d}" for x in sorted(set(nums)))
         elif self.lot == "快乐8":
@@ -731,7 +731,7 @@ class FormatGen:
             tuo = self._pick_reds(7)
             dan = sorted(set(dan))
             tuo = sorted(set(tuo) - set(dan))[:5]
-            blues = self._pick_blues(2)
+            blues = self._pick_blues(cfg.get("blue_count", 1))
             return f"[胆:{','.join(f'{x:02d}' for x in dan)}]拖:{','.join(f'{x:02d}' for x in tuo)}+{','.join(f'{x:02d}' for x in blues)}"
         elif self.lot == "大乐透":
             dan = self._pick_dan_reds(2)
@@ -741,7 +741,7 @@ class FormatGen:
             blues_dan = self._pick_blues(1)
             blues_tuo = self._pick_blues(3)
             blues_dan = sorted(set(blues_dan))
-            blues_tuo = sorted(set(blues_tuo) - set(blues_dan))[:2]
+            blues_tuo = sorted(set(blues_tuo) - set(blues_dan))[:cfg.get("back_tuo", 1)]
             return f"[前区胆:{','.join(f'{x:02d}' for x in dan)} 拖:{','.join(f'{x:02d}' for x in tuo)}] [后区胆:{','.join(f'{x:02d}' for x in blues_dan)} 拖:{','.join(f'{x:02d}' for x in blues_tuo)}]"
         elif self.lot in ["福彩3D", "排列三"]:
             # 去重（JS-20261020）：双色球/大乐透分支都做了 sorted(set(dan))，
@@ -770,7 +770,7 @@ class FormatGen:
             dan = self._pick_dan_reds(3)
             tuo = self._pick_reds(12)
             dan = sorted(set(dan))
-            tuo = sorted(set(tuo) - set(dan))[:9]
+            tuo = sorted(set(tuo) - set(dan))[:cfg.get("tuo_count", 8)]
             return f"[胆:{','.join(f'{x:02d}' for x in dan)}]拖:{','.join(f'{x:02d}' for x in tuo)}"
         elif self.lot == "七星彩":
             # 位置型胆拖：4位固定(胆) + 2位多选(拖)
@@ -940,75 +940,23 @@ class FormatGen:
             # JS-20261211-04：旧「区域聚焦」会把 10 个号集中到 2-3 个区，
             # 实测和值标准差 133（随机 68）、3+连号 33%（随机 9.7%）。
             # 改为全池加权无放回：保留热号倾向（已限幅），形态回到自然分布。
-            w = [max(1e-6, self.final_hot.get(x, 0.01)) for x in pool]
-            return sorted(weighted_sample_no_replacement(pool, w, n))
-            intervals = [list(range(1, 21)), list(range(21, 41)), list(range(41, 61)), list(range(61, 81))]
-            chosen = []
-            # 【优化】区域聚焦策略：随机选择1-2个重点区域，从该区域多取号
-            focus_count = random.choice([2, 2, 3])  # 67%概率选2个重点区域，33%选3个
-            focus_indices = random.sample(range(4), focus_count)
-            remaining_indices = [i for i in range(4) if i not in focus_indices]
-            
-            remaining = n
-            # 从重点区域取号（5-7个）
-            for idx in focus_indices:
-                available = [x for x in intervals[idx] if x not in self.kill]
-                if not available:
-                    continue
-                take = min(remaining, random.randint(5, 7))
-                take = min(take, len(available))
-                if self.final_hot:
-                    hw = [self.final_hot.get(x, 0.001) for x in available]
-                    chosen.extend(weighted_sample_no_replacement(available, hw, take))
-                else:
-                    chosen.extend(random.sample(available, take))
-                remaining -= take
-                if remaining <= 0:
-                    break
-            
-            # 从非重点区域补充剩余号码（每区1-2个）
-            if remaining > 0:
-                for idx in remaining_indices:
-                    available = [x for x in intervals[idx] if x not in self.kill and x not in chosen]
-                    if not available:
-                        continue
-                    take = min(remaining, random.randint(1, 2))
-                    take = min(take, len(available))
-                    if self.final_hot:
-                        hw = [self.final_hot.get(x, 0.001) for x in available]
-                        chosen.extend(weighted_sample_no_replacement(available, hw, take))
-                    else:
-                        chosen.extend(random.sample(available, take))
-                    remaining -= take
-                    if remaining <= 0:
-                        break
-            
-            # 最后补充
-            if len(chosen) < n:
-                all_rest = [x for x in range(1, 81) if x not in chosen and x not in self.kill]
-                if all_rest:
-                    if self.final_hot:
-                        hw = [self.final_hot.get(x, 0.001) for x in all_rest]
-                        chosen.extend(weighted_sample_no_replacement(all_rest, hw, n - len(chosen)))
-                    else:
-                        chosen.extend(random.sample(all_rest, n - len(chosen)))
-            chosen = list(dict.fromkeys(chosen))[:n]
+            allowed = [x for x in pool if x not in self.kill] or pool
+            w = [max(1e-6, self.final_hot.get(x, 0.01)) for x in allowed]
+            chosen = weighted_sample_no_replacement(allowed, w, n)
             self._my_used_reds.update(chosen)
             return sorted(chosen)
-
         if not self.final_hot or not self.history:
             chosen = random.sample(pool, n)
             self._my_used_reds.update(chosen)
             return sorted(chosen)
 
-        # JS-20261211-04：快乐8/七乐彩不再走「热/温/冷分桶 + 区间均衡」。
-        # 实测这样会把号码分群：快乐8 单注和值标准差 138（随机 68）、3+连号 28%
-        # （随机 9.7%）；七乐彩和值均值 94（历史 108）、低号偏多。
-        # 这两个彩种改用「全池加权无放回」：权重仍然来自热号（已限幅），
-        # 但不再按桶硬分组，形态回到接近随机的自然分布。
-        if self.lot in ("快乐8", "七乐彩"):
-            w = [max(1e-6, self.final_hot.get(x, 0.01)) for x in pool]
-            chosen = weighted_sample_no_replacement(pool, w, n)
+        # JS-20261211-04：七乐彩不再走「热/温/冷分桶 + 区间均衡」。
+        # 实测这样会把号码分群：七乐彩和值均值 94（历史 108）、低号偏多。
+        # 改为全池加权无放回：权重仍来自热号（已限幅），形态回到接近随机的自然分布。
+        if self.lot == "七乐彩":
+            allowed = [x for x in pool if x not in self.kill] or pool
+            w = [max(1e-6, self.final_hot.get(x, 0.01)) for x in allowed]
+            chosen = weighted_sample_no_replacement(allowed, w, n)
             self._my_used_reds.update(chosen)
             return sorted(chosen)
 
