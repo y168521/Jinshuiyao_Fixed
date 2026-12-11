@@ -639,6 +639,11 @@ class TestFundDomain(unittest.TestCase):
     def test_compare_funds_default_pool(self):
         """测试默认基金池横向对比（离线 mock 数据）。"""
         self.domain.setup()
+        # 测试声明“离线 mock”，禁止真实 akshare 网络请求；否则无网络时会挂死。
+        _f = getattr(self.domain, "_fetcher", None)
+        if _f is not None:
+            _f._has_akshare = False
+            _f._ak = None
         result = self.domain.compare_funds()
         self.assertTrue(result.get("success"))
         self.assertIn("comparison", result)
@@ -656,6 +661,10 @@ class TestFundDomain(unittest.TestCase):
     def test_compare_funds_top_n(self):
         """测试 top_n 截断。"""
         self.domain.setup()
+        _f = getattr(self.domain, "_fetcher", None)
+        if _f is not None:
+            _f._has_akshare = False
+            _f._ak = None
         result = self.domain.compare_funds(top_n=3)
         self.assertTrue(result.get("success"))
         self.assertLessEqual(len(result["comparison"]), 3)
