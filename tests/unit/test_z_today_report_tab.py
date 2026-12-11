@@ -34,22 +34,24 @@ def _mw():
 
 
 def test_render_writes_totals_when_data_present():
+    import datetime
     import tkinter as tk
     root = tk_root_or_skip()
     try:
         txt = tk.Text(root)
         txt.configure(state='disabled')
+        # JS-20261211-02：日期不能写死。原来写 "2026-12-10 07:00"，过了 12-10
+        # 这条测试就必然红（数据被算成"昨天"，出票数变 0），属时间炸弹。
+        today = datetime.date.today().isoformat()
         obj = _Fake(txt, preds=[{
-            "lot": "福彩3D", "date": "2026-12-10 07:00", "reviewed": True,
+            "lot": "福彩3D", "date": today + " 07:00", "reviewed": True,
             "prize_status": "win", "prize_amount": 173, "type": "单注",
             "cost": 2, "prize_tier": "组六", "nums": "0,2,7",
         }])
-        import datetime
         # 让「今日」对齐用例数据，避免跨天抖动
         mw = _mw()
         real = mw.build_today_report
-        mw.build_today_report = lambda preds: real(
-            preds, today=datetime.date.today().isoformat())
+        mw.build_today_report = lambda preds: real(preds, today=today)
         try:
             mw.App._render_today_report(obj)
         finally:

@@ -67,26 +67,41 @@ class Evolve:
         total = sum(weighted.values())
         hot = {k: v / total for k, v in weighted.items()} if total else {}
         if predictions:
+            # JS-20261211-02：预测反馈必须「期望归一 + 单号封顶 + 不复利」。
+            # 旧实现 `hot *= (0.7+0.6*hits/len(nums))`，且没中的号每出现一次就再 ×0.5，
+            # 几千条复盘叠乘后权重会被压到 1e-22：实测（把全量复盘喂进去）福彩3D
+            # 出现单个号占 99.8% 权重、10 个号里 8 个低于 1e-6，等于把"选号"变成
+            # "固定买一注"。这类反馈回路信息量为 0（命中数只由抽奖决定），不能
+            # 允许它无限复利。现改为：按号码汇总「实际命中率 / 随机期望命中率」，
+            # 用样本量收缩，单号乘数硬夹在 [0.80, 1.25]，与历史长度无关。
+            pool_size = max(1, rmax - rmin + 1)
+            obs = defaultdict(float)
+            exp = defaultdict(float)
             for p in predictions:
                 if p.get("lot") != name or not p.get("reviewed"):
                     continue
-                hits = p.get("hits", 0)
                 nums = [n for n in parse_reds(clean_nums(p.get("nums", "")).split("+")[0]) if rmin <= n <= rmax]
-                factor = max(0.1, hits / max(1, len(nums)))
-                for n in nums:
-                    if n in hot:
-                        hot[n] *= (0.7 + 0.6 * factor)
-                    else:
-                        hot[n] = 0.01 * (0.7 + 0.6 * factor)
-                if hits == 0:
+                if not nums:
+                    continue
+                k = len(nums)
+                base = min(1.0, k / pool_size)
+                hits = float(p.get("hits", 0) or 0)
+                if hits <= 0:
                     for n in nums:
                         self.failure_counter[n] += 1
-                    for n in nums:
-                        # 惩罚从0.3提高到0.5（乘以0.5=减半）
-                        if self.failure_counter[n] >= 2 and n in hot:
-                            hot[n] *= 0.5
-                else:
-                    for n in nums:
-                        self.failure_counter[n] = 0
+                score = hits / k
+                for n in nums:
+                    exp[n] += base
+                    obs[n] += score
+            shrink_k = 50.0
+            for n in set(list(hot.keys()) + list(exp.keys())):
+                e = exp.get(n, 0.0)
+                if e <= 0:
+                    continue
+                ratio = obs.get(n, 0.0) / e
+                w = e / (e + shrink_k)
+                mult = 1.0 + (ratio - 1.0) * w * 0.3
+                mult = max(0.80, min(1.25, mult))
+                hot[n] = hot[n] * mult if n in hot else 0.01 * mult
         t2 = sum(hot.values()) or 1
         return {k: v / t2 for k, v in hot.items()}

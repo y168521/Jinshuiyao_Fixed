@@ -17,6 +17,10 @@ from engines.group6_utils import (
 
 logger = logging.getLogger(__name__)
 
+# JS-20261211-02：额外加权（AI简报/知识库）与热号权重的量纲换算倍数。
+# 1 表示"最重的一条额外加权 = 平均热号权重"；2 表示允许它的影响力是平均号的两倍。
+EXTRA_HOT_MAX_RATIO = 2.0
+
 def weighted_sample_no_replacement(population, weights, k):
     """加权无重复抽样：从 population 中根据 weights 加权抽取 k 个不重复的元素
     
@@ -98,6 +102,20 @@ class FormatGen:
         self.cold_tunnel_enabled = cold_tunnel_enabled
         self.vote_mode = vote_mode
         self.extra_hot = extra_hot or {}
+        # JS-20261211-02：extra_hot 与 hot 量纲必须统一。
+        # hot 是归一化权重（sum≈1，典型值 0.01~0.05），而 AI 简报/知识库注入的
+        # extra_hot 用的是 0.5 这种"绝对数"——直接相加等于让 3 个号独占约 60% 权重，
+        # 「加权」变成「垄断」。这里把 extra_hot 等比缩放到「最重的一条 = 平均热号
+        # 权重的 EXTRA_HOT_MAX_RATIO 倍」，加权仍然可见，但不再压死其它号。
+        _extra = dict(self.extra_hot)
+        if _extra and self.hot:
+            _hv = [v for v in self.hot.values() if v and v > 0]
+            _mean_hot = (sum(_hv) / len(_hv)) if _hv else 0.0
+            _emax = max(_extra.values()) or 0.0
+            if _mean_hot > 0 and _emax > 0:
+                _scale = (EXTRA_HOT_MAX_RATIO * _mean_hot) / _emax
+                _extra = {k: v * _scale for k, v in _extra.items()}
+        self.extra_hot = _extra
         combined_keys = set(self.hot.keys()) | set(self.extra_hot.keys())
         self.final_hot = {k: self.hot.get(k, 0.01) + self.extra_hot.get(k, 0) for k in combined_keys}
         self.hot_window = hot_window

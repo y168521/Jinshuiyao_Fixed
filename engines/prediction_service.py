@@ -12,6 +12,7 @@
 """
 import logging
 import json
+import math
 import traceback
 from config import LOTTERY_RULES, EXCLUDED_LOTS
 from models.lottery_data import Data, suggest_fresh_threshold
@@ -321,9 +322,19 @@ class PredictionService:
                 st = self._play_recent_health(lot, t, 30)
                 if st:
                     ratio = st["avg"] / exp
-                    if ratio < 0.6:
-                        changes.append(f"{t}自动停用(近{st['n']}期命中{st['avg']:.2f}/随机期望{exp:.2f}, 仅{ratio*100:.0f}%)")
+                    # JS-20261211-02：停用/加注都必须先排除"小样本噪声"。
+                    # 5 期样本的平均命中本身就有 ±2σ 的波动，旧写法 ratio<0.6 就停用，
+                    # 等于让运气决定功能开关（实测 3D 单注 5 期平均 0.4 就触发停用，
+                    # 而随机期望 0.9、z 只有 −1.2，完全不显著）。改为要求 z<−2 才停用。
+                    _n = max(1, st.get("n", 0))
+                    _se = math.sqrt(max(1e-9, exp / _n))
+                    _z = (st["avg"] - exp) / _se if _se else 0.0
+                    if ratio < 0.6 and _z < -2.0:
+                        changes.append(f"{t}自动停用(近{_n}期命中{st['avg']:.2f}/随机期望{exp:.2f}, "
+                                       f"仅{ratio*100:.0f}%, z={_z:.1f} 显著偏低)")
                         continue
+                    if ratio < 0.6:
+                        changes.append(f"{t}命中率{ratio*100:.0f}%但样本仅{_n}期(z={_z:.1f} 不显著)→不停用")
                     if ratio > 1.4:
                         from utils.bet_evidence import can_double
                         high = st.get("high", 0)
@@ -624,16 +635,28 @@ class PredictionService:
             # ===== 智能大脑: 置信度 + 策略权重（学习成果反哺预测） =====
             if self.brain is not None:
                 try:
-                    brain_confidence = self.brain.assess_confidence(lot, hot_weights=hot, final_hot=hot)
+                    brain_confidence = self.brain.assess_confidence(lot, hot_weights=hot, final_hot=hot, period=per)
                     conf_pct = brain_confidence * 100
                     # JS-20261203-20：别叫"置信度"——它是趋势/稳定/一致三者的内部打分，
                     # 不是中奖概率。显示成 80.0% 会让人以为"八成能中"，直接违背诚实铁律。
                     self.log(f"🧠 {lot} 策略一致性: {conf_pct:.0f}/100（非中奖概率，只是内部信号自洽程度）")
                     # 低置信度 → 热号权重收敛（保守，防过度追热）
+                    # JS-20261211-02：两道修正——
+                    # ①旧写法 `int(hot[k]*0.8)` 会把 0.02 这类真实权重截成 0、再
+                    #   max(1,0) 抬成 1，等于把热号分布整体抹平成均匀，日志却写
+                    #   "收敛至80%"，属名不副实；改为浮点相乘，不截断。
+                    # ②这个分数从未与结果对过账（实测 100 条 confidence_history 的
+                    #   actual_hits 全是 None），拿未校准的分数改出号就是拿噪声改出号。
+                    #   现改为先查校准：没通过校准（样本不足/无区分度）一律不动热号。
                     if brain_confidence < 0.5 and isinstance(hot, dict) and hot:
-                        for k in hot:
-                            hot[k] = max(1, int(hot[k] * 0.8))
-                        self.log(f"🧠 {lot} 低置信度: 热号权重收敛至80% (保守)")
+                        _allowed, _cal = self.brain.confidence_damping_allowed(lot)
+                        if _allowed:
+                            for k in hot:
+                                hot[k] = hot[k] * 0.8
+                            self.log(f"🧠 {lot} 低置信度: 热号权重收敛至80% (保守, 校准已通过)")
+                        else:
+                            self.log(f"🧠 {lot} 置信度{conf_pct:.0f}/100偏低，但校准未通过"
+                                     f"（{_cal.get('verdict')}）→ 不改动热号")
                     # 置信度记录落盘（学习成果持久化，重启不丢）
                     try:
                         self.brain._save_state()

@@ -110,6 +110,17 @@ def _split_zone_digits(nums_str, lot):
 # 主区应有的号码个数（用于把调用方传来的"全量开奖号"收敛回主区）
 _MAIN_ZONE_SIZE = {"双色球": 6, "大乐透": 5, "七乐彩": 7}
 
+# 各彩种主区号码范围与每期选出个数（学习/校准共用的单一真源）
+# JS-20261211-02：这三个字典原来在 get_digit_adjustments / _update_digit_bias 里各写
+# 一遍，改一处漏一处就会让"写侧"和"读侧"用不同的尺子；统一到这里。
+_LOT_RANGES = {
+    "福彩3D": (0, 9), "排列三": (0, 9), "七星彩": (0, 9),
+    "七乐彩": (1, 30), "快乐8": (1, 80), "双色球": (1, 33), "大乐透": (1, 35),
+}
+_LOT_PICK_SIZES = {"福彩3D": 3, "排列三": 3, "双色球": 6, "大乐透": 5,
+                   "七乐彩": 7, "快乐8": 20, "七星彩": 7}
+
+
 
 def main_zone_digits(lot, raw):
     """一期开奖号码在「主区口径」下的数字列表（学习用，单一真源）。
@@ -253,7 +264,7 @@ class SmartBrain:
     # 能力1: 置信度评分
     # ================================================================
 
-    def assess_confidence(self, lot, hot_weights=None, final_hot=None):
+    def assess_confidence(self, lot, hot_weights=None, final_hot=None, period=None):
         """评估当前预测的置信度
 
         决策前先自愈，确保基于最新历史而非陈旧内存副本。
@@ -283,8 +294,11 @@ class SmartBrain:
         confidence = max(0.0, min(1.0, confidence))
 
         # 记录
+        # JS-20261211-02：带上期号，否则复盘时无法把「这一期给的分」和「这一期的
+        # 真实命中」对上（原记录只有分数、actual_hits 永远是 None，等于从未对账）。
         self.state["confidence_history"].append({
             "lot": lot,
+            "period": "" if period is None else str(period),
             "confidence": round(confidence, 3),
             "trend": round(trend_score, 3),
             "stability": round(stability_score, 3),
@@ -511,13 +525,7 @@ class SmartBrain:
         lot_reviews = [p for p in self.history if p.get('lot') == lot]
 
         # 确定号码范围
-        ranges = {
-            "福彩3D": (0, 9), "排列三": (0, 9),
-            "七乐彩": (1, 30), "七星彩": (0, 9),
-            "快乐8": (1, 80), "双色球": (1, 33),
-            "大乐透": (1, 35),
-        }
-        rmin, rmax = ranges.get(lot, (1, 35))
+        rmin, rmax = _LOT_RANGES.get(lot, (1, 35))
         all_digits = list(range(rmin, rmax + 1))
 
         # 优先复用复盘学到的精确偏差（基于真实开奖号，跨实例可见且最准）
@@ -595,8 +603,7 @@ class SmartBrain:
             # JS-20261203-17：单号被开出的真实概率 = 每期选出的号数 / 号码池大小。
             # 原来写死 3（或 3/池），对 3D 是 0.25（实际 3/10=0.3）、对双色球是 3/33
             # （实际 6/33），基准偏低 → bias 系统性偏高（实测 3D 全部 10 个号都 >1.0）。
-            pick_sizes = {"福彩3D": 3, "排列三": 3, "双色球": 6, "大乐透": 5,
-                          "七乐彩": 7, "快乐8": 20, "七星彩": 7}
+            pick_sizes = _LOT_PICK_SIZES
             expected_rate = _expected_hit_rate(
                 lot, rmax - rmin + 1, pick_sizes.get(lot, 3))
             if expected_rate == 0:
@@ -779,6 +786,12 @@ class SmartBrain:
             # 更新号码偏差
             self._update_digit_bias(lot, predictions, actual_nums)
 
+            # JS-20261211-02：把这一期给出的「置信度」与真实结果回填对上账，
+            # 否则置信度永远自我循环、无法证明高分对应高命中。
+            _filled = self._backfill_confidence(lot, predictions, actual_nums)
+            if _filled:
+                logger.info("[%s] 置信度回填 %d 条（用于校准）", lot, _filled)
+
             # 关键修复：学习后立即刷新内存历史，使同一实例的后续决策即时用上新数据
             self.refresh_history()
 
@@ -795,6 +808,97 @@ class SmartBrain:
             self._save_state()
             logger.info("智能大脑学习状态已保存 (累计%d次复盘)", self.state["total_reviews"])
 
+    def _backfill_confidence(self, lot, predictions, actual_nums):
+        """把本期的置信度记录回填真实命中（学习闭环的最后一段）。
+
+        JS-20261211-02：置信度此前只会被写进 state、从不回填结果——实测 100 条记录
+        里 actual_hits 全为 None，等于"自己打分自己信"，无法证明高分对应高命中。
+        这里按「同彩种 + 同期号 + 尚未回填」精确回填；老记录没有期号时，只回填
+        最近 len(predictions) 条（保守：宁可少填，不填错）。
+        """
+        if not predictions:
+            return 0
+        hist = self.state.get("confidence_history") or []
+        if not hist:
+            return 0
+        rmin, rmax = _LOT_RANGES.get(lot, (1, 35))
+        pool = max(1, rmax - rmin + 1)
+        size = _MAIN_ZONE_SIZE.get(lot) or len(_main_zone_list(lot, actual_nums)) or 1
+        hits_vals = [float(p.get("hits", 0) or 0) for p in predictions]
+        mean_hits = sum(hits_vals) / len(hits_vals)
+        period = str(predictions[0].get("period", "") or "")
+        filled = 0
+        for rec in reversed(hist):
+            if filled >= len(predictions):
+                break
+            if rec.get("lot") != lot or rec.get("actual_hits") is not None:
+                continue
+            rec_period = str(rec.get("period", "") or "")
+            if period and rec_period and rec_period != period:
+                continue
+            rec["actual_hits"] = round(mean_hits, 3)
+            rec["hit_rate"] = round(mean_hits / max(1, size), 4)
+            rec["baseline_rate"] = round(min(1.0, size / pool), 4)
+            filled += 1
+        return filled
+
+    def confidence_calibration(self, lot=None):
+        """置信度校准：高分到底有没有对应高命中？没证据就不许拿它改出号。
+
+        返回 dict：
+          n       已回填样本数
+          r       置信度与命中率的相关系数（样本不足/无波动时为 None）
+          gap     高分组平均命中率 − 低分组平均命中率（比 r 更直白）
+          usable  是否「有区分度且统计显著」——只有 True 才允许拿它调热号
+          verdict 一句人话结论
+        """
+        self._ensure_fresh()
+        pairs = []
+        for c in (self.state.get("confidence_history") or []):
+            if lot and c.get("lot") != lot:
+                continue
+            conf = c.get("confidence")
+            rate = c.get("hit_rate")
+            if conf is None or rate is None:
+                continue
+            pairs.append((float(conf), float(rate)))
+        n = len(pairs)
+        if n < 30:
+            return {"n": n, "r": None, "gap": None, "usable": False,
+                    "verdict": "样本不足（%d/30），置信度暂不可用于调号" % n}
+        xs = [p[0] for p in pairs]
+        ys = [p[1] for p in pairs]
+        mx = sum(xs) / n
+        my = sum(ys) / n
+        cov = sum((x - mx) * (y - my) for x, y in pairs)
+        vx = math.sqrt(sum((x - mx) ** 2 for x in xs))
+        vy = math.sqrt(sum((y - my) ** 2 for y in ys))
+        r = cov / (vx * vy) if vx > 1e-12 and vy > 1e-12 else 0.0
+        if abs(r) >= 1.0:
+            t = float("inf")
+        else:
+            t = r * math.sqrt((n - 2) / max(1e-12, 1 - r * r))
+        order = sorted(pairs, key=lambda p: p[0])
+        half = max(1, n // 2)
+        low = sum(p[1] for p in order[:half]) / half
+        high = sum(p[1] for p in order[-half:]) / half
+        gap = high - low
+        usable = bool(r > 0 and t > 2.0 and gap > 0)
+        if usable:
+            verdict = ("有区分度（r=%+.2f, t=%.1f, 高分组命中率高 %.1f 个百分点），可用于调号"
+                       % (r, t, gap * 100))
+        elif r > 0:
+            verdict = "方向对但不显著（r=%+.2f, t=%.1f），置信度不能用来改出号" % (r, t)
+        else:
+            verdict = "无区分度（r=%+.2f），置信度不能用来改出号" % r
+        return {"n": n, "r": round(r, 3), "t": round(t, 2), "gap": round(gap, 4),
+                "usable": usable, "verdict": verdict}
+
+    def confidence_damping_allowed(self, lot):
+        """低置信度是否允许收敛热号：没通过校准就不许（拿噪声改出号 = 有害）。"""
+        cal = self.confidence_calibration(lot)
+        return bool(cal.get("usable")), cal
+
     def _update_digit_bias(self, lot, predictions, actual_nums):
         """更新号码偏差"""
         if not actual_nums:
@@ -805,16 +909,7 @@ class SmartBrain:
         pred_hit_digits = defaultdict(int)
 
         # 只统计落在彩种合法号码范围内的号，杜绝 612 这种越界脏 key
-        rmin, rmax = 0, 9
-        for lot_key, (lo, hi) in {
-            "福彩3D": (0, 9), "排列三": (0, 9),
-            "七乐彩": (1, 30), "七星彩": (0, 9),
-            "快乐8": (1, 80), "双色球": (1, 33),
-            "大乐透": (1, 35),
-        }.items():
-            if lot == lot_key:
-                rmin, rmax = lo, hi
-                break
+        rmin, rmax = _LOT_RANGES.get(lot, (0, 9))
 
         for p in predictions:
             nums_str = p.get('nums', '')
@@ -841,16 +936,7 @@ class SmartBrain:
             lot_stat[str(d)] = [_total_pred, _total_hit]
 
             # 期望中奖率
-            rmin, rmax = 0, 9
-            for lot_key, (rmin_k, rmax_k) in {
-                "福彩3D": (0, 9), "排列三": (0, 9),
-                "七乐彩": (1, 30), "七星彩": (0, 9),
-                "快乐8": (1, 80), "双色球": (1, 33),
-                "大乐透": (1, 35),
-            }.items():
-                if lot == lot_key:
-                    rmin, rmax = rmin_k, rmax_k
-                    break
+            rmin, rmax = _LOT_RANGES.get(lot, (0, 9))
 
             pool_size = rmax - rmin + 1
             pick_size = len(actual_nums) if actual_nums else 3
