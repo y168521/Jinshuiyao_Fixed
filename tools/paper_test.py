@@ -178,7 +178,10 @@ def review(path=LEDGER):
         if k in revs:
             continue
         res = Data.result(p["lot"], p["period"])
-        if not res:
+        # JS-20261213-01：Data.result 找不到期号时返回 (None, None)，元组为真；
+        # 旧写法 `if not res` 拦不住，会把"未开奖"当成 0 命中回填，
+        # 之后真实开奖因 key 已存在被永久跳过（2026-12-13 实测双色球 2026143 中招）。
+        if not res or not res[0]:
             continue
         actual, _dt = res
         prize = 0.0

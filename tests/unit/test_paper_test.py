@@ -43,6 +43,28 @@ def test_review_fills_real_draw_and_is_idempotent(tmp_path, monkeypatch):
     assert r["wins"] == 1 and r["hits"] == 6
 
 
+def test_review_skips_not_drawn_period(tmp_path, monkeypatch):
+    """未开奖不得写回填：Data.result 找不到期号返回 (None, None)，必须跳过。"""
+    ledger = str(tmp_path / "ledger.jsonl")
+    pt.append_event({"type": "pick", "key": "双色球|143|A_3单注",
+                     "lot": "双色球", "period": 143, "strategy": "A_3单注",
+                     "tickets": ["01,02,03,04,05,06+07"], "cost": 2.0}, ledger)
+    monkeypatch.setattr(pt.Data, "result", staticmethod(lambda lot, per: (None, None)))
+    assert pt.review(ledger) == 0
+    assert pt.latest_reviews(pt.load_events(ledger)) == {}, "未开奖不许写回填记录"
+
+
+def test_review_skips_empty_actual(tmp_path, monkeypatch):
+    """结果为空白字符串同样不算开奖，不许写 0 命中回填。"""
+    ledger = str(tmp_path / "ledger.jsonl")
+    pt.append_event({"type": "pick", "key": "大乐透|142|A_3单注",
+                     "lot": "大乐透", "period": 142, "strategy": "A_3单注",
+                     "tickets": ["01,02,03,04,05+01,02"], "cost": 2.0}, ledger)
+    monkeypatch.setattr(pt.Data, "result", staticmethod(lambda lot, per: ("", "")))
+    assert pt.review(ledger) == 0
+    assert pt.latest_reviews(pt.load_events(ledger)) == {}
+
+
 def test_report_only_counts_reviewed(tmp_path):
     ledger = str(tmp_path / "ledger.jsonl")
     pt.append_event({"type": "pick", "key": "双色球|1|A", "lot": "双色球",

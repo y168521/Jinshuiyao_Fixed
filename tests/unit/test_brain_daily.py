@@ -106,7 +106,7 @@ class TestBrainDaily(unittest.TestCase):
             self.assertIn("大脑日报", txt)
             self.assertIn("福彩3D", txt)
             self.assertIn("胆拖", txt)
-            self.assertIn("已停用", txt)  # 胆拖全禁结论
+            self.assertIn("不自动停用", txt)  # 胆拖只给标签，不宣称已停用（JS-20261213-01）
             self.assertIn("维持", txt)    # 正常玩法维持
         finally:
             brain_daily._PRED_FILE = os.path.join("金水谣数据", "predictions.json")
