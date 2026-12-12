@@ -14,7 +14,10 @@
 均为只读分析端点（纯计算，不执行文件/不越权），对局域网开放。
 """
 from ..utils import log
-from .fund import _parse_codes, _parse_params, _to_float, _to_int, get_fund_domain
+from .fund import (
+    _is_dry_run, _parse_codes, _parse_params, _send_dry_run, _to_float, _to_int,
+    get_fund_domain,
+)
 
 # ─── 域实例单例（惰性初始化，跨请求复用 _data_cache）───
 # 基金域单例统一由 fund.py 持有（债务-201 合一）；股票域本模块持有。
@@ -154,18 +157,31 @@ def _run_fund_compare(handler, params):
 
 def handle_fund_backtest(handler, parsed):
     """GET/POST /api/fund-backtest — 基金回测（买入持有/均线择时/定投）"""
-    _run_fund_backtest(handler, _parse_params(handler, parsed))
+    params = _parse_params(handler, parsed)
+    if _is_dry_run(params):
+        _send_dry_run(handler, endpoint="/api/fund-backtest",
+                      strategy=params.get("strategy", "买入持有"))
+        return
+    _run_fund_backtest(handler, params)
 
 
 def handle_fund_compare(handler, parsed):
     """GET/POST /api/fund-compare — 基金横向对比视图"""
-    _run_fund_compare(handler, _parse_params(handler, parsed))
+    params = _parse_params(handler, parsed)
+    if _is_dry_run(params):
+        _send_dry_run(handler, endpoint="/api/fund-compare")
+        return
+    _run_fund_compare(handler, params)
 
 
 def handle_backtest(handler, parsed):
     """GET/POST /api/backtest — 统一股基回测（type=fund|stock，默认 fund）"""
     params = _parse_params(handler, parsed)
     btype = str(params.get("type") or "fund").lower()
+    if _is_dry_run(params):
+        _send_dry_run(handler, endpoint="/api/backtest", type=btype,
+                      strategy=params.get("strategy", "买入持有"))
+        return
     if btype == "stock":
         _run_stock_backtest(handler, params)
     else:

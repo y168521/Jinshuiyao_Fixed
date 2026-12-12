@@ -163,6 +163,36 @@ def collect_commits(days=7):
     return out
 
 
+def _day_has_trail(day):
+    """三件套里是否有「这一天的登记」（支持 2026-12-13 / 2026/12/13 / 12月13日 / 20261213）。
+
+    JS-20261213-05：本审计是**事后**兜底，粒度应到"天"，不是"同一次提交"。
+    实测 4 条"缺口"全是同一天把工作拆成两次提交（代码一次、回放报告/配置一次），
+    当天明明有 JS 登记。原判据要求"同提交里必须碰留痕文件"，于是天天喊狼来了，
+    真正的"改了代码却整天没留痕"反而被 4 条噪音淹没。
+    现在：同提交有留痕 → 覆盖；同提交没有但当天有登记 → 也覆盖；
+    当天完全没登记 → 仍然报缺口（这才是要抓的）。
+    """
+    try:
+        y, m, d = (int(x) for x in day.split("-"))
+    except Exception:
+        return False
+    variants = ("%04d-%02d-%02d" % (y, m, d), "%d/%d/%d" % (y, m, d),
+                "%d月%d日" % (m, d), "%04d%02d%02d" % (y, m, d))
+    for rel in TRAIL_PATHS.values():
+        full = os.path.join(PROJECT_ROOT, rel)
+        if not os.path.isfile(full):
+            continue
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except OSError:
+            continue
+        if any(v in content for v in variants):
+            return True
+    return False
+
+
 def find_gaps(days=7):
     """返回缺留痕的提交列表。"""
     gaps = []
@@ -172,6 +202,8 @@ def find_gaps(days=7):
         touches_src = any(_needs_trail(f) for f in files)
         touches_trail = any(_is_trail(f) for f in files)
         if touches_src and not touches_trail:
+            if _day_has_trail((date or "")[:10]):
+                continue  # 当天有登记即算覆盖（同日拆多次提交是常态）
             src_files = [f for f in files if _needs_trail(f)]
             gaps.append({
                 "sha": sha[:8],

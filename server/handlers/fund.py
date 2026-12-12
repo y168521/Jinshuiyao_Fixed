@@ -80,6 +80,28 @@ def _to_int(val, default):
         return default
 
 
+def _is_dry_run(params):
+    """是否为"只验路由/参数、不拉数据"的存活探测。
+
+    背景（JS-20261213-07）：健康探针此前直接请求 `/api/backtest?type=fund`，
+    冷缓存会现场抓 15 只基金的净值/信息/持仓，正常网络也要十几秒，
+    探针 15s 超时 → 每天报"疑似挂起"，其实是探针把重活当成了心跳。
+    存活探测必须便宜：`dry_run=1` 只校验参数并回 200，不碰网络、不写缓存。
+    """
+    val = params.get("dry_run", "")
+    if isinstance(val, (list, tuple)):
+        val = val[0] if val else ""
+    return str(val).lower() in ("1", "true", "yes")
+
+
+def _send_dry_run(handler, **info):
+    """统一的 dry_run 响应：明确标注没做真实计算，避免被当成"回测成功"。"""
+    payload = {"ok": True, "dry_run": True,
+               "note": "存活探测：未拉取数据、未执行回测"}
+    payload.update(info)
+    handler._send_json(payload, 200)
+
+
 def _parse_codes(val):
     if val is None:
         return None
@@ -93,6 +115,10 @@ def _parse_codes(val):
 def handle_backtest(handler, parsed):
     """GET/POST /api/fund/backtest — 基金回测（买入持有/均线择时/定投/网格定投等）"""
     params = _parse_params(handler, parsed)
+    if _is_dry_run(params):
+        _send_dry_run(handler, endpoint="/api/fund/backtest",
+                      strategy=params.get("strategy", "买入持有"))
+        return
     domain = get_fund_domain()
     if domain is None:
         handler._send_json({"ok": False, "error": "基金子系统不可用"}, 503)
@@ -180,6 +206,9 @@ def handle_backtest(handler, parsed):
 def handle_compare(handler, parsed):
     """GET/POST /api/fund/compare — 基金横向对比"""
     params = _parse_params(handler, parsed)
+    if _is_dry_run(params):
+        _send_dry_run(handler, endpoint="/api/fund/compare")
+        return
     domain = get_fund_domain()
     if domain is None:
         handler._send_json({"ok": False, "error": "基金子系统不可用"}, 503)

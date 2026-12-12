@@ -8,6 +8,8 @@ import json
 import logging
 import re
 from utils.safe_json import safe_load_json, safe_write_json
+# akshare 内部不传 HTTP timeout，断网会永久挂起（JS-20261213-07）；统一走硬超时包装
+from utils.bounded_call import call as bounded_call
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
@@ -171,17 +173,18 @@ class StockFetcher:
         """通过 akshare 获取数据（东财源；仅指数或 akshare 可用时）"""
         if not self._has_akshare or self._ak is None:
             return None
+        # akshare 内部不传 HTTP timeout，断网会永久挂起（JS-20261213-07）
+        label = "akshare.stock:%s" % symbol
         try:
             # 指数数据
             if symbol in ["sh000001", "sz399001", "sh000300"]:
-                df = self._ak.stock_zh_index_daily(symbol=symbol)
+                df = bounded_call(self._ak.stock_zh_index_daily, symbol=symbol, label=label)
             else:
                 # 个股数据
                 code = symbol.replace("sh", "").replace("sz", "").replace("bj", "")
-                df = self._ak.stock_zh_a_hist(symbol=code, period=period,
-                                               start_date=start or "",
-                                               end_date=end or "",
-                                               adjust="qfq")
+                df = bounded_call(self._ak.stock_zh_a_hist, symbol=code, period=period,
+                                  start_date=start or "", end_date=end or "",
+                                  adjust="qfq", label=label)
 
             if df is not None and not df.empty:
                 df = self._standardize_columns(df)

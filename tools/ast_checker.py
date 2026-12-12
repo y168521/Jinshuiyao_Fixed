@@ -71,13 +71,40 @@ TIANSHU_KEYWORDS = [
     "天枢", "guide_server", "GuideServer",
 ]
 
-# ─── 硬编码密钥/路径模式 ───
+# ─── AST-006：硬编码密钥（P0）/ 硬编码本机路径（P1）───
+# 分级理由（JS-20261213-08）：把"解释器候选路径回退表"和"API Key 明文"同判 P0，
+# 结果是 P0 长期恒为 3，真出现密钥泄漏也会被当成"又是那三条老路径"无视——
+# 假 P0 比不检查更糟。密钥泄漏是安全事故（P0）；写死用户目录是换机失效风险（P1，
+# 且候选路径表往往是刻意的兜底，需要人工看一眼而不是一律拦死）。
 HARDCODED_SECRET_PATTERNS = [
     re.compile(r'(?:api_key|secret|token|password|passwd)\s*=\s*["\'][^"\']+["\']', re.I),
     re.compile(r'sk-[a-f0-9]{20,}', re.I),  # DeepSeek key pattern
+]
+
+HARDCODED_PATH_PATTERNS = [
     re.compile(r'C:\\Users\\[^\\]+\\'),       # 硬编码用户路径
     re.compile(r'/home/[a-z]+/'),              # Linux 硬编码路径
 ]
+
+# 分级文案（单一真源：判据与文案放在一起，避免未来改分级时只改一半）
+HARDCODED_MESSAGES = {
+    "P0": "硬编码密钥 — 应存入 ~/.jinshuiyao-secrets/，绝不能进仓库",
+    "P1": "硬编码本机路径 — 换机/换用户会失效，建议走 paths.json；"
+          "若确为兜底候选表请保留注释说明",
+}
+
+
+def classify_hardcoded_string(value: str):
+    """判断一个字符串常量属于哪种问题：密钥 P0 / 本机路径 P1 / 无 None。
+
+    顺序很重要：密钥判定必须排在路径之前。旧实现先命中路径就 break，
+    同一字符串既像密钥又含用户目录时会被降级成路径问题而漏报。
+    """
+    if any(p.search(value) for p in HARDCODED_SECRET_PATTERNS):
+        return "P0"
+    if any(p.search(value) for p in HARDCODED_PATH_PATTERNS):
+        return "P1"
+    return None
 
 # ─── 非线程安全容器 ───
 # 只读常量（__all__, 规则表, 映射表等）不报 P0，仅可变的共享状态才报
@@ -146,6 +173,7 @@ class ASTChecker(ast.NodeVisitor):
         self.imports: List[Tuple[str, int]] = []  # (module_name, line)
         self._func_depth = 0
         self._class_depth = 0
+        self._tree = None  # 由 scan_all 注入，供 AST-005 做锁内写入分析
 
     # ─── 规则 AST-001: 天枢残留引用 ───
     def _check_tianshu(self, node, text_attr):
@@ -245,6 +273,112 @@ class ASTChecker(ast.NodeVisitor):
         self.visit_FunctionDef(node)  # 同样规则
 
     # ─── 规则 AST-005: 线程安全隐患 ───
+    @staticmethod
+    def _looks_like_lock(node):
+        """with 语句的上下文表达式是否像锁（lock / acquire）。"""
+        try:
+            txt = " ".join(ast.unparse(it.context_expr) for it in node.items)
+        except Exception:
+            return False
+        return "lock" in txt.lower() or "acquire" in txt.lower()
+
+    def _global_writes(self, name):
+        """收集函数内对全局 name 的写入点：[(行号, 是否处于锁内)]。
+
+        只统计"会改内容"的写法：`X[...] =`、`X.update/pop/clear/...`、
+        `X = ...` 重新绑定。模块级声明本身不算（导入期单线程，且必然存在）。
+        """
+        hits = []
+        tree = getattr(self, "_tree", None)
+        if tree is None:
+            return hits
+
+        outer = self
+
+        class _W(ast.NodeVisitor):
+            def __init__(self):
+                self.func = 0
+                self.locks = 0
+
+            def _mark(self, lineno):
+                if self.func > 0:
+                    hits.append((lineno, self.locks > 0))
+
+            def visit_FunctionDef(self, node):
+                self.func += 1
+                self.generic_visit(node)
+                self.func -= 1
+
+            visit_AsyncFunctionDef = visit_FunctionDef
+
+            def visit_With(self, node):
+                is_lock = outer._looks_like_lock(node)
+                if is_lock:
+                    self.locks += 1
+                for child in node.body:      # 上下文表达式本身不遍历
+                    self.visit(child)
+                if is_lock:
+                    self.locks -= 1
+
+            visit_AsyncWith = visit_With
+
+            def _target(self, t, lineno):
+                if isinstance(t, ast.Name) and t.id == name:
+                    self._mark(lineno)
+                elif isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) \
+                        and t.value.id == name:
+                    self._mark(lineno)
+
+            def visit_Assign(self, node):
+                for t in node.targets:
+                    self._target(t, node.lineno)
+                self.generic_visit(node)
+
+            def visit_AnnAssign(self, node):
+                if node.value is not None:
+                    self._target(node.target, node.lineno)
+                self.generic_visit(node)
+
+            def visit_AugAssign(self, node):
+                self._target(node.target, node.lineno)
+                self.generic_visit(node)
+
+            def visit_Call(self, node):
+                f = node.func
+                if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) \
+                        and f.value.id == name \
+                        and f.attr in ("update", "pop", "popitem", "setdefault",
+                                       "clear", "__setitem__", "__delitem__"):
+                    self._mark(node.lineno)
+                self.generic_visit(node)
+        try:
+            _W().visit(tree)
+        except Exception:
+            return hits
+        return hits
+
+    def _state_lock_verdict(self, name):
+        """判断全局可变状态有没有真的加锁。
+
+        JS-20261213-04：旧规则只看"声明行"，谁声明谁 P0 —— 于是
+        `registry._registered_domains`、`engines._ENGINE_CACHE` 这些**已经全程
+        with 锁**的模块永远 P0，P0 变成背景噪音，真问题反而被淹没。
+        现在改成看真实写入点：
+          · 模块里没有任何锁原语 → P0（无法证明安全）
+          · 有锁且所有写入都在 with 内 → 不报
+          · 有锁但仍有裸写入 → P1（列出未加锁行号）
+        返回 (verdict, 未加锁行号列表)。
+        """
+        has_lock = bool(re.search(r"threading\.(?:R?Lock|BoundedSemaphore)\s*\(",
+                                  self.source)
+                        or re.search(r"\bwith\s+[A-Za-z_][\w\.]*[Ll]ock\b", self.source))
+        if not has_lock:
+            return "no_lock", []
+        unguarded = [ln for ln, guarded in self._global_writes(name) if not guarded]
+        if unguarded:
+            return "unguarded", unguarded
+        return "locked", []
+
     def visit_Assign(self, node):
         # 检查全局赋值非线程安全容器
         if self._func_depth == 0 and self._class_depth == 0:
@@ -255,13 +389,25 @@ class ASTChecker(ast.NodeVisitor):
                     value_type = self._get_container_type(node.value)
                     if value_type in NON_THREADSAFE_TYPES:
                         if name in MUTABLE_STATE_NAMES:
-                            # 真正的可变共享状态 → P0
-                            self.issues.append(Issue(
-                                self.filepath, node.lineno, 0,
-                                "P0", "AST-005",
-                                f"全局可变 {value_type} {name} — 多线程共享须加锁保护",
-                                self._snippet(node.lineno),
-                            ))
+                            verdict, bad_lines = self._state_lock_verdict(name)
+                            if verdict == "no_lock":
+                                self.issues.append(Issue(
+                                    self.filepath, node.lineno, 0,
+                                    "P0", "AST-005",
+                                    f"全局可变 {value_type} {name} — 多线程共享须加锁保护",
+                                    self._snippet(node.lineno),
+                                ))
+                            elif verdict == "unguarded" and not self.quick:
+                                self.issues.append(Issue(
+                                    self.filepath, node.lineno, 0,
+                                    "P1", "AST-005",
+                                    f"全局可变 {value_type} {name} 有未加锁写入（行 "
+                                    + ",".join(str(x) for x in bad_lines[:8])
+                                    + "）— 多线程下可能损坏",
+                                    self._snippet(node.lineno),
+                                ))
+                            # verdict == "locked"：模块已全程 with 锁保护，不再报
+
                         elif name in READONLY_CONST_NAMES or name.isupper() or name.startswith("__"):
                             # 只读常量 → P2 建议（不影响功能）
                             if not self.quick:
@@ -282,21 +428,18 @@ class ASTChecker(ast.NodeVisitor):
                                 ))
         self.generic_visit(node)
 
-    # ─── 规则 AST-006: 硬编码密钥/路径 ───
+    # ─── 规则 AST-006: 硬编码密钥（P0）/ 硬编码本机路径（P1）───
     def visit_Constant(self, node):
         if not isinstance(node.value, str):
             return
         if self.quick:
             return
-        for pattern in HARDCODED_SECRET_PATTERNS:
-            if pattern.search(node.value):
-                self.issues.append(Issue(
-                    self.filepath, node.lineno, node.col_offset if hasattr(node, 'col_offset') else 0,
-                    "P0", "AST-006",
-                    f"硬编码密钥或路径 — 应存入 ~/.jinshuiyao-secrets/ 或 paths.json",
-                    node.value[:60],
-                ))
-                break
+        severity = classify_hardcoded_string(node.value)
+        if severity:
+            self.issues.append(Issue(
+                self.filepath, node.lineno, node.col_offset if hasattr(node, 'col_offset') else 0,
+                severity, "AST-006", HARDCODED_MESSAGES[severity], node.value[:60],
+            ))
         self.generic_visit(node)
 
     # ─── 规则 AST-007: set/dict 切片越界 ───
@@ -442,6 +585,7 @@ def scan_all(quick: bool = False) -> List[Issue]:
             continue
 
         checker = ASTChecker(filepath, source, quick)
+        checker._tree = tree  # 供 AST-005 判断"写入点是否在锁内"
         checker.visit(tree)
         all_issues.extend(checker.issues)
 

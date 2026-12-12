@@ -23,6 +23,8 @@ from domains.fund.fund_cache import (
 from domains.fund.fund_standardize import (
     standardize_fund_list, standardize_nav, standardize_rank, standardize_holdings,
 )
+# akshare 内部不传 HTTP timeout，断网会永久挂起（JS-20261213-07）；统一走硬超时包装
+from utils.bounded_call import call as bounded_call
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +401,7 @@ class FundFetcher:
         """从 akshare 获取基金列表"""
         try:
             # akshare 基金开放式列表
-            df = self._ak.fund_name_em()
+            df = bounded_call(self._ak.fund_name_em, label="akshare.fund_name_em")
             if df is not None and not df.empty:
                 if category and "基金类型" in df.columns:
                     df = df[df["基金类型"].str.contains(category, na=False)]
@@ -411,10 +413,9 @@ class FundFetcher:
     def _fetch_nav_from_akshare(self, fund_code, start, end):
         """从 akshare 获取基金净值"""
         try:
-            df = self._ak.fund_open_fund_info_em(
-                symbol=fund_code,
-                indicator="单位净值走势"
-            )
+            df = bounded_call(self._ak.fund_open_fund_info_em, symbol=fund_code,
+                              indicator="单位净值走势",
+                              label="akshare.fund_nav:%s" % fund_code)
             return df
         except Exception as e:
             logger.debug("akshare fund_open_fund_info_em 失败 %s: %s", fund_code, e)
@@ -424,7 +425,9 @@ class FundFetcher:
         """从 akshare 获取基金基本信息"""
         try:
             # 尝试从基金列表中查找
-            df = self._ak.fund_name_em()
+            df = bounded_call(self._ak.fund_name_em, label="akshare.fund_name_em(信息)")
+            if df is None or df.empty:
+                return None
             match = df[df["基金代码"] == fund_code]
             if not match.empty:
                 row = match.iloc[0]
@@ -446,7 +449,9 @@ class FundFetcher:
         """从 akshare 获取基金排名"""
         try:
             # 使用基金排行接口
-            df = self._ak.fund_open_fund_rank_em(symbol=category or "全部")
+            df = bounded_call(self._ak.fund_open_fund_rank_em,
+                              symbol=category or "全部",
+                              label="akshare.fund_rank")
             return df
         except Exception as e:
             logger.debug("akshare 基金排行失败: %s", e)
@@ -455,7 +460,9 @@ class FundFetcher:
     def _fetch_holdings_from_akshare(self, fund_code):
         """从 akshare 获取基金持仓"""
         try:
-            df = self._ak.fund_portfolio_hold_em(symbol=fund_code, date="2024")
+            df = bounded_call(self._ak.fund_portfolio_hold_em,
+                              symbol=fund_code, date="2024",
+                              label="akshare.fund_holdings:%s" % fund_code)
             return df
         except Exception as e:
             logger.debug("akshare 基金持仓失败 %s: %s", fund_code, e)

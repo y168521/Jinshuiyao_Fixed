@@ -50,12 +50,13 @@ class TestDailyVerdictSignificance(unittest.TestCase):
         self.assertIn("良好", eff)
         self.assertIn("加注", verdict)
 
-    def test_bad_play_still_disabled(self):
-        """ratio 明显偏低的玩法仍照旧判停用，不能被闸门改动。"""
+    def test_bad_play_flagged_for_review(self):
+        """ratio 明显偏低的玩法必须点名提示，但不得宣称"已停用"（生成侧不删玩法）。"""
         st = {"n": 30, "avg": 0.2, "exp": 0.9, "ratio": 0.2 / 0.9,
               "_values": [0] * 24 + [1] * 6}
         eff, verdict = brain_daily.verdict_for_play(st, "单注", num_tests=20)
-        self.assertIn("停用", verdict)
+        self.assertIn("人工复核", verdict)
+        self.assertNotIn("停用", verdict)
 
     def test_no_ratio_still_data_insufficient(self):
         """无期望值(None)仍保持'数据不足'，不新增崩溃。"""

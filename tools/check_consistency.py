@@ -689,6 +689,8 @@ def check_std_thresholds():
             os.path.join(BASE_DIR, 'tools', 'health_watch.py'): [
                 'ASSET_STALE_DAYS', 'TASK_LATE_FACTOR',
                 'ARCHIVE_BASELINE_MIN_COUNT',
+                # JS-20261213-02：计划任务"消失"也要能被盯住（FAIL 标记证明不了它还在跑）
+                'GATE_TASK_STALE_DAYS', 'AUTOSYNC_STALE_HOURS',
             ],
             # JS-20260925-06：档案清理守卫阈值（predictions.json 被硬截 3258→200 的事故）。
             # 档案保留策略的每一处数字都要能被闸门盯住——这次事故的根因之一就是
@@ -1448,11 +1450,15 @@ def check_knowledge_freshness():
     staleness_check 曾写好了却 46 天没人调用；health_watch 已把它接上链路
     （派生资产/调度器/决策卡/核心档案四项），但只在自己运行时报。这里让提交
     前门禁也看一眼，避免"工具在跑、门禁不知道"的第三层断层。
+
+    JS-20261213-09：只取 knowledge 作用域。运维类（计划任务是否还在跑/门禁是否
+    失败）取决于这台机器此刻的状态，把它们接进 pre-commit 会让"电脑睡了一觉"
+    直接挡住正常提交，最后必然被 SKIP 绕过。
     """
     try:
         sys.path.insert(0, os.path.join(BASE_DIR, "tools"))
         from health_watch import collect
-        alerts = collect()
+        alerts = collect(scope="knowledge")
         return ["  知识保鲜: %s — %s｜处置: %s"
                 % (a.get("name", a.get("item", "?")),
                    a.get("detail", "?"), a.get("how", "见 health_watch 报告"))

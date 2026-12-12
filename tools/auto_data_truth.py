@@ -52,7 +52,7 @@ def main():
         "%s:%s" % (name, CHECK_LABEL.get(v.get("status", "unknown"), "未知"))
         for name, v in sorted(ss.items())
     )
-    line = "[%s] 状态: %s ] 通过=%d 警告=%d 失败=%d | %s" % (
+    line = "[%s] 状态: %s｜通过=%d 警告=%d 失败=%d | %s" % (
         report.get("timestamp", "-"), STATUS_LABEL.get(overall, overall),
         summary.get("pass", 0), summary.get("warn", 0), summary.get("fail", 0), ss_desc,
     )
@@ -73,6 +73,12 @@ def main():
         if changed:
             print("[STATUS-CHANGED] 数据真实性状态变为「%s」（此前「%s」），请查看金水谣数据/log/data_truth.log" %
                   (new_label, prev))
+    else:
+        # 总状态健康时也要把"回测素材提示"说出来：不拉低状态≠不告诉人。
+        for n in report.get("backtest_notes") or []:
+            print("  回测素材提示（不影响实时数据）: %s" % n)
+        if changed:
+            print("[STATUS-CHANGED] 数据真实性状态变为「%s」（此前「%s」）" % (new_label, prev))
     return EXIT_CODE.get(overall, 2)
 
 

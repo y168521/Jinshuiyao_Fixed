@@ -45,8 +45,32 @@ FILES = {
     "工作留痕总索引": os.path.join(MODEL_DIR, "工作留痕总索引.md"),
 }
 
+_FORCED_DATE = None  # JS-20261213-03：计划任务补跑时按"应检查的那一天"检查
+
+
 def today_str():
+    if _FORCED_DATE:
+        return _FORCED_DATE
     return date.today().strftime("%Y-%m-%d")
+
+
+def set_check_date(value):
+    """强制检查日期（YYYY-MM-DD）。非法格式抛 ValueError。
+
+    背景（JS-20261213-03）：Windows 任务定在 23:30，机器关机后次日 06:33 才由
+    StartWhenAvailable 补跑；旧实现永远查"今天"，早上还没干活 → 三件套必然 MISS，
+    每天固定一次假红，人就开始无视这个门禁。
+    """
+    global _FORCED_DATE
+    value = (value or "").strip()
+    if not value:
+        _FORCED_DATE = None
+        return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("日期格式必须为 YYYY-MM-DD: %r" % value)
+    _FORCED_DATE = value
+    return value
+
 
 def check_file_updated(path, name):
     if not os.path.isfile(path):
@@ -571,9 +595,25 @@ def _log_gate_result(all_ok, override):
 def main():
     override = "--override" in sys.argv
 
+    # --date YYYY-MM-DD：计划任务补跑时检查"应跑的那一天"（JS-20261213-03）
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--date" and i + 1 < len(argv):
+            try:
+                set_check_date(argv[i + 1])
+            except ValueError as e:
+                print("[ERROR] %s" % e)
+                return 2
+        elif a.startswith("--date="):
+            try:
+                set_check_date(a.split("=", 1)[1])
+            except ValueError as e:
+                print("[ERROR] %s" % e)
+                return 2
+
     print("=" * 60)
     print("  金水谣 · 收工门禁")
-    print(f"  检查日期: {today_str()}")
+    print(f"  检查日期: {today_str()}" + ("（补跑：按应跑日检查）" if _FORCED_DATE else ""))
     print("=" * 60)
 
     all_ok = True

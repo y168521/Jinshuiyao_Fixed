@@ -7,7 +7,9 @@
 
 import urllib.request
 import urllib.error
+import urllib.parse
 import json
+import os
 import time
 import sys
 import socket
@@ -43,7 +45,7 @@ GET_ENDPOINTS = [
     ("/api/project/recommend", "", "四维推荐"),
     ("/api/memory", "", "AI记忆读取"),
     ("/api/user-kb/list", "", "知识库卡片列表"),
-    ("/api/user-kb/detail", "?id=probe", "知识库卡片详情"),
+    ("/api/user-kb/detail", "?file={user_kb_file}", "知识库卡片详情（参数运行时取真实卡片）"),
     ("/api/user-kb/stats", "", "知识库统计"),
     ("/api/knowledge/crosslinks/stats", "", "交叉链接统计"),
     ("/api/knowledge/crosslinks/all", "", "全部交叉链接"),
@@ -63,9 +65,9 @@ GET_ENDPOINTS = [
     ("/api/trend/freshness", "", "走势图新鲜度"),
     ("/api/review/dashboard", "", "审查仪表盘"),
     ("/api/review/patterns", "", "审查模式库"),
-    ("/api/backtest", "?type=fund", "统一回测"),
-    ("/api/fund-backtest", "?code=000001", "基金回测"),
-    ("/api/fund-compare", "", "基金横向对比"),
+    ("/api/backtest", "?type=fund&dry_run=1", "统一回测(存活探测，不拉数据)"),
+    ("/api/fund-backtest", "?dry_run=1", "基金回测(存活探测，不拉数据)"),
+    ("/api/fund-compare", "?dry_run=1", "基金横向对比(存活探测，不拉数据)"),
     ("/api/prediction/stats", "", "预测统计"),
     ("/api/prediction/history", "", "预测历史"),
     ("/api/prediction/hit-trend", "?window=30", "滚动命中率趋势"),
@@ -143,7 +145,8 @@ def probe_post(path, body_dict):
 def classify(code, snippet, error):
     """分类结果。返回 (category, suggestion)."""
     if error and ("超时" in error or "挂起" in error):
-        return "挂起", "疑似死锁，检查是否用了普通 Lock（应改 RLock）"
+        return "挂起", ("接口超时：先确认它是否在请求线程里同步拉外部数据（akshare/网络，"
+                        "冷缓存时会现场抓）；排除后再查是否普通 Lock 造成死锁")
     if error:
         return "连接失败", f"网络/连接异常: {error}"
     if 500 <= code <= 599:
@@ -162,6 +165,61 @@ def classify(code, snippet, error):
     if code == 0:
         return "无响应", "连接失败或超时"
     return f"其他({code})", ""
+
+
+def _user_kb_probe_file():
+    """个人知识库详情接口要真实文件名（`?file=`），空库返回 None 跳过该端点。
+
+    背景（JS-20261213-07）：探针原来传 `?id=probe`，服务端只认 `?file=`，
+    于是每天都报 `/api/user-kb/detail 4xx(400) 参数不兼容`——把"探针自己传错"
+    当成"服务端坏了"。健康检查器传参必须与真实前端一致。
+    """
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    kb = os.path.join(base, "knowledge", "用户知识库")
+    try:
+        with open(os.path.join(kb, "INDEX.json"), "r", encoding="utf-8") as f:
+            entries = json.load(f)
+        for e in (entries if isinstance(entries, list) else []):
+            name = (e or {}).get("file")
+            if name and os.path.isfile(os.path.join(kb, name)):
+                return name
+    except Exception as e:
+        print("[probe] 个人知识库索引不可读（按空库处理）: %s" % e, file=sys.stderr)
+    fallback = "问答probe.md"
+    return fallback if os.path.isfile(os.path.join(kb, fallback)) else None
+
+
+def _resolve_query(query, kb_file):
+    """解析探测用的 query：`{user_kb_file}` 换成真实卡片名。
+
+    返回 (query, skip_reason)。skip_reason 非空表示该端点本次无法探测
+    （个人知识库为空），不能算失败，也不能假装 200。
+    """
+    if "{user_kb_file}" not in query:
+        return query, None
+    if not kb_file:
+        return None, "个人知识库为空，无可读卡片"
+    return query.replace("{user_kb_file}", urllib.parse.quote(kb_file)), None
+
+
+def _probe_get_all():
+    """批量探测 GET 端点，返回 (results, total, ok_count)。"""
+    results, total, ok_count = [], 0, 0
+    kb_file = _user_kb_probe_file()
+    print(f"\n[GET] 探测 {len(GET_ENDPOINTS)} 个端点...")
+    for path, query, desc in GET_ENDPOINTS:
+        query, skip = _resolve_query(query, kb_file)
+        if skip:
+            print(f"  - {path:50s} → 跳过（{skip}）")
+            continue
+        code, snippet, err = probe_get(path, query)
+        cat, sug = classify(code, snippet, err)
+        results.append(("GET", path, desc, code, snippet[:120], err, cat, sug))
+        total += 1
+        if cat == "200 OK":
+            ok_count += 1
+        print(f"  {'✓' if cat == '200 OK' else '✗'} {path:50s} → {cat:12s}")
+    return results, total, ok_count
 
 
 def main():
@@ -186,17 +244,10 @@ def main():
     total = 0
     ok_count = 0
 
-    print(f"\n[GET] 探测 {len(GET_ENDPOINTS)} 个端点...")
-    for path, query, desc in GET_ENDPOINTS:
-        code, snippet, err = probe_get(path, query)
-        cat, sug = classify(code, snippet, err)
-        results.append(("GET", path, desc, code, snippet[:120], err, cat, sug))
-        total += 1
-        if cat == "200 OK":
-            ok_count += 1
-        # 简要进度
-        sym = "✓" if cat == "200 OK" else "✗"
-        print(f"  {sym} {path:50s} → {cat:12s}")
+    get_results, get_total, get_ok = _probe_get_all()
+    results.extend(get_results)
+    total += get_total
+    ok_count += get_ok
 
     print(f"\n[POST] 探测 {len(POST_ENDPOINTS)} 个端点...")
     for path, body, desc in POST_ENDPOINTS:

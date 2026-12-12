@@ -172,10 +172,18 @@ def _make_func(task):
             # JS-20261020-02：支持 task 的 args 字段（向后兼容，旧任务无此键则行为不变）。
             # 不加这行的话 `--digest` 这类参数会被静默丢弃——又一处"配置写了但没生效"。
             cmd = [sys.executable, script] + list(task.get("args") or [])
+            # JS-20261213-02：子进程必须显式 UTF-8 输出。
+            # 计划任务/服务态控制台是 GBK，脚本里 print("✅"/"⚠️") 会抛
+            # UnicodeEncodeError，rc=1——健康看门狗自身就在 12-10/11/12 连续
+            # 这样"死"了三天，而巡检聚合器还报"健康看门狗 OK"。
+            # 只设 capture_output 的 encoding 管不了子进程自己的 stdout 编码。
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUTF8"] = "1"
             r = subprocess.run(
                 cmd,
                 cwd=_proj, capture_output=True, text=True,
-                encoding='utf-8', errors='replace', timeout=900,
+                encoding='utf-8', errors='replace', timeout=900, env=env,
             )
             _write_log(name, desc, r.returncode, r.stdout, r.stderr)
         except Exception as e:

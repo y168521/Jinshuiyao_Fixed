@@ -66,17 +66,30 @@ if (-not $py) {
     exit 2
 }
 
+# --- 检查日期：23:30 错过后的补跑，按"应跑的那一天"算（JS-20261213-03）------
+# 旧实现永远查"今天"：机器 23:30 关机、次日 06:33 才由 StartWhenAvailable 补跑，
+# 早上还没干活 → 三件套必然 MISS，每天固定一次假红，人就学会无视门禁了。
+$Now   = Get-Date
+$Sched = $Now.Date.AddHours(23).AddMinutes(30)
+if ($Now -lt $Sched.AddHours(-1)) {
+    # 现在还没到今天 22:30，说明本次只可能是"昨天 23:30"那次的补跑
+    $CheckDate = $Now.Date.AddDays(-1)
+} else {
+    $CheckDate = $Now.Date
+}
+$CheckDay  = $CheckDate.ToString('yyyy-MM-dd')
+$CheckNext = $CheckDate.AddDays(1).ToString('yyyy-MM-dd')
+
 # --- 空闲跳过（非工作日不告警）---------------------------------------------
 if (-not $Force) {
     $git = Resolve-Git
     if ($git) {
-        $today = (Get-Date).ToString('yyyy-MM-dd')
         Push-Location -LiteralPath $Root
-        $mine  = @(& $git log "--since=$today 00:00:00" --grep='auto-sync' --invert-grep --oneline 2>$null | Where-Object { $_ })
+        $mine  = @(& $git log "--since=$CheckDay 00:00:00" "--until=$CheckNext 00:00:00" --grep='auto-sync' --invert-grep --oneline 2>$null | Where-Object { $_ })
         $dirty = @(& $git status --porcelain 2>$null | Where-Object { $_ })
         Pop-Location
         if ($mine.Count -eq 0 -and $dirty.Count -eq 0) {
-            Log 'SKIP: 今日无 AI 协作痕迹（无非 auto-sync 提交、工作区干净），不跑门禁'
+            Log "SKIP: $CheckDay 无 AI 协作痕迹（无非 auto-sync 提交、工作区干净），不跑门禁"
             if (Test-Path -LiteralPath $Flag) { Remove-Item -LiteralPath $Flag -Force -ErrorAction SilentlyContinue }
             exit 0
         }
@@ -90,10 +103,10 @@ if (-not $Force) {
 $env:PYTHONIOENCODING = 'utf-8'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 
-$out = & $py (Join-Path $Root 'tools\closeout_gate.py') 2>&1 | Out-String
+$out = & $py (Join-Path $Root 'tools\closeout_gate.py') --date $CheckDay 2>&1 | Out-String
 $rc  = $LASTEXITCODE
 
-Log "=== closeout_gate RC=$rc ==="
+Log "=== closeout_gate RC=$rc (检查日 $CheckDay) ==="
 foreach ($ln in ($out -split "`r?`n")) {
     if ($ln.Trim().Length -gt 0) { Log "  $ln" }
 }

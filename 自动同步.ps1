@@ -256,7 +256,9 @@ if (Test-Path $py) {
     } elseif ($truthCode -eq 2) {
         Log "data truth: critical (exit=$truthCode)"
     } elseif ($truthCode -ne 0) {
-        Log "data truth: degraded (exit=$truthCode)"
+        # 把"为什么降级"一起写进日志：只写 degraded (exit=1) 等于让人每天翻一次明细
+        $truthHint = ($truthOut | Where-Object { $_ -match "建议:" } | Select-Object -First 1)
+        Log "data truth: degraded (exit=$truthCode) $truthHint"
     }
 }
 

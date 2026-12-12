@@ -1,14 +1,14 @@
 {
   "lot": "大乐透",
-  "periods": 1095,
-  "rate_mean": 0.5145,
-  "rate_median": 0.4915,
+  "periods": 1098,
+  "rate_mean": 0.5143,
+  "rate_median": 0.4912,
   "rate_min": 0.2261,
   "rate_max": 2.2184,
   "ev_per_ticket": 1.029,
   "ev_loss": 0.971,
-  "big_pool_periods": 1090,
-  "big_pool_rate": 0.515,
+  "big_pool_periods": 1093,
+  "big_pool_rate": 0.5147,
   "small_pool_periods": 5,
   "small_pool_rate": 0.4172,
   "top_rate": [
@@ -114,8 +114,8 @@
     },
     {
       "band": "4~8亿",
-      "periods": 242,
-      "rate": 0.466,
+      "periods": 245,
+      "rate": 0.4655,
       "pos_periods": 3
     },
     {

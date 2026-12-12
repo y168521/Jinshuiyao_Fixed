@@ -13,6 +13,7 @@ import json
 import urllib.parse
 
 from ..utils import log
+from .fund import _is_dry_run, _send_dry_run
 
 _stock_domain = None
 
@@ -102,6 +103,10 @@ def handle_screen(handler, parsed):
 def handle_backtest(handler, parsed):
     """GET/POST /api/stock/backtest — 股票回测"""
     params = _parse_params(handler, parsed)
+    if _is_dry_run(params):
+        _send_dry_run(handler, endpoint="/api/stock/backtest",
+                      strategy=params.get("strategy", "买入持有"))
+        return
     domain = get_stock_domain()
     if domain is None:
         handler._send_json({"ok": False, "error": "股票子系统不可用"}, 503)

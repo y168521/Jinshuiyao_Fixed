@@ -369,9 +369,25 @@ def handle_automation_status(handler):
         return None
 
     # 1) 自动同步：最后活动时间 + 最近日志
+    #    JS-20261213-09：旧判据 sync_ok = "日志里有过任何一行" → 任务死了 10 小时
+    #    （实测 12-12 21:24 之后完全没跑）首页仍显示「正常」。改为按新鲜度判定，
+    #    阈值与看门狗共用 AUTOSYNC_STALE_HOURS（单一真源，改一处两处一起变）。
     sync_lines = _read_tail('auto_sync.log', 10)
     sync_last = _last_line_ts('auto_sync.log')
-    sync_ok = any('committed and pushed' in ln for ln in sync_lines) or sync_last is not None
+    sync_stale_h = None
+    try:
+        from tools.health_watch import AUTOSYNC_STALE_HOURS as _SYNC_STALE_H
+    except Exception:
+        _SYNC_STALE_H = 6
+    sync_ok = sync_last is not None
+    if sync_last:
+        try:
+            _dt = datetime.datetime.fromisoformat(sync_last)
+            sync_stale_h = round((datetime.datetime.now() - _dt).total_seconds() / 3600.0, 1)
+            sync_ok = sync_stale_h <= _SYNC_STALE_H
+        except Exception:
+            # 时间解析不出来就沿用旧口径（有过活动=正常），不因解析问题误报
+            sync_ok = True
 
     # 2) 看门狗：状态文件 + 最近日志（watchdog 写在外层 模型/金水谣数据/log/）
     wd_log_dir = os.path.join(BASE_DIR, '..', '金水谣数据', 'log')
@@ -458,6 +474,7 @@ def handle_automation_status(handler):
         "auto_sync": {
             "ok": sync_ok,
             "last_run": sync_last,
+            "stale_hours": sync_stale_h,
             "recent": sync_lines[-5:],
             "task_ok": _task_ok("Jinshuiyao自动同步"),
         },

@@ -35,6 +35,16 @@ import logging
 import argparse
 from datetime import datetime
 
+# JS-20261213-02：GBK 控制台下 print("✅"/"⚠️") 会抛 UnicodeEncodeError，
+# 看门狗自己崩掉、rc=1，但外界只看到"检查没输出"——等于看门狗瞎了。
+# 主动切 UTF-8，别依赖调用方设环境变量。
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+except Exception as e:
+    # 不静默：切不过去也要留一句（此时 stderr 可能仍是 GBK，用 logging 兜底）
+    logging.getLogger(__name__).warning("控制台切 UTF-8 失败: %s", e)
+
 logger = logging.getLogger(__name__)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -297,15 +307,123 @@ def check_archives():
     return out
 
 
-def collect():
+GATE_FLAG = os.path.join(BASE_DIR, "金水谣数据", "log", "closeout_gate_task.FAIL")
+GATE_TASK_LOG = os.path.join(BASE_DIR, "金水谣数据", "log", "closeout_gate_task.log")
+# 门禁是每日任务；连续 3 天没写日志 = 任务被禁用/删除/一直失败，必须报出来
+GATE_TASK_STALE_DAYS = 3
+
+AUTOSYNC_LOG = os.path.join(BASE_DIR, "金水谣数据", "log", "auto_sync.log")
+# 自动同步每 2 小时一次；6 小时没写日志 = 计划任务被禁用/电源策略拦截（12-12 实况）
+AUTOSYNC_STALE_HOURS = 6
+
+
+def check_gate_flag():
+    """收工门禁 FAIL 标记：写了没人读等于白写（JS-20261213-02）。
+
+    `closeout_gate_task.ps1` 每天 RC!=0 会落这个标记，但全仓没有任何读取方；
+    外面还包了一层 wscript，计划任务永远显示"成功"。于是"门禁失败"只能靠人
+    主动翻 `closeout_gate_task.log` 才发现——这正是健康看门狗该补的盲区。
+    """
+    if not os.path.isfile(GATE_FLAG):
+        return []
+    try:
+        with open(GATE_FLAG, "r", encoding="utf-8", errors="replace") as f:
+            txt = f.read().strip()
+    except OSError as e:
+        return [{"item": "收工门禁", "name": "FAIL 标记",
+                 "detail": "标记存在但读不出：%s" % e,
+                 "how": "手工查看 金水谣数据/log/closeout_gate_task.log"}]
+    detail = txt.splitlines()[0][:120] if txt else "标记为空"
+    return [{"item": "收工门禁", "name": "closeout_gate_task.FAIL",
+             "detail": detail,
+             "how": "按 金水谣数据/log/closeout_gate_task.log 里对应日期修 FAIL 项；"
+                    "下次门禁通过会自动清除标记"}]
+
+
+def check_gate_task_freshness():
+    """收工门禁任务本身是否还在跑（FAIL 标记只能证明"跑过且失败"）。
+
+    盲区（JS-20261213-02）：任务被禁用/被删/每天启动即崩时，既没有 FAIL 标记
+    也没有任何地方报警——门禁"消失"比门禁"失败"更危险。用日志 mtime 兜底。
+    """
+    if not os.path.isfile(GATE_TASK_LOG):
+        return [{"item": "收工门禁", "name": "计划任务从未运行",
+                 "detail": "找不到 closeout_gate_task.log",
+                 "how": "检查计划任务 `Jinshuiyao收工门禁` 是否被禁用或删除"}]
+    try:
+        age_days = (time.time() - os.path.getmtime(GATE_TASK_LOG)) / 86400.0
+    except OSError as e:
+        return [{"item": "收工门禁", "name": "任务日志不可读",
+                 "detail": str(e), "how": "检查日志文件权限/占用"}]
+    if age_days > GATE_TASK_STALE_DAYS:
+        return [{"item": "收工门禁", "name": "计划任务停摆",
+                 "detail": "日志已 %.1f 天未更新（阈值 %d 天）" % (age_days, GATE_TASK_STALE_DAYS),
+                 "how": "检查计划任务 `Jinshuiyao收工门禁` 是否被禁用/报错"}]
+    return []
+
+
+def check_autosync_freshness():
+    """自动同步是否还在跑。
+
+    JS-20261213-02 的实况：`Jinshuiyao自动同步` 被电源策略拒绝启动，最后一次成功
+    停在 12-12 21:24，此后 10 小时无人知道——因为计划任务外面包着 wscript，
+    无论 ps1 结果如何 LastTaskResult 都是 0。只能靠日志新鲜度兜底。
+    """
+    if not os.path.isfile(AUTOSYNC_LOG):
+        return [{"item": "自动同步", "name": "auto_sync.log 缺失",
+                 "detail": "找不到自动同步日志",
+                 "how": "检查计划任务 `Jinshuiyao自动同步` 是否存在/被禁用"}]
+    try:
+        age_h = (time.time() - os.path.getmtime(AUTOSYNC_LOG)) / 3600.0
+    except OSError as e:
+        return [{"item": "自动同步", "name": "日志不可读",
+                 "detail": str(e), "how": "检查日志文件权限/占用"}]
+    if age_h > AUTOSYNC_STALE_HOURS:
+        return [{"item": "自动同步", "name": "计划任务停摆",
+                 "detail": "日志已 %.1f 小时未更新（每 2 小时一次，阈值 %d 小时）"
+                           % (age_h, AUTOSYNC_STALE_HOURS),
+                 "how": "检查计划任务 `Jinshuiyao自动同步`：末次结果 / 电源策略 / 是否被禁用"}]
+    return []
+
+
+# 告警作用域（JS-20261213-09）：
+#   knowledge = 知识/资产本身过期（经验箱、决策卡、档案、长任务），提交门禁必须拦；
+#   ops       = 本机运维状态（计划任务是否还在跑、门禁是否失败）。这类取决于
+#               "这台机器此刻是否睡觉/任务是否被禁用"，不是代码问题。
+# 为什么不混在一起：知识保鲜闸门接进了 pre-commit，如果连"笔记本睡了 6 小时导致
+# 自动同步日志没更新"也判红，改代码的提交会被机器作息挡住——闸门一旦开始挡正常
+# 工作，人就会拿 SKIP 绕过，最后所有闸门一起失效。运维类照常在看门狗报告和
+# /api/automation-status 里显示，只是不参与提交门禁。
+CHECK_SCOPE = {
+    "check_assets": "knowledge",
+    "check_scheduler": "knowledge",
+    "check_decisions": "knowledge",
+    "check_archives": "knowledge",
+    "check_gate_flag": "ops",
+    "check_gate_task_freshness": "ops",
+    "check_autosync_freshness": "ops",
+}
+
+KNOWLEDGE_CHECKS = ("check_assets", "check_scheduler", "check_decisions", "check_archives")
+OPS_CHECKS = ("check_gate_flag", "check_gate_task_freshness", "check_autosync_freshness")
+
+
+def collect(scope=None):
+    """收集告警。scope=None 全部；"knowledge"/"ops" 只取对应作用域。"""
     alerts = []
-    for fn in (check_assets, check_scheduler, check_decisions, check_archives):
+    for name in KNOWLEDGE_CHECKS + OPS_CHECKS:
+        fn_scope = CHECK_SCOPE[name]
+        if scope and fn_scope != scope:
+            continue
+        fn = globals()[name]
         try:
-            alerts.extend(fn())
+            for a in fn():
+                a.setdefault("scope", fn_scope)
+                alerts.append(a)
         except Exception as e:  # 单个检查器崩了必须报出来，不能静默吞掉
-            alerts.append({"item": "检查器异常", "name": fn.__name__,
+            alerts.append({"item": "检查器异常", "name": name,
                            "detail": "%s: %s" % (type(e).__name__, e),
-                           "how": "修复该检查器"})
+                           "how": "修复该检查器", "scope": fn_scope})
     return alerts
 
 
@@ -318,11 +436,17 @@ def render(alerts):
              "- 告警条数：**%d**" % len(alerts), ""]
     if not alerts:
         lines += ["## ✅ 全部健康", "",
-                  "四项检查（派生资产 / 调度器任务 / 决策卡 / 核心档案条数）均在阈值内。", ""]
+                  "七项检查（派生资产 / 调度器任务 / 决策卡 / 核心档案条数 / 门禁失败标记 / "
+                  "门禁任务存活 / 自动同步存活）均在阈值内。", ""]
         return "\n".join(lines)
-    lines += ["| 类别 | 对象 | 现状 | 如何变绿 |", "|---|---|---|---|"]
+    lines += ["| 范围 | 类别 | 对象 | 现状 | 如何变绿 |", "|---|---|---|---|---|"]
     for a in alerts:
-        lines.append("| %s | `%s` | %s | %s |" % (a["item"], a["name"], a["detail"], a["how"]))
+        lines.append("| %s | %s | `%s` | %s | %s |" % (
+            "运维" if a.get("scope") == "ops" else "知识",
+            a["item"], a["name"], a["detail"], a["how"]))
+    if any(a.get("scope") == "ops" for a in alerts):
+        lines += ["", "> 「运维」类只影响本机任务是否在跑，不参与提交门禁；"
+                      "「知识」类过期会被 pre-commit 拦住。"]
     lines.append("")
     return "\n".join(lines)
 

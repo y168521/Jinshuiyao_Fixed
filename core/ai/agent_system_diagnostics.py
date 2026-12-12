@@ -92,7 +92,15 @@ def check_automation_mirror() -> str:
             lines = [l.strip() for l in f if l.strip()]
         if not lines:
             return "【自动化镜像】日志文件为空。"
-        recent = [json.loads(l) for l in lines[-20:]]
+        recent = []
+        bad = 0
+        for l in lines[-20:]:
+            try:
+                recent.append(json.loads(l))
+            except Exception:
+                bad += 1
+        if not recent:
+            return "【自动化镜像】最近 %d 行全部无法解析（历史日志有过编码混杂），请清理" % bad
         summary = {}
         for r in recent:
             name = r.get("name", "unknown")
@@ -107,6 +115,8 @@ def check_automation_mirror() -> str:
         for name, s in summary.items():
             status = "✅" if s["fail"] == 0 else "⚠️"
             lines.append(f"  {status} {name}: 成功{s['ok']}次 / 失败{s['fail']}次 / 上次{s['last']}")
+        if bad:
+            lines.append("  ⚠️ 另有 %d 行历史日志无法解析（已跳过，不影响本次统计）" % bad)
         return "\n".join(lines)
     except Exception as e:
         return f"【自动化镜像】读取日志失败: {e}"

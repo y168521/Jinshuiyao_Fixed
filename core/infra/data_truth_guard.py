@@ -364,11 +364,20 @@ def _dtg_check_football(jinshuiyao_dir: str) -> dict:
     checks.append({"name": "硬编码兜底检测", "status": hc_s, "source": SOURCE_HARDCODED,
                    "detail": hc_d, "action": hc_a, "count": 0, "counts_as_source": False})
     hist_s, hist_d, hist_a = _dtg_check_history_freshness(primary_csv)
+    # impact=backtest（JS-20261213-09）：历史赛果 CSV 只是回测素材，缺最新赛季不影响
+    # 实时赛事/预测。旧口径把它算进 subsystem warn → 整条数据链天天判 degraded，
+    # 每次自动同步都写一行 "data truth: degraded"，一个月下来没人再看这条告警。
+    # 现在仍然照常报告（check 里 status 保留 warn、action 保留），只是不再拉低总状态。
     checks.append({"name": "历史赛果新鲜度", "status": hist_s, "source": SOURCE_CACHE,
-                   "detail": hist_d, "action": hist_a, "count": 0, "counts_as_source": False})
-    statuses = [c["status"] for c in checks]
-    ss = "fail" if "fail" in statuses else ("warn" if "warn" in statuses else "pass")
-    return {"status": ss, "checks": checks}
+                   "detail": hist_d, "action": hist_a, "count": 0, "counts_as_source": False,
+                   "impact": "backtest"})
+    # fail 永远算数（素材烂到不可用就是不可用）；只有 backtest 的 warn 不拉低总状态。
+    live = [c for c in checks if c.get("impact") != "backtest" or c["status"] == "fail"]
+    live_statuses = [c["status"] for c in live]
+    ss = "fail" if "fail" in live_statuses else ("warn" if "warn" in live_statuses else "pass")
+    notes = ["[%s] %s" % (c["name"], c["detail"]) for c in checks
+             if c.get("impact") == "backtest" and c["status"] == "warn"]
+    return {"status": ss, "checks": checks, "notes": notes}
 
 
 def _dtg_check_akshare():
@@ -703,10 +712,15 @@ def _dtg_run_full_check(jinshuiyao_dir: str) -> dict:
         for chk in ss.get("checks", []):
             if chk.get("action"):
                 actions.append(f"[{ss_name}] {chk['action']}")
+    backtest_notes = []
+    for ss_name, ss in subsystems.items():
+        for note in ss.get("notes") or []:
+            backtest_notes.append(f"[{ss_name}] {note}")
     report = {"timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "overall": overall,
               "subsystems": subsystems,
               "source_distribution": {k: v for k, v in source_dist.items() if v > 0},
-              "summary": summary, "action_required": actions}
+              "summary": summary, "action_required": actions,
+              "backtest_notes": backtest_notes}
     try:
         from core.infra.audit_log import log_event
         log_event(event_type="DATA_TRUTH", subsystem="global", summary=f"数据真实性检测: {overall}",
@@ -744,6 +758,11 @@ def _dtg_format_report(report: dict) -> str:
         lines.extend(["", "-" * 40, "  需要关注的操作:"])
         for act in actions:
             lines.append(f"  ⚡ {act}")
+    notes = report.get("backtest_notes", [])
+    if notes:
+        lines.extend(["", "-" * 40, "  回测素材提示（不影响实时赛事/预测，不拉低总状态）:"])
+        for n in notes:
+            lines.append(f"  ℹ {n}")
     lines.extend(["", "=" * 60])
     return "\n".join(lines)
 

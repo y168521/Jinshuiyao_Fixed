@@ -38,6 +38,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(hw, "AI_DECISIONS", str(decisions))
     monkeypatch.setattr(hw, "ASSETS", [("测试资产", str(asset_file), "经验箱")])
     monkeypatch.setattr(hw, "OPTIONAL_ASSETS", frozenset(["可选兼容区"]))
+    monkeypatch.setattr(hw, "GATE_FLAG", str(tmp_path / "closeout_gate_task.FAIL"))
+    monkeypatch.setattr(hw, "GATE_TASK_LOG", str(tmp_path / "closeout_gate_task.log"))
+    monkeypatch.setattr(hw, "AUTOSYNC_LOG", str(tmp_path / "auto_sync.log"))
     return {"alert": alert, "lastrun": lastrun, "decisions": decisions,
             "asset": asset_file, "tmp": tmp_path}
 
@@ -149,3 +152,88 @@ def test_thresholds_are_module_level():
     assert isinstance(hw.ASSET_STALE_DAYS, int) and hw.ASSET_STALE_DAYS > 0
     assert isinstance(hw.TASK_LATE_FACTOR, int) and hw.TASK_LATE_FACTOR >= 1
     assert isinstance(hw.AI_DECISION_STALE_WARN_DAYS, int) and hw.AI_DECISION_STALE_WARN_DAYS > 0
+
+
+# --- 7. 收工门禁 FAIL 标记必须被看见（JS-20261213-02）-----------------------
+def test_gate_fail_flag_is_reported(isolated, monkeypatch):
+    """ps1 会写 FAIL 标记，之前没有任何读取方 = 白写。"""
+    flag = isolated["tmp"] / "closeout_gate_task.FAIL"
+    monkeypatch.setattr(hw, "GATE_FLAG", str(flag))
+    flag.write_text("2026-12-13 23:30:01 收工门禁未通过 (RC=1)，详见 closeout_gate_task.log\n",
+                    encoding="utf-8")
+    alerts = hw.check_gate_flag()
+    assert len(alerts) == 1
+    assert "RC=1" in alerts[0]["detail"]
+    assert alerts[0]["how"]
+
+
+def test_gate_flag_absent_no_alert(isolated, monkeypatch):
+    monkeypatch.setattr(hw, "GATE_FLAG", str(isolated["tmp"] / "nope.FAIL"))
+    assert hw.check_gate_flag() == []
+
+
+# --- 8. 门禁任务"消失"也必须报（FAIL 标记证明不了它还在跑）-------------------
+def test_gate_task_never_ran_is_reported(isolated, monkeypatch):
+    monkeypatch.setattr(hw, "GATE_TASK_LOG", str(isolated["tmp"] / "missing.log"))
+    alerts = hw.check_gate_task_freshness()
+    assert len(alerts) == 1
+    assert "从未运行" in alerts[0]["name"]
+
+
+def test_gate_task_stale_is_reported(isolated, monkeypatch):
+    log = isolated["tmp"] / "gate.log"
+    log.write_text("2026-12-01 === closeout_gate RC=0 ===\n", encoding="utf-8")
+    old = time.time() - 5 * 86400
+    os.utime(str(log), (old, old))
+    monkeypatch.setattr(hw, "GATE_TASK_LOG", str(log))
+    alerts = hw.check_gate_task_freshness()
+    assert len(alerts) == 1
+    assert "停摆" in alerts[0]["name"]
+
+
+def test_gate_task_fresh_no_alert(isolated, monkeypatch):
+    log = isolated["tmp"] / "gate.log"
+    log.write_text("今天跑过了\n", encoding="utf-8")
+    monkeypatch.setattr(hw, "GATE_TASK_LOG", str(log))
+    assert hw.check_gate_task_freshness() == []
+
+
+# --- 9. 自动同步"停摆"必须报（12-12 实况：10 小时无人知道）--------------------
+def test_autosync_log_missing_is_reported(isolated, monkeypatch):
+    monkeypatch.setattr(hw, "AUTOSYNC_LOG", str(isolated["tmp"] / "no_sync.log"))
+    alerts = hw.check_autosync_freshness()
+    assert len(alerts) == 1
+    assert "缺失" in alerts[0]["name"]
+
+
+def test_autosync_stale_hours_is_reported(isolated, monkeypatch):
+    log = isolated["tmp"] / "sync.log"
+    log.write_text("2026-12-12 21:24:02 data truth: degraded\n", encoding="utf-8")
+    old = time.time() - 10 * 3600
+    os.utime(str(log), (old, old))
+    monkeypatch.setattr(hw, "AUTOSYNC_LOG", str(log))
+    alerts = hw.check_autosync_freshness()
+    assert len(alerts) == 1
+    assert "停摆" in alerts[0]["name"]
+
+
+def test_autosync_fresh_no_alert(isolated, monkeypatch):
+    log = isolated["tmp"] / "sync.log"
+    log.write_text("刚刚跑过\n", encoding="utf-8")
+    monkeypatch.setattr(hw, "AUTOSYNC_LOG", str(log))
+    assert hw.check_autosync_freshness() == []
+
+
+# --- 10. 作用域：运维类不能污染知识保鲜门禁（JS-20261213-09）-------------------
+def test_collect_attaches_scope(isolated, monkeypatch):
+    monkeypatch.setattr(hw, "AUTOSYNC_LOG", str(isolated["tmp"] / "missing.log"))
+    ops = hw.collect(scope="ops")
+    assert ops and all(a["scope"] == "ops" for a in ops)
+    assert all(a["name"] != "计划任务停摆" for a in hw.collect(scope="knowledge"))
+
+
+def test_scope_map_covers_every_checker():
+    """新增检查器必须登记作用域，否则会被静默漏掉（默认不跑＝盲区）。"""
+    assert set(hw.CHECK_SCOPE) == set(hw.KNOWLEDGE_CHECKS) | set(hw.OPS_CHECKS)
+    for name in hw.CHECK_SCOPE:
+        assert callable(getattr(hw, name))
