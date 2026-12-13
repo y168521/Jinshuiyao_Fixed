@@ -8,6 +8,13 @@ $Log = Join-Path $Repo "金水谣数据\log\auto_sync.log"
 $env:GIT_SSH_COMMAND = "ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 $env:PYTHONIOENCODING = "utf-8"
 $env:GIT_OPTIONAL_LOCKS = "0"
+# 中文提交信息/日志不乱码（JS-20261213-10）：
+#   git 的 stdout 是 UTF-8，PowerShell 5.1 默认按控制台代码页(GBK)解码原生命令输出，
+#   于是中文提交信息被解成乱码写进 auto_sync.log（实况：08:00 那行 pushed 全乱码）。
+#   [Console]::OutputEncoding 管的正是"怎么解码子进程输出"，不是只管自己怎么打印。
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$env:GIT_PAGER = "cat"
 
 function Notify($msg) {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
