@@ -8,6 +8,7 @@
 exit code: 0=healthy, 1=degraded, 2=critical, 3=运行失败
 """
 import os
+import re
 import sys
 import io
 
@@ -24,13 +25,19 @@ EXIT_CODE = {"healthy": 0, "degraded": 1, "critical": 2}
 
 
 def last_status() -> str:
-    """读取日志最后一行的状态"""
+    """读取日志最后一行的状态标签（健康/降级/异常）。
+
+    注意：日志行格式是 `[时间] 状态: 健康｜通过=4 警告=0 ...`，标签后面紧跟 `｜`，
+    不能用 split("]") 取（旧格式用 `]` 分隔，改分隔符后会把整行当标签，
+    结果 changed 永远为真 → 每 2 小时弹一次"状态变化"窗）。
+    """
     try:
         with open(LOG_PATH, "r", encoding="utf-8") as f:
             lines = f.read().splitlines()
         for ln in reversed(lines):
-            if "状态:" in ln and "]" in ln:
-                return ln.split("状态:")[1].split("]")[0].strip()
+            m = re.search(r"状态:\s*([^\s｜|\]]+)", ln)
+            if m:
+                return m.group(1).strip()
     except OSError:
         pass
     return ""
