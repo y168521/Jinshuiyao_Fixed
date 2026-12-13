@@ -254,18 +254,23 @@ if ($py) {
 }
 
 # 7) 数据真实性自动守卫: 全量检测足彩/股票/彩票数据真实性, 结果写 data_truth.log
-#    状态变化(健康<->降级<->异常)时弹窗提醒, 平时静默
+#    JS-20261213-12：原实现只在非健康时才写日志，于是"第 7 步根本没跑"和"跑了且健康"
+#    在 auto_sync.log 里长得一模一样——步骤静默失效永远发现不了。改为每轮都留一行。
+#    弹窗仍只在状态变化时触发（Notify），不制造日常打扰。
 if (Test-Path $py) {
     $truthOut = & $py "$Repo\tools\auto_data_truth.py" 2>&1
     $truthCode = $LASTEXITCODE
+    $truthHint = ($truthOut | Where-Object { $_ -match "建议:" } | Select-Object -First 1)
+    if ($truthCode -eq 0) {
+        Log "data truth: healthy"
+    } elseif ($truthCode -eq 2) {
+        Log "data truth: critical (exit=$truthCode) $truthHint"
+    } else {
+        # 把"为什么降级"一起写进日志：只写 degraded (exit=1) 等于让人每天翻一次明细
+        Log "data truth: degraded (exit=$truthCode) $truthHint"
+    }
     if ($truthOut -match "STATUS-CHANGED") {
         Notify "数据真实性检测状态变化: $(($truthOut | Select-Object -Last 1))"
-    } elseif ($truthCode -eq 2) {
-        Log "data truth: critical (exit=$truthCode)"
-    } elseif ($truthCode -ne 0) {
-        # 把"为什么降级"一起写进日志：只写 degraded (exit=1) 等于让人每天翻一次明细
-        $truthHint = ($truthOut | Where-Object { $_ -match "建议:" } | Select-Object -First 1)
-        Log "data truth: degraded (exit=$truthCode) $truthHint"
     }
 }
 
