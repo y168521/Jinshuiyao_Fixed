@@ -413,10 +413,8 @@ class FundFetcher:
     def _fetch_nav_from_akshare(self, fund_code, start, end):
         """从 akshare 获取基金净值"""
         try:
-            df = bounded_call(self._ak.fund_open_fund_info_em, symbol=fund_code,
-                              indicator="单位净值走势",
-                              label="akshare.fund_nav:%s" % fund_code)
-            return df
+            return bounded_call(self._ak.fund_open_fund_info_em, symbol=fund_code,
+                                indicator="单位净值走势", label="akshare.fund_nav:%s" % fund_code)
         except Exception as e:
             logger.debug("akshare fund_open_fund_info_em 失败 %s: %s", fund_code, e)
         return None
@@ -449,10 +447,8 @@ class FundFetcher:
         """从 akshare 获取基金排名"""
         try:
             # 使用基金排行接口
-            df = bounded_call(self._ak.fund_open_fund_rank_em,
-                              symbol=category or "全部",
-                              label="akshare.fund_rank")
-            return df
+            return bounded_call(self._ak.fund_open_fund_rank_em, symbol=category or "全部",
+                                label="akshare.fund_rank")
         except Exception as e:
             logger.debug("akshare 基金排行失败: %s", e)
         return None
@@ -460,10 +456,8 @@ class FundFetcher:
     def _fetch_holdings_from_akshare(self, fund_code):
         """从 akshare 获取基金持仓"""
         try:
-            df = bounded_call(self._ak.fund_portfolio_hold_em,
-                              symbol=fund_code, date="2024",
-                              label="akshare.fund_holdings:%s" % fund_code)
-            return df
+            return bounded_call(self._ak.fund_portfolio_hold_em, symbol=fund_code, date="2024",
+                                label="akshare.fund_holdings:%s" % fund_code)
         except Exception as e:
             logger.debug("akshare 基金持仓失败 %s: %s", fund_code, e)
         return None

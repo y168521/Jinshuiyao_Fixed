@@ -6,6 +6,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 
@@ -57,10 +59,14 @@ def test_price_unknown_detection(monkeypatch):
 
 
 def test_api_key_sanitized_in_result():
-    """failover 返回的元信息不得含明文密钥（防日志/界面泄露）。"""
+    """failover 返回的元信息不得含明文密钥（防日志/界面泄露）。
+
+    JS-20261213-13：默认断网时 `used is None` 会直接 return —— 那是"永远绿"的
+    空测试。改成显式 skip，报告里能看出"没验证过"。
+    """
     text, err, used = fmp.call_ai_failover([], "sys", "hi", allow_paid_fallback=True)
     if used is None:
-        return  # 无付费兜底配置时跳过
+        pytest.skip("无可用模型/默认断网，本次未验证密钥脱敏")
     assert used.get("api_key") in (None, "***"), \
         "返回元信息泄露了 api_key: %r" % used.get("api_key")
 

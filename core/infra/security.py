@@ -118,6 +118,42 @@ def get_secret(name, env=None):
     return ""
 
 
+def _ip_is_blocked(ip_str):
+    """地址是否属于禁止访问的范围（解析不了也按危险处理）。"""
+    try:
+        net = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
+    return (net.is_loopback or net.is_private or net.is_link_local
+            or net.is_reserved or net.is_multicast)
+
+
+def _is_ip_literal(text):
+    """判断是否 IP 字面量（是则无需 DNS）。"""
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        return False
+
+
+def _resolve_for_ssrf(host):
+    """把主机解析成待检查的 IP 列表；纯 IP 字面量不查 DNS。
+
+    为什么要区分：IP 字面量再走一次 getaddrinfo 纯属浪费，而且离线环境
+    （测试默认断网）里会被解析失败挡住，把一个"必然安全/必然危险"的判定
+    变成"解析失败"。JS-20261213-13 起测试默认断网，这里必须能自证。
+    """
+    if _is_ip_literal(host):
+        return [host]
+    try:
+        return [info[4][0] for info in socket.getaddrinfo(host, None)]
+    except Exception as e:
+        # 解析失败是合法输入（域名不存在），记 DEBUG 留现场，由调用方判"解析失败"
+        logger.debug("[SSRF] 域名解析失败 %s: %s", host, e)
+        return None
+
+
 def is_safe_http_url(url):
     """校验 URL 是否允许被服务器代取。
 
@@ -134,18 +170,13 @@ def is_safe_http_url(url):
         host = (p.hostname or '').strip().lower()
         if not host:
             return False, "无效的域名"
-        try:
-            infos = socket.getaddrinfo(host, None)
-        except Exception:
+        ips = _resolve_for_ssrf(host)
+        if ips is None:
             return False, "域名解析失败"
-        for info in infos:
-            ip = info[4][0]
-            try:
-                net = ipaddress.ip_address(ip)
-            except Exception:
-                return False, "无法解析的地址"
-            if net.is_loopback or net.is_private or net.is_link_local \
-                    or net.is_reserved or net.is_multicast:
+        if not ips:
+            return False, "无法解析的地址"
+        for ip in ips:
+            if _ip_is_blocked(ip):
                 return False, "禁止访问内网/保留地址"
         return True, ""
     except Exception as e:

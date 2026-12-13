@@ -19,6 +19,7 @@
 import os
 import json
 import sys
+import datetime
 import urllib.parse
 import subprocess
 
@@ -310,6 +311,27 @@ def handle_audit_trail(handler):
         handler._send_json({"error": f"读取操作留痕数据失败: {e}", "events": [], "user": "未知", "chain_ok": False})
 
 
+def _autosync_freshness(last_run):
+    """自动同步"还活着吗"：返回 (ok, 距今天数小时)。
+
+    JS-20261213-09：旧判据是"日志里出现过任何一行就算正常"，任务停摆 10 小时
+    首页仍显示绿色。阈值与看门狗共用 `AUTOSYNC_STALE_HOURS`（单一真源）。
+    时间解析不出来时沿用旧口径（有过活动=正常），不因解析问题误报。
+    """
+    if not last_run:
+        return False, None
+    try:
+        from tools.health_watch import AUTOSYNC_STALE_HOURS as limit
+    except Exception:
+        limit = 6
+    try:
+        dt = datetime.datetime.fromisoformat(str(last_run))
+    except ValueError:
+        return True, None
+    hours = round((datetime.datetime.now() - dt).total_seconds() / 3600.0, 1)
+    return hours <= limit, hours
+
+
 def handle_automation_status(handler):
     """GET /api/automation-status — 自动化体系运行状态（自动同步/看门狗/蒸馏/vault/服务器）"""
     import datetime
@@ -368,26 +390,10 @@ def handle_automation_status(handler):
             pass
         return None
 
-    # 1) 自动同步：最后活动时间 + 最近日志
-    #    JS-20261213-09：旧判据 sync_ok = "日志里有过任何一行" → 任务死了 10 小时
-    #    （实测 12-12 21:24 之后完全没跑）首页仍显示「正常」。改为按新鲜度判定，
-    #    阈值与看门狗共用 AUTOSYNC_STALE_HOURS（单一真源，改一处两处一起变）。
+    # 1) 自动同步：最后活动时间 + 最近日志（判活见 _autosync_freshness）
     sync_lines = _read_tail('auto_sync.log', 10)
     sync_last = _last_line_ts('auto_sync.log')
-    sync_stale_h = None
-    try:
-        from tools.health_watch import AUTOSYNC_STALE_HOURS as _SYNC_STALE_H
-    except Exception:
-        _SYNC_STALE_H = 6
-    sync_ok = sync_last is not None
-    if sync_last:
-        try:
-            _dt = datetime.datetime.fromisoformat(sync_last)
-            sync_stale_h = round((datetime.datetime.now() - _dt).total_seconds() / 3600.0, 1)
-            sync_ok = sync_stale_h <= _SYNC_STALE_H
-        except Exception:
-            # 时间解析不出来就沿用旧口径（有过活动=正常），不因解析问题误报
-            sync_ok = True
+    sync_ok, sync_stale_h = _autosync_freshness(sync_last)
 
     # 2) 看门狗：状态文件 + 最近日志（watchdog 写在外层 模型/金水谣数据/log/）
     wd_log_dir = os.path.join(BASE_DIR, '..', '金水谣数据', 'log')

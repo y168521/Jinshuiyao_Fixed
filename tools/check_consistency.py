@@ -691,6 +691,8 @@ def check_std_thresholds():
                 'ARCHIVE_BASELINE_MIN_COUNT',
                 # JS-20261213-02：计划任务"消失"也要能被盯住（FAIL 标记证明不了它还在跑）
                 'GATE_TASK_STALE_DAYS', 'AUTOSYNC_STALE_HOURS',
+                # JS-20261213-15：前向台账（学习闭环唯一裁判数据）停摆天数
+                'FORWARD_LEDGER_STALE_DAYS',
             ],
             # JS-20260925-06：档案清理守卫阈值（predictions.json 被硬截 3258→200 的事故）。
             # 档案保留策略的每一处数字都要能被闸门盯住——这次事故的根因之一就是

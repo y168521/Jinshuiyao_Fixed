@@ -316,6 +316,10 @@ AUTOSYNC_LOG = os.path.join(BASE_DIR, "金水谣数据", "log", "auto_sync.log")
 # 自动同步每 2 小时一次；6 小时没写日志 = 计划任务被禁用/电源策略拦截（12-12 实况）
 AUTOSYNC_STALE_HOURS = 6
 
+PAPER_LEDGER = os.path.join(BASE_DIR, "金水谣数据", "log", "paper_test.jsonl")
+# 前向台账每天 09:00 生成、23:10 回填；连续 2 天没有新记录 = 学习闭环断粮
+FORWARD_LEDGER_STALE_DAYS = 2
+
 
 def check_gate_flag():
     """收工门禁 FAIL 标记：写了没人读等于白写（JS-20261213-02）。
@@ -402,10 +406,54 @@ CHECK_SCOPE = {
     "check_gate_flag": "ops",
     "check_gate_task_freshness": "ops",
     "check_autosync_freshness": "ops",
+    "check_forward_ledger": "ops",
 }
 
 KNOWLEDGE_CHECKS = ("check_assets", "check_scheduler", "check_decisions", "check_archives")
-OPS_CHECKS = ("check_gate_flag", "check_gate_task_freshness", "check_autosync_freshness")
+OPS_CHECKS = ("check_gate_flag", "check_gate_task_freshness", "check_autosync_freshness",
+              "check_forward_ledger")
+
+
+def check_forward_ledger():
+    """前向台账是否还在长（学习闭环的唯一裁判数据）。
+
+    JS-20261213-15：台账是"真实前向数据"，也是判断策略好坏的最终依据；
+    但生成/回填靠两个 OpenCode 定时任务，任务挂了没有任何告警——之前就曾
+    整整一天 `failed` 而无人知道（JS-20261213-01）。这里只按"有没有新记录"判活，
+    不评价输赢。
+    """
+    if not os.path.isfile(PAPER_LEDGER):
+        return [{"item": "前向台账", "name": "paper_test.jsonl 缺失",
+                 "detail": "找不到前向验证台账",
+                 "how": "检查 `%LOCALAPPDATA%\\Jinshuiyao\\paper_daily.py` 与两个计划任务"}]
+    newest = None
+    try:
+        with open(PAPER_LEDGER, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue  # 坏行跳过：一行坏不能把整本台账判死
+                ts = str(rec.get("ts") or "")[:10]
+                if len(ts) == 10 and (newest is None or ts > newest):
+                    newest = ts
+    except OSError as e:
+        return [{"item": "前向台账", "name": "台账不可读",
+                 "detail": str(e), "how": "检查文件权限/占用"}]
+    if not newest:
+        return [{"item": "前向台账", "name": "台账无有效记录",
+                 "detail": "文件存在但解析不出任何 ts",
+                 "how": "检查 paper_daily.py 写入格式"}]
+    age = (datetime.now() - datetime.strptime(newest, "%Y-%m-%d")).days
+    if age > FORWARD_LEDGER_STALE_DAYS:
+        return [{"item": "前向台账", "name": "学习闭环停摆",
+                 "detail": "最新记录为 %s（%d 天前，阈值 %d 天）"
+                           % (newest, age, FORWARD_LEDGER_STALE_DAYS),
+                 "how": "检查 09:00 生成 / 23:10 回填两个计划任务是否还在跑"}]
+    return []
 
 
 def collect(scope=None):
@@ -436,8 +484,8 @@ def render(alerts):
              "- 告警条数：**%d**" % len(alerts), ""]
     if not alerts:
         lines += ["## ✅ 全部健康", "",
-                  "七项检查（派生资产 / 调度器任务 / 决策卡 / 核心档案条数 / 门禁失败标记 / "
-                  "门禁任务存活 / 自动同步存活）均在阈值内。", ""]
+                  "八项检查（派生资产 / 调度器任务 / 决策卡 / 核心档案条数 / 门禁失败标记 / "
+                  "门禁任务存活 / 自动同步存活 / 前向台账）均在阈值内。", ""]
         return "\n".join(lines)
     lines += ["| 范围 | 类别 | 对象 | 现状 | 如何变绿 |", "|---|---|---|---|---|"]
     for a in alerts:

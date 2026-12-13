@@ -237,3 +237,32 @@ def test_scope_map_covers_every_checker():
     assert set(hw.CHECK_SCOPE) == set(hw.KNOWLEDGE_CHECKS) | set(hw.OPS_CHECKS)
     for name in hw.CHECK_SCOPE:
         assert callable(getattr(hw, name))
+
+
+# --- 11. 前向台账停摆要报（学习闭环的唯一裁判）---------------------------------
+def test_forward_ledger_missing_is_reported(isolated, monkeypatch):
+    monkeypatch.setattr(hw, "PAPER_LEDGER", str(isolated["tmp"] / "none.jsonl"))
+    alerts = hw.check_forward_ledger()
+    assert len(alerts) == 1 and "缺失" in alerts[0]["name"]
+
+
+def test_forward_ledger_stale_is_reported(isolated, monkeypatch):
+    import datetime as _dt
+    import json as _json
+    old = (_dt.date.today() - _dt.timedelta(days=5)).isoformat()
+    p = isolated["tmp"] / "paper.jsonl"
+    p.write_text(_json.dumps({"type": "pick", "ts": old + " 09:00:00"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(hw, "PAPER_LEDGER", str(p))
+    alerts = hw.check_forward_ledger()
+    assert len(alerts) == 1 and "停摆" in alerts[0]["name"]
+
+
+def test_forward_ledger_fresh_no_alert(isolated, monkeypatch):
+    import datetime as _dt
+    import json as _json
+    today = _dt.date.today().isoformat()
+    p = isolated["tmp"] / "paper.jsonl"
+    p.write_text(_json.dumps({"type": "pick", "ts": today + " 09:00:00"}) + "\n"
+                 + "{坏行但必须跳过}\n", encoding="utf-8")
+    monkeypatch.setattr(hw, "PAPER_LEDGER", str(p))
+    assert hw.check_forward_ledger() == [], "一行坏数据不该把整本台账判死"

@@ -60,3 +60,25 @@ def test_no_log_at_all_is_not_ok(tmp_path, monkeypatch):
     data = _call()
     assert data["auto_sync"]["ok"] is False
     assert data["auto_sync"]["last_run"] is None
+
+
+# --- 直接锁 _autosync_freshness 的语义（提取出来的单一判活点）------------------
+def test_freshness_none_means_not_alive():
+    assert h._autosync_freshness(None) == (False, None)
+
+
+def test_freshness_old_is_not_alive():
+    old = (datetime.datetime.now() - datetime.timedelta(hours=9)).isoformat()
+    ok, hours = h._autosync_freshness(old)
+    assert ok is False and hours >= 8
+
+
+def test_freshness_recent_is_alive():
+    now = datetime.datetime.now().isoformat()
+    ok, hours = h._autosync_freshness(now)
+    assert ok is True and hours < 1
+
+
+def test_freshness_unparsable_keeps_old_semantics():
+    """解析不出时间就按"有过活动=正常"，不因格式问题误报停摆。"""
+    assert h._autosync_freshness("不是时间") == (True, None)

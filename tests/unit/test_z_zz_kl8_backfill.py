@@ -52,7 +52,13 @@ def test_kl8_cwl_name_is_correct():
 
 
 def test_real_cwl_returns_long_history():
-    """真实接口回归：能取到 >= 2021 的长历史（网络失败时跳过，不当成通过）。"""
+    """真实接口回归：能取到 >= 2021 的长历史。
+
+    JS-20261213-13：测试默认断网（tests/conftest.py），这里必须**显式跳过**而不是
+    `return` —— 原来 `except: return` 会让"网络失败"和"验证通过"在报告里长得一样，
+    是个永远绿的空测试。要真跑这条：`set JINSHUIYAO_ALLOW_NET=1` 再单独跑它。
+    """
+    import pytest
     import requests
     try:
         r = requests.get(
@@ -61,9 +67,9 @@ def test_real_cwl_returns_long_history():
             headers={"User-Agent": "Mozilla/5.0",
                      "Referer": "https://www.cwl.gov.cn/"}, timeout=20)
         res = r.json().get("result", [])
-    except Exception:
-        return  # 离线环境跳过
+    except Exception as e:
+        pytest.skip("需要真实外网（默认断网）: %s" % e)
     if not res:
-        return
+        pytest.skip("官方接口返回空，本次不判")
     codes = [x.get("code", "") for x in res]
     assert min(codes) <= "2021100", "官方历史没取到 2021 年，判据可能变了"
