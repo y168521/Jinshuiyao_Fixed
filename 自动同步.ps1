@@ -105,6 +105,41 @@ function Push-Pending {
     }
 }
 
+# 5)~8) 维护链（vault / 蒸馏 / 数据真相 / 知识索引）
+#   JS-20261214-03：旧实现把 5~8 步放在「缺留痕 → exit 0」之后，于是 AI 干活期间
+#   几乎每轮都在第 4 步退出，整条维护链被"提交门禁"连坐——实测蒸馏、vault、
+#   数据真相三条日志同时停在 2026-12-13 11:23，近 22 小时一次没跑。
+#   这些步骤以只读为主，与"本次能不能提交"无关，故抽成函数，两条路径都调用。
+function Invoke-Maintenance {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Administrator\Nutstore\1\我的坚果云\模型\obsidian-vault\刷新vault.ps1" 2>&1 | Out-Null
+    $py = Resolve-Py
+    if ($py) {
+        Log "step6/7/8 python = $py"
+        & $py "$Repo\tools\auto_distill.py" 2>&1 | Out-Null
+    } else {
+        Log "step6/7/8 SKIPPED: 找不到可用的 python.exe（候选路径全部不存在）"
+    }
+    if (Test-Path $py) {
+        $truthOut = & $py "$Repo\tools\auto_data_truth.py" 2>&1
+        $truthCode = $LASTEXITCODE
+        $truthHint = ($truthOut | Where-Object { $_ -match "建议:" } | Select-Object -First 1)
+        if ($truthCode -eq 0) {
+            Log "data truth: healthy"
+        } elseif ($truthCode -eq 2) {
+            Log "data truth: critical (exit=$truthCode) $truthHint"
+        } else {
+            # 把"为什么降级"一起写进日志：只写 degraded (exit=1) 等于让人每天翻一次明细
+            Log "data truth: degraded (exit=$truthCode) $truthHint"
+        }
+        if ($truthOut -match "STATUS-CHANGED") {
+            Notify "数据真实性检测状态变化: $(($truthOut | Select-Object -Last 1))"
+        }
+    }
+    if (Test-Path $py) {
+        & $py "$Repo\tools\gen_knowledge_index.py" 2>&1 | Out-Null
+    }
+}
+
 # 1) Fetch remote first (laptop may have pushed).
 #    JS-20261128-12 根治「stash 吞改动」：旧逻辑 git stash push -u 把所有未提交改动
 #    （含新建文件）藏起来 → pull --rebase → stash pop；pop 一旦冲突，脚本直接
@@ -170,6 +205,8 @@ if ($candidates.Count -gt 0) {
             # JS-20261128-12：缺留痕跳过 commit 前，也要补推已有本地提交——
             # 不能因为留痕没补，连已落库的提交都滞留不推送。
             Push-Pending
+            # JS-20261214-03：维护链不再被留痕门禁连坐，跳过提交也要跑。
+            Invoke-Maintenance
             exit 0
         }
         $commitOut = git commit -m "auto-sync: automatic sync $(Get-Date -Format 'yyyy-MM-dd HH:mm')" 2>&1 | Out-String
@@ -240,44 +277,8 @@ if ($behind -and ([int]($behind | Select-Object -First 1)) -gt 0) {
     }
 }
 
-# 5) 顺带刷新 Obsidian vault(金水谣活文档 -> vault 副本, 只读联动)
-& powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Administrator\Nutstore\1\我的坚果云\模型\obsidian-vault\刷新vault.ps1" 2>&1 | Out-Null
-
-# 6) 自动蒸馏: 经验收集箱新条目 -> SKILL.md(幂等), 有改动下轮自动同步提交
-#    Resolve-Py 已在 step0.5 提前定义（供留痕预检复用）
-$py = Resolve-Py
-if ($py) {
-    Log "step6/7/8 python = $py"
-    & $py "$Repo\tools\auto_distill.py" 2>&1 | Out-Null
-} else {
-    Log "step6/7/8 SKIPPED: 找不到可用的 python.exe（候选路径全部不存在）"
-}
-
-# 7) 数据真实性自动守卫: 全量检测足彩/股票/彩票数据真实性, 结果写 data_truth.log
-#    JS-20261213-12：原实现只在非健康时才写日志，于是"第 7 步根本没跑"和"跑了且健康"
-#    在 auto_sync.log 里长得一模一样——步骤静默失效永远发现不了。改为每轮都留一行。
-#    弹窗仍只在状态变化时触发（Notify），不制造日常打扰。
-if (Test-Path $py) {
-    $truthOut = & $py "$Repo\tools\auto_data_truth.py" 2>&1
-    $truthCode = $LASTEXITCODE
-    $truthHint = ($truthOut | Where-Object { $_ -match "建议:" } | Select-Object -First 1)
-    if ($truthCode -eq 0) {
-        Log "data truth: healthy"
-    } elseif ($truthCode -eq 2) {
-        Log "data truth: critical (exit=$truthCode) $truthHint"
-    } else {
-        # 把"为什么降级"一起写进日志：只写 degraded (exit=1) 等于让人每天翻一次明细
-        Log "data truth: degraded (exit=$truthCode) $truthHint"
-    }
-    if ($truthOut -match "STATUS-CHANGED") {
-        Notify "数据真实性检测状态变化: $(($truthOut | Select-Object -Last 1))"
-    }
-}
-
-
-# 8) 知识网关索引保鲜: 重生成知识网关索引.md(资产规模/入口), 供外部AI第一入口读
-if (Test-Path $py) {
-    & $py "$Repo\tools\gen_knowledge_index.py" 2>&1 | Out-Null
-}
+# 5)~8) 维护链：vault / 蒸馏 / 数据真相 / 知识索引（JS-20261214-03 抽成函数，
+#     缺留痕跳过的分支也会调用，避免维护链被提交门禁连坐）
+Invoke-Maintenance
 
 exit 0

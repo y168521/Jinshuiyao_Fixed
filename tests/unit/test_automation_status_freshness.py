@@ -82,3 +82,44 @@ def test_freshness_recent_is_alive():
 def test_freshness_unparsable_keeps_old_semantics():
     """解析不出时间就按"有过活动=正常"，不因格式问题误报停摆。"""
     assert h._autosync_freshness("不是时间") == (True, None)
+
+
+# --- JS-20261214-02：末尾门禁提示行没有时间戳，不能把「跑过但跳过」误报成「没跑过」---
+def test_last_run_survives_timestampless_tail_lines(tmp_path, monkeypatch):
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    text = (
+        "%s skip commit: 缺留痕（交接中心/总索引/经验箱未登记当日改动），等下周期\n" % now
+        + "[trail] FAIL 缺少留痕：交接中心、总索引、经验箱\n"
+        + "[pre-commit] 紧急跳过：SKIP_TRAIL_CHECK=1 git commit\n"
+    )
+    _prepare(tmp_path, monkeypatch, text)
+    data = _call()
+    assert data["auto_sync"]["last_run"] is not None, "末尾门禁提示行不该抹掉 last_run"
+    assert data["auto_sync"]["ok"] is True
+
+
+def test_no_timestamp_anywhere_is_still_not_ok(tmp_path, monkeypatch):
+    """全篇没有时间戳时必须继续报「没跑过」，倒序扫描不能凭空造出时间。"""
+    text = "[trail] FAIL 缺少留痕\n[pre-commit] 紧急跳过\n"
+    _prepare(tmp_path, monkeypatch, text)
+    data = _call()
+    assert data["auto_sync"]["last_run"] is None
+    assert data["auto_sync"]["ok"] is False
+
+
+def test_quoted_old_timestamp_in_message_is_not_last_run(tmp_path, monkeypatch):
+    """日志正文里引用的历史时间（登记时间(...)）不能冒充最后运行时间。
+
+    真实踩坑：自动同步末尾紧跟 `[trail] MISS 经验箱: 登记时间(2026-12-13 08:54:45)...`，
+    若正则不锚行首，last_run 会退回到这条旧时间，白报 25 小时停摆。
+    """
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    text = (
+        "%s skip commit: 缺留痕，等下周期\n" % now
+        + "[trail]   MISS 经验箱: 登记时间(2020-01-01 00:00:00)早于本次改动\n"
+        + "[trail] FAIL 缺少留痕\n"
+    )
+    _prepare(tmp_path, monkeypatch, text)
+    data = _call()
+    assert data["auto_sync"]["last_run"].startswith(now[:10])
+    assert data["auto_sync"]["stale_hours"] < 1

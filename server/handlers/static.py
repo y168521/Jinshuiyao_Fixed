@@ -349,35 +349,51 @@ def handle_automation_status(handler):
             return []
 
     def _last_line_ts(name):
-        """从日志最后一行解析时间戳（ISO 或 自定义），无则 None"""
-        lines = _read_tail(name, 1)
+        """日志里最近一条**带时间戳**的记录，全都没有则 None"""
+        lines = _read_tail(name, 10)
         if not lines:
             return None
         return _last_line_ts_from_lines(lines)
 
-    def _last_line_ts_from_lines(lines):
-        """从给定行列表最后一行解析时间戳"""
-        if not lines:
-            return None
-        ln = lines[-1]
-        m = _re.search(r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]', ln)
+    def _parse_ts(ln):
+        """单行解析时间戳（ISO / 自定义 / distill 紧凑格式），无则 None。
+
+        必须**行首锚定**：日志里会引用历史时间，如
+        `[trail] MISSS 经验箱: 登记时间(2026-12-13 08:54:45)早于本次改动(...)`，
+        不锚定就会把这条"旧时间"当成最后运行时间（实测踩过）。
+        """
+        s = (ln or "").lstrip()
+        m = _re.match(r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]', s)
         if m:
             try:
                 return datetime.datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S').isoformat()
             except Exception:
                 return None
-        m = _re.search(r'(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})', ln)
+        m = _re.match(r'(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})', s)
         if m:
             try:
                 return datetime.datetime.strptime(m.group(1).replace('T', ' '), '%Y-%m-%d %H:%M:%S').isoformat()
             except Exception:
                 return None
-        m = _re.search(r'^(\d{14})', ln)  # distill.log 格式
+        m = _re.match(r'(\d{14})(?!\d)', s)  # distill.log 格式
         if m:
             try:
                 return datetime.datetime.strptime(m.group(1), '%Y%m%d%H%M%S').isoformat()
             except Exception:
                 return None
+        return None
+
+    def _last_line_ts_from_lines(lines):
+        """倒序找最近一条带时间戳的行。
+
+        JS-20261214-02：旧实现只看最后一行。自动同步每轮末尾常跟
+        `[pre-commit] 紧急跳过...`、`[trail] 修复：...` 这类**没有时间戳**的门禁提示，
+        于是 last_run=None、首页把「刚跑过、只是跳过了提交」误报成「从未运行」。
+        """
+        for ln in reversed(lines or []):
+            ts = _parse_ts(ln)
+            if ts:
+                return ts
         return None
 
     def _tail_json(name):
