@@ -266,3 +266,80 @@ def test_forward_ledger_fresh_no_alert(isolated, monkeypatch):
                  + "{坏行但必须跳过}\n", encoding="utf-8")
     monkeypatch.setattr(hw, "PAPER_LEDGER", str(p))
     assert hw.check_forward_ledger() == [], "一行坏数据不该把整本台账判死"
+
+
+# --- 12. 台账定时任务自身"跑没跑、跑成没"（JS-20261214-17）--------------------
+def _run_log(tmp, rows):
+    import json as _json
+    p = tmp / "paper_daily_runs.log"
+    p.write_text("".join(_json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+                 encoding="utf-8")
+    return p
+
+
+def test_paper_run_log_missing_no_alert(isolated, monkeypatch):
+    """运行记录都没有 = 从没跑过，交给前向台账停摆那条报，不重复报。"""
+    monkeypatch.setattr(hw, "PAPER_RUN_LOG", str(isolated["tmp"] / "none.log"))
+    assert hw.check_paper_daily_runs() == []
+
+
+def test_paper_run_failed_rc_is_reported(isolated, monkeypatch):
+    import datetime as _dt
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    p = _run_log(isolated["tmp"], [{"ts": now, "action": "--generate", "rc": 1}])
+    monkeypatch.setattr(hw, "PAPER_RUN_LOG", str(p))
+    alerts = hw.check_paper_daily_runs()
+    assert len(alerts) == 1 and "运行失败" in alerts[0]["name"]
+    assert "rc=1" in alerts[0]["detail"]
+
+
+def test_paper_run_stale_is_reported(isolated, monkeypatch):
+    import datetime as _dt
+    old = (_dt.datetime.now() - _dt.timedelta(hours=48)).strftime("%Y-%m-%d %H:%M:%S")
+    p = _run_log(isolated["tmp"], [{"ts": old, "action": "--review", "rc": 0}])
+    monkeypatch.setattr(hw, "PAPER_RUN_LOG", str(p))
+    alerts = hw.check_paper_daily_runs()
+    assert len(alerts) == 1 and "停摆" in alerts[0]["name"]
+
+
+def test_paper_run_fresh_ok_no_alert(isolated, monkeypatch):
+    import datetime as _dt
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    p = _run_log(isolated["tmp"], [
+        {"ts": "2026-01-01 00:00:00", "action": "--generate", "rc": 1},
+        {"ts": now, "action": "--generate", "rc": 0},
+        "这行不是JSON",
+    ])
+    monkeypatch.setattr(hw, "PAPER_RUN_LOG", str(p))
+    assert hw.check_paper_daily_runs() == [], "只看末条有效记录，早先的失败已被后续成功覆盖"
+
+
+def test_paper_run_bad_ts_is_reported(isolated, monkeypatch):
+    p = _run_log(isolated["tmp"], [{"ts": "昨天下午", "action": "--generate", "rc": 0}])
+    monkeypatch.setattr(hw, "PAPER_RUN_LOG", str(p))
+    alerts = hw.check_paper_daily_runs()
+    assert len(alerts) == 1 and "解析失败" in alerts[0]["name"]
+
+
+def test_paper_run_no_valid_line_is_reported(isolated, monkeypatch):
+    p = isolated["tmp"] / "paper_daily_runs.log"
+    p.write_text("{坏}\n\n", encoding="utf-8")
+    monkeypatch.setattr(hw, "PAPER_RUN_LOG", str(p))
+    alerts = hw.check_paper_daily_runs()
+    assert len(alerts) == 1 and "无有效行" in alerts[0]["name"]
+
+
+def test_paper_daily_entry_avoids_shell_quoting():
+    """入口脚本必须用列表形式调子进程，不能拼 shell 字符串。
+
+    根因（JS-20261214-17）：定时任务命令写成 `"python.exe" "script.py"`，PowerShell
+    把开头的引号当成字符串字面量，报"表达式或语句中包含意外的标记"。入口改用
+    `[sys.executable, SCRIPT]` 列表传参就从结构上避免这类引号问题。
+    """
+    entry = os.path.join(os.environ.get("LOCALAPPDATA") or "", "Jinshuiyao", "paper_daily.py")
+    if not os.path.isfile(entry):
+        pytest.skip("本机没有 paper_daily.py 入口（换机器/未部署）")
+    with open(entry, "r", encoding="utf-8", errors="replace") as f:
+        src = f.read()
+    assert "subprocess.call([sys.executable, SCRIPT]" in src, "入口必须用列表传参"
+    assert "_log_run(" in src, "每次运行必须写运行记录，否则失败没人看得见"

@@ -320,6 +320,13 @@ PAPER_LEDGER = os.path.join(BASE_DIR, "金水谣数据", "log", "paper_test.json
 # 前向台账每天 09:00 生成、23:10 回填；连续 2 天没有新记录 = 学习闭环断粮
 FORWARD_LEDGER_STALE_DAYS = 2
 
+# 台账定时任务自己的运行记录（paper_daily.py 每次运行追加一行，ASCII 路径）
+PAPER_RUN_LOG = os.path.join(
+    os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+    "Jinshuiyao", "paper_daily_runs.log")
+# 每天 09:00 / 23:10 各跑一次；超过 36 小时没有新记录 = 两次都没跑
+PAPER_RUN_STALE_HOURS = 36
+
 
 def check_gate_flag():
     """收工门禁 FAIL 标记：写了没人读等于白写（JS-20261213-02）。
@@ -407,11 +414,12 @@ CHECK_SCOPE = {
     "check_gate_task_freshness": "ops",
     "check_autosync_freshness": "ops",
     "check_forward_ledger": "ops",
+    "check_paper_daily_runs": "ops",
 }
 
 KNOWLEDGE_CHECKS = ("check_assets", "check_scheduler", "check_decisions", "check_archives")
 OPS_CHECKS = ("check_gate_flag", "check_gate_task_freshness", "check_autosync_freshness",
-              "check_forward_ledger")
+              "check_forward_ledger", "check_paper_daily_runs")
 
 
 def check_forward_ledger():
@@ -452,7 +460,69 @@ def check_forward_ledger():
         return [{"item": "前向台账", "name": "学习闭环停摆",
                  "detail": "最新记录为 %s（%d 天前，阈值 %d 天）"
                            % (newest, age, FORWARD_LEDGER_STALE_DAYS),
-                 "how": "检查 09:00 生成 / 23:10 回填两个计划任务是否还在跑"}]
+                 "how": "检查两个定时任务（opencode 自动化：09:00 生成 / 23:10 回填）是否还在、是否 failed"}]
+    return []
+
+
+def check_paper_daily_runs():
+    """台账定时任务“跑没跑、跑成没”（比台账停摆早一天发现）。
+
+    JS-20261214-17 实况：两个定时任务自创建起全部 failed，原因有两层——
+    ①命令里用中文路径被 GBK 拆坏（已在 12-13 换成 ASCII 入口）；
+    ②入口换成 ASCII 路径后仍然 failed，因为命令以引号开头
+      （`"python.exe" "script.py"`）在 PowerShell 里是“字符串接字符串”，
+      属于句法错误，必须写成 `& "python.exe" "script.py"`。
+    两次都没人发现，因为任务失败只在后台留一句 `Exit code: 1`。台账停摆要
+    2 天才有告警，这里读 paper_daily.py 自己写的运行记录：退出码非 0 当天就报。
+
+    注意：运行记录不存在时**不报**——那种情况由 check_forward_ledger 兜底，
+    同一个原因报两条只会让人以为出了两个问题。
+    """
+    if not os.path.isfile(PAPER_RUN_LOG):
+        return []
+    last = None
+    try:
+        with open(PAPER_RUN_LOG, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue  # 坏行跳过，一行坏不能把整份运行记录判死
+                if isinstance(rec, dict) and rec.get("ts"):
+                    last = rec
+    except OSError as e:
+        return [{"item": "前向台账", "name": "运行记录不可读",
+                 "detail": str(e), "how": "检查 %s 的权限/占用" % PAPER_RUN_LOG}]
+    if last is None:
+        return [{"item": "前向台账", "name": "运行记录无有效行",
+                 "detail": "文件存在但解析不出任何带 ts 的记录（%s）" % PAPER_RUN_LOG,
+                 "how": "删除或修复该文件后手动跑一次 paper_daily.py --generate"}]
+
+    ts = str(last.get("ts") or "")
+    try:
+        when = datetime.strptime(ts[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return [{"item": "前向台账", "name": "运行时间解析失败",
+                 "detail": "末条 ts=%r 不是 YYYY-MM-DD HH:MM:SS" % ts,
+                 "how": "检查 paper_daily.py 的 _log_run 写入格式"}]
+
+    rc = last.get("rc")
+    if rc not in (0, None):
+        return [{"item": "前向台账", "name": "台账任务运行失败",
+                 "detail": "%s 执行 %s 返回 rc=%s"
+                           % (when.strftime("%m-%d %H:%M"), last.get("action"), rc),
+                 "how": "看 %s 本次输出；命令必须以 `& \"python.exe\" \"script.py\"` 形式写，"
+                        "不能以引号开头（PowerShell 会当字符串接字符串）" % PAPER_RUN_LOG}]
+
+    age_h = (datetime.now() - when).total_seconds() / 3600.0
+    if age_h > PAPER_RUN_STALE_HOURS:
+        return [{"item": "前向台账", "name": "台账任务停摆",
+                 "detail": "最近一次运行在 %s（%.1f 小时前，阈值 %d 小时）"
+                           % (when.strftime("%m-%d %H:%M"), age_h, PAPER_RUN_STALE_HOURS),
+                 "how": "检查两个定时任务（09:00 生成 / 23:10 回填）是否还在、是否 failed"}]
     return []
 
 

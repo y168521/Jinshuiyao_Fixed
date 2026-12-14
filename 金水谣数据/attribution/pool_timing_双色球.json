@@ -1,14 +1,14 @@
 {
   "lot": "双色球",
-  "periods": 895,
-  "rate_mean": 0.4801,
+  "periods": 896,
+  "rate_mean": 0.48,
   "rate_median": 0.4492,
   "rate_min": 0.2487,
   "rate_max": 2.0411,
   "ev_per_ticket": 0.96,
   "ev_loss": 1.04,
-  "big_pool_periods": 852,
-  "big_pool_rate": 0.4798,
+  "big_pool_periods": 853,
+  "big_pool_rate": 0.4797,
   "small_pool_periods": 43,
   "small_pool_rate": 0.4863,
   "top_rate": [
@@ -132,7 +132,7 @@
     },
     {
       "band": "12~15亿",
-      "periods": 20,
+      "periods": 21,
       "rate": 0.4226,
       "pos_periods": 0
     },
