@@ -5,7 +5,7 @@
   - 三大指数实时行情看板（上证/深证/沪深300）
   - K线图 + 成交量（matplotlib嵌入tkinter）
   - 技术指标面板（MA5/MA20/MA60 + 趋势方向 + 交易信号）
-  - 选股推荐列表（评分排序 + 买卖信号 + 置信度）
+  - 选股推荐列表（评分排序 + 买卖信号 + 综合评分）
   - 数据状态指示（akshare/模拟/缓存 + 熔断器状态）
   - 一键数据真实性检测
 
@@ -330,19 +330,19 @@ class StockAnalysisWindow:
                  fg=Theme.TEXT_PRIMARY, bg=Theme.BG_CARD).pack(anchor="w")
 
         # Treeview表格
-        columns = ("symbol", "name", "action", "confidence", "reason")
+        columns = ("symbol", "name", "action", "score", "reason")
         self._rec_table = ttk.Treeview(rec_frame, columns=columns,
                                         show="headings", height=4)
         self._rec_table.heading("symbol", text="代码")
         self._rec_table.heading("name", text="名称")
         self._rec_table.heading("action", text="操作建议")
-        self._rec_table.heading("confidence", text="置信度")
+        self._rec_table.heading("score", text="综合评分")
         self._rec_table.heading("reason", text="分析理由")
 
         self._rec_table.column("symbol", width=100, anchor="center")
         self._rec_table.column("name", width=120, anchor="center")
         self._rec_table.column("action", width=80, anchor="center")
-        self._rec_table.column("confidence", width=80, anchor="center")
+        self._rec_table.column("score", width=80, anchor="center")
         self._rec_table.column("reason", width=500, anchor="w")
 
         # 样式
@@ -525,7 +525,8 @@ class StockAnalysisWindow:
             sym = p.get("symbol", "")
             name = SYMBOL_NAMES.get(sym, sym)
             action = action_map.get(p.get("action", ""), p.get("action", ""))
-            conf = f"{_as_float(p.get('confidence', 0)):.1f}%"
+            # JS-20261215-07：这是评分(score)不是概率，去掉%避免被当成"85%胜率"
+            conf = f"{_as_float(p.get('confidence', 0)):.0f}分"
             reason = p.get("reason", "")
 
             self._rec_table.insert("", "end", values=(sym, name, action, conf, reason))

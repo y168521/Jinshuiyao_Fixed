@@ -94,7 +94,8 @@ async function loadMovers(){
     document.getElementById('tbody').innerHTML = '';
     return;
   }
-  document.getElementById('status').textContent = '数据更新于 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false}) + ' · 共 ' + DATA.length + ' 只可取';
+  // JS-20261215-07：休市时段行情是收盘价、不会变动；只写"打开于X"会被误读成实时在跳。
+  document.getElementById('status').textContent = '查询于 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false}) + ' · 共 ' + DATA.length + ' 只可取（休市时显示最近收盘价）';
   render('up');
 }
 
