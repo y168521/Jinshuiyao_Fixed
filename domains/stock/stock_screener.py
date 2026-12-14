@@ -277,10 +277,22 @@ class StockScreener:
         return self._mock_quality_score(symbol, df)
 
     def _score_sentiment(self, symbol, df, indicators):
-        """情绪因子：成交量异动、资金流向"""
+        """情绪因子：成交量异动、资金流向。
+
+        JS-20261215-03：原来读 `volume_ratio`，而 tech_engine._calc_volume()
+        产出的是 `ratio_5` / `ratio_20` —— 字段名错位导致永远取默认1.0、
+        情绪因子恒50分，成交量根本没参与筛选。改为读真实字段：
+        优先 ratio_5（近5日量比），回退 ratio_20，都没有才中性50。
+        """
         try:
-            vol = indicators.get("volume", {})
-            vol_ratio = vol.get("volume_ratio", 1.0)
+            vol = indicators.get("volume", {}) or {}
+            # 真实字段优先；兼容老数据里可能存在的 volume_ratio
+            vol_ratio = vol.get("ratio_5")
+            if vol_ratio is None:
+                vol_ratio = vol.get("ratio_20")
+            if vol_ratio is None:
+                vol_ratio = vol.get("volume_ratio", 1.0)
+            vol_ratio = float(vol_ratio)
             if vol_ratio > 1.5:
                 return min(80, 50 + vol_ratio * 10)
             elif vol_ratio < 0.5:

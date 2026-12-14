@@ -2227,3 +2227,5 @@
 
 
 - **JS-20261215-01（总控台补回"视频文案提取"入口）**：用户反馈"视频提取文案不见了、首页也没见"，截图确认是总控台(control-center)页面，该页左侧菜单确实没有此入口。查实功能没丢：core/infra/video_extractor.py + /api/extract + workbench/ai-agent 两处面板都在，/workbench#video 可直接定位（初始化读取hash支持video）。但用户常看的总控台侧栏缺项→路径变深误以为功能没了。修：control-center.html 侧栏在"AI助手"下加一项「视频文案提取」指向 /workbench#video。验证：实访页面HTTP200含新入口、一致性PASS、快照1215_0724。未改功能本身。 | JS-20261215-01 |
+
+- **JS-20261215-03（股票量比字段错位：成交量其实一直没参与筛选）**：从量价口播核查中发现真bug——`tech_engine._calc_volume()` 产出 `ratio_5`/`ratio_20`，`stock_screener._score_sentiment()` 却读不存在的 `volume_ratio`→永远取默认1.0→情绪因子恒50分。修：读真实字段ratio_5(回退ratio_20)，加端到端测试(引擎产出直接喂筛选器)。验证：先红3→绿(6项)、真实量序列放量71.4/缩量30、股票域31项全绿、一致性PASS、快照1215_0739。调研RES-20261215-01。 | JS-20261215-03 |
