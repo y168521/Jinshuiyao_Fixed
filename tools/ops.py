@@ -58,6 +58,85 @@ SCRIPT_MAP = {
     "extract-patterns": (os.path.join(BASE, "extract_patterns.py"),    "抽取模式库"),
 }
 
+# ---------------------------------------------------------------------------
+# JS-20261215-22：收口自动生成的产物（否则 ops --close / 自动同步产出的
+# pattern_library.json、agenda.md、知识网关索引.md、strategy_ledger、attribution、
+# file_knowledge_index 会一直躺在工作区未提交——"7 个未提交文件"事故）。
+GENERATED_ARTIFACT_PATTERNS = (
+    "knowledge/pattern_library.json",
+    "tools/agenda.md",
+    "知识网关索引.md",
+    "金水谣数据/strategy_ledger.json",
+    "金水谣数据/attribution/",
+    "金水谣数据/log/file_knowledge_index.json",
+)
+
+
+def _is_generated_artifact(rel_path):
+    rel = str(rel_path).replace("\\", "/").lstrip("./")
+    for p in GENERATED_ARTIFACT_PATTERNS:
+        if p.endswith("/"):
+            if rel.startswith(p):
+                return True
+        elif rel == p:
+            return True
+    return False
+
+
+def _git_dirty_paths():
+    """git status 里的所有变更路径（-z 解析，兼容中文/空格路径）。"""
+    try:
+        from git_exe import find_git
+        exe = find_git() or "git"
+    except Exception:
+        exe = "git"
+    try:
+        r = subprocess.run([exe, "-c", "core.quotepath=false", "status", "--porcelain", "-z"],
+                           cwd=ROOT, capture_output=True)
+    except Exception as e:
+        print(f"[ops] git status 失败: {e}")
+        return []
+    out = (r.stdout or b"").decode("utf-8", "replace")
+    parts = out.split("\0")
+    paths = []
+    i = 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status = entry[:2]
+        path = entry[3:]
+        if status[0] in ("R", "C"):
+            i += 1  # 跳过重命名/复制的原路径条目
+        paths.append(path)
+    return paths
+
+
+def _commit_generated_artifacts():
+    """把自动生成物里已改/未跟踪的部分 add + commit（只碰白名单，不碰人写的源码）。"""
+    dirty = [p for p in _git_dirty_paths() if _is_generated_artifact(p)]
+    if not dirty:
+        return 0
+    try:
+        from git_exe import find_git
+        exe = find_git() or "git"
+    except Exception:
+        exe = "git"
+    print(f"[ops] 收口生成物 {len(dirty)} 个: {', '.join(dirty)}")
+    r = subprocess.run([exe, "-c", "core.quotepath=false", "add", "--"] + dirty, cwd=ROOT)
+    if r.returncode != 0:
+        print("[ops] WARN git add 生成物失败，留待手动处理")
+        return r.returncode
+    msg = "chore(gen): 收口自动生成物（ops.py --close 自动）\n\n" + "\n".join(dirty)
+    r2 = subprocess.run([exe, "-c", "core.quotepath=false", "commit", "-m", msg], cwd=ROOT)
+    if r2.returncode != 0:
+        print("[ops] WARN 生成物 commit 未成功（见上方输出），留待手动处理")
+        return r2.returncode
+    print("[ops] 生成物已提交入库")
+    return 0
+
+
 def run_script(script_path, label, extra_args):
     cmd = [sys.executable, script_path] + extra_args
     print(f"[ops] {'='*50}")
@@ -403,6 +482,14 @@ def _do_close(args, extra):
         ["--override"] if "--override" in extra else []
     )
     codes.append(gate_code)
+
+    # 5.5 收口自动生成物（JS-20261215-22）：门禁通过才自动提交白名单里的生成物，
+    # 不再让 pattern_library/agenda/知识网关索引/strategy_ledger/attribution 躺工作区
+    if gate_code == 0:
+        try:
+            codes.append(_commit_generated_artifacts())
+        except Exception as e:
+            print(f"[ops] WARN 收口生成物异常: {e}")
 
     # 记录收工
     try:
