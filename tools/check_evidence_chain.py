@@ -143,14 +143,29 @@ def _split_tokens(value):
     return [t.strip() for t in _SEP_RE.split(value or "") if t.strip()]
 
 
-def check_evidence_ref(ref, root=None):
-    """校验一条 `文件:行号`：文件存在、行号不越界、该行不是空行。返回 (ok, msg)。"""
-    base = root or PROJECT_ROOT
-    m = re.match(r"^\s*(.+):(\d+)\s*$", ref or "")
+def _split_evidence_token(ref):
+    """拆分 `文件:行号#片段` → (rel, ln, snippet|None)。兼容旧的 `文件:行号`。"""
+    ref = (ref or "").strip()
+    snippet = None
+    if "#" in ref:
+        ref, snippet = ref.split("#", 1)
+    m = re.match(r"^(.+):(\d+)\s*$", ref)
     if not m:
-        return False, "证据须为 文件:行号 形态，当前=%r" % (ref,)
-    rel = m.group(1).strip().replace("\\", "/")
-    ln = int(m.group(2))
+        return None
+    return m.group(1).strip().replace("\\", "/"), int(m.group(2)), snippet
+
+
+def check_evidence_ref(ref, root=None):
+    """校验证据：`文件:行号#关键片段`（新，JS-20261215-23）或 `文件:行号`（旧）。
+
+    新格式下行号漂移（代码增删行）只要文件里还能找到该片段就仍有效；
+    片段彻底消失才红。旧格式保持原行为（文件存在、行号不越界、该行非空）。
+    """
+    base = root or PROJECT_ROOT
+    parts = _split_evidence_token(ref)
+    if not parts:
+        return False, "证据须为 `文件:行号#关键片段`（或旧的 `文件:行号`）形态，当前=%r" % (ref,)
+    rel, ln, snippet = parts
     fp = os.path.join(base, rel)
     if not os.path.isfile(fp):
         return False, "证据文件不存在: %s（编造的行号证明不了任何事）" % rel
@@ -159,6 +174,14 @@ def check_evidence_ref(ref, root=None):
             lines = f.read().splitlines()
     except Exception as e:
         return False, "证据文件读取失败: %s (%s)" % (rel, e)
+    if snippet is not None and snippet.strip():
+        snip = snippet.strip()
+        if 1 <= ln <= len(lines) and snip in lines[ln - 1]:
+            return True, "ok"
+        for i, line in enumerate(lines, 1):
+            if snip in line:
+                return True, "ok（行号已漂移，按片段定位到第 %d 行）" % i
+        return False, "证据片段已不存在: %s（原 %s:%d）——代码改了，请更新证据" % (snip[:40], rel, ln)
     if ln < 1 or ln > len(lines):
         return False, "证据行号越界: %s（共 %d 行）" % (rel, len(lines))
     if not lines[ln - 1].strip():
@@ -217,14 +240,15 @@ def _check_fields(fields):
         problems.append("视角来源须 >=2 个不同来源（不能写一条'我自己'充数），当前：%r"
                         % fields.get("视角来源", "")[:60])
 
-    # 4) JS-20261215-17：证据行号每一处都要真实存在（文件在、行号不越界、该行非空）
+    # 4) JS-20261215-23：证据行号支持 `文件:行号#关键片段`（行号漂移可按片段重定位）；
+    #    旧 `文件:行号` 兼容。每条独立按 ; 分隔后逐个校验。
     ev = fields.get("证据行号", "")
-    ev_tokens = _EVIDENCE_TOKEN_RE.findall(ev)
+    ev_tokens = [t.strip() for t in re.split(r"[;；]", ev or "") if t.strip()]
     if not ev_tokens:
         problems.append("证据行号须含 文件:行号 形态，当前：%r" % ev[:60])
     else:
-        for rel, ln in ev_tokens:
-            ok_ref, msg_ref = check_evidence_ref("%s:%s" % (rel, ln))
+        for tok in ev_tokens:
+            ok_ref, msg_ref = check_evidence_ref(tok)
             if not ok_ref:
                 problems.append(msg_ref)
 

@@ -289,3 +289,47 @@ class TestStagedContentIsAuthoritative(unittest.TestCase):
                     patch.object(cec, "COLLECTIVE_DIR", d):
                 ok, why = cec.check_staged()
         self.assertTrue(ok, why)
+
+
+# ── JS-20261215-23：文档证据行号支持片段式（防行号漂移） ──
+def test_evidence_ref_snippet_relocates_after_drift(tmp_path):
+    f = tmp_path / "demo.py"
+    f.write_text("a\nb\ntarget_line\nc\n", encoding="utf-8")
+    # 文件改行后 target 挪到第 4 行；旧行号 3 + 片段仍能按片段定位
+    f.write_text("new\na\nb\ntarget_line\nc\n", encoding="utf-8")
+    ok, msg = cec.check_evidence_ref("%s:3#target_line" % f)
+    assert ok, msg
+    assert "漂移" in msg
+    ok2, _ = cec.check_evidence_ref("%s:3#no_such_snippet" % f)
+    assert ok2 is False
+
+
+def test_evidence_field_accepts_snippet_tokens(tmp_path):
+    base = tmp_path / "repo"
+    base.mkdir()
+    (base / "demo.py").write_text("a\nb\ntarget_line\nc\n", encoding="utf-8")
+    # 用 check_fields 直接验：证据行号字段写 文件:行号#片段（旧写法也兼容）
+    txt = """# 测试验证
+
+<!-- EVIDENCE_CHAIN
+视角数: 2
+视角来源: 数据质量专家; 策略有效性专家
+证据行号: demo.py:3#target_line; demo.py:1#a
+验证脚本: tools/check_evidence_chain.py
+自检记录: 人造样本先自检通过(阳性[60]/阴性[80]均符合预期)
+真实数据: 上证8771根真实日K(1990-2026)
+多口径统计: 均值+8.2%/中位-1.1%/胜率39~42%,与基线对比
+证伪记录: 放量上涨必起爆被真实K线证伪(放量上涨次日胜率39~42%)
+审议编号: CR-20261215-99
+-->
+"""
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, CR_ID + ".json"), "w", encoding="utf-8") as f:
+            json.dump(CR_GOOD, f, ensure_ascii=False)
+        import shutil
+        (base / "tools").mkdir()
+        for fn in ("check_evidence_chain.py", "collective_review.py"):
+            shutil.copyfile(os.path.join(_ROOT, "tools", fn), base / "tools" / fn)
+        with patch.object(cec, "COLLECTIVE_DIR", d), patch.object(cec, "PROJECT_ROOT", str(base)):
+            ok, why = cec._check_text(txt)
+    assert ok, why
