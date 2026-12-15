@@ -101,7 +101,7 @@ def test_verdict_requires_real_evidence(cr):
                        verify="python -m pytest tests/unit/test_collective_review.py -q",
                        result="6 passed")
     assert d["verdicts"][0]["verdict"] == "采纳"
-    assert d["verdicts"][0]["evidence"] == real_ref
+    assert d["verdicts"][0]["evidence"].startswith(real_ref + "#"), d["verdicts"][0]["evidence"]
 
 
 def test_close_requires_every_view_verified(cr):
@@ -259,3 +259,27 @@ def test_closed_reviews_by_js_ignores_invalid_record(cr):
     cr.save({"id": "CR-20261215-98", "topic": "伪造", "status": "closed",
              "js": "JS-20261215-98", "views": [], "verdicts": []})
     assert "JS-20261215-98" not in cr.closed_reviews_by_js()
+
+
+def test_evidence_snippet_survives_line_shift(cr, tmp_path):
+    """JS-20261215-23：`文件:行号#片段` 在代码增删行导致行号漂移后仍能按片段定位；片段消失才红。"""
+    f = tmp_path / "demo.txt"
+    f.write_text("new\naaa\nbbb\ntarget_line\nccc\n", encoding="utf-8")
+    ref = "%s:3#target_line" % f  # 行号 3 现在指向 bbb，但片段在第 4 行
+    ok, msg = cr.check_evidence_ref(ref)
+    assert ok is True, msg
+    assert "漂移" in msg
+    ok2, _ = cr.check_evidence_ref("%s:2#no_such_snippet_xyz" % f)
+    assert ok2 is False
+
+
+def test_add_verdict_auto_attaches_snippet(cr):
+    """记录证据时自动附上该行片段（防以后漂移），旧写法 path:line 也能过。"""
+    d = cr.start("测试议题：证据自动附片段")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"), ask_fn=_fake_ask(LONG))
+    d = cr.add_verdict(d["id"], 0, "采纳", evidence="tools/collective_review.py:1",
+                       verify="v", result="r")
+    ev = d["verdicts"][0]["evidence"]
+    assert ev.startswith("tools/collective_review.py:1#"), ev
+    ok, msg = cr.check_evidence_ref(ev)
+    assert ok, msg

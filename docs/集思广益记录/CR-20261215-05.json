@@ -40,7 +40,7 @@
     {
       "idx": 0,
       "verdict": "证伪",
-      "evidence": "docs/集思广益记录/CR-20261215-05.json:30",
+      "evidence": "docs/集思广益记录/CR-20261215-05.json:30#\"perspective\": \"工程实现与成本视角\",",
       "verify": "collective_review.py 的 chars<20 判定",
       "result": "意见仅14字乱码，无实质内容，判无效",
       "note": "模型输出截断",
@@ -49,7 +49,7 @@
     {
       "idx": 1,
       "verdict": "部分采纳",
-      "evidence": "tools/research/verify_kl8_pairs.py:25",
+      "evidence": "tools/research/verify_kl8_pairs.py:25#def theory_no_pair():",
       "verify": "python tools/research/verify_kl8_pairs.py",
       "result": "4.75期望推导采纳;其'99.54%理论值'证伪(实测理论99.8236%);01&02存疑已解除(实测73期)",
       "note": "把样本频率误当理论值，是本次关键分歧",
@@ -58,7 +58,7 @@
     {
       "idx": 2,
       "verdict": "部分采纳",
-      "evidence": "tools/research/verify_kl8_pairs.py:39",
+      "evidence": "tools/research/verify_kl8_pairs.py:39#p0 = theory_no_pair()",
       "verify": "python tools/research/verify_kl8_pairs.py + 独立性检验",
       "result": "期望推导采纳;'99.54%理论值'证伪;第④问答非所问,补实测相邻期相关系数-0.0032(零预测力)",
       "note": "",

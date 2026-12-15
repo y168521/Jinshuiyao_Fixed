@@ -282,13 +282,52 @@ def ask(rid, max_models=3, ask_fn=None, timeout=60, max_tokens=600, cfg_list=Non
     return d
 
 
-def check_evidence_ref(ref):
-    """校验一条 `文件:行号` 证据真实存在且不是空行。返回 (ok, msg)。"""
-    m = EVIDENCE_RE.match(ref or "")
+def _split_evidence(ref):
+    """拆分 `文件:行号#片段` → (rel, ln, snippet|None)。兼容旧的 `文件:行号`。"""
+    ref = (ref or "").strip()
+    snippet = None
+    if "#" in ref:
+        ref, snippet = ref.split("#", 1)
+    m = re.match(r"^(.+):(\d+)\s*$", ref)
     if not m:
-        return False, "证据须为 `文件:行号` 形态，当前=%r" % (ref,)
-    rel = m.group(1).replace("\\", "/")
-    ln = int(m.group(2))
+        return None
+    return m.group(1).replace("\\", "/"), int(m.group(2)), snippet
+
+
+def _normalize_evidence_ref(ref):
+    """JS-20261215-23：记录证据时自动附上该行关键片段 → `文件:行号#片段`，防日后行号漂移失效。"""
+    if "#" in (ref or ""):
+        return (ref or "").strip()
+    parts = _split_evidence(ref)
+    if not parts:
+        return (ref or "").strip()
+    rel, ln, _ = parts
+    fp = os.path.join(ROOT, rel)
+    try:
+        with open(fp, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        if 1 <= ln <= len(lines):
+            # 片段里不能含分号（它是多条证据的分隔符），取第一个分号前的部分
+            snip = re.split(r"[;；]", lines[ln - 1].strip())[0].strip()[:80]
+            if snip:
+                return "%s:%d#%s" % (rel, ln, snip)
+    except OSError as e:
+        import logging
+        logging.getLogger(__name__).debug("[collective_review] 读取证据行失败 %s: %s", rel, e)
+    return (ref or "").strip()
+
+
+def check_evidence_ref(ref):
+    """校验一条证据：`文件:行号#关键片段`（新）或 `文件:行号`（旧）。
+
+    新格式下若行号漂移（代码增删行），只要文件里还能找到该片段就仍有效（自动重定位）；
+    片段彻底消失才算失效。旧格式（无片段）保持原行为：文件在、行号不越界、该行非空。
+    返回 (ok, msg)。
+    """
+    parts = _split_evidence(ref)
+    if not parts:
+        return False, "证据须为 `文件:行号#关键片段`（或旧的 `文件:行号`）形态，当前=%r" % (ref,)
+    rel, ln, snippet = parts
     fp = os.path.join(ROOT, rel)
     if not os.path.isfile(fp):
         return False, "证据文件不存在: %s" % rel
@@ -297,6 +336,15 @@ def check_evidence_ref(ref):
             lines = f.read().splitlines()
     except Exception as e:
         return False, "证据文件读取失败: %s (%s)" % (rel, e)
+    if snippet is not None and snippet.strip():
+        snip = snippet.strip()
+        if 1 <= ln <= len(lines) and snip in lines[ln - 1]:
+            return True, "ok"
+        for i, line in enumerate(lines, 1):
+            if snip in line:
+                return True, "ok（行号已漂移，按片段定位到第 %d 行）" % i
+        return False, "证据片段已不存在: %s（原 %s:%d#%s）——代码改了，请更新证据" % (
+            snip[:40], rel, ln, snip[:40])
     if ln < 1 or ln > len(lines):
         return False, "证据行号越界: %s（共 %d 行）" % (rel, len(lines))
     if not lines[ln - 1].strip():
@@ -330,6 +378,8 @@ def add_verdict(rid, idx, verdict, evidence="", verify="", result="", note=""):
             ok, msg = check_evidence_ref(ref)
             if not ok:
                 raise ValueError(msg)
+        # JS-20261215-23：自动附上关键片段（文件:行号#片段），以后代码行号漂移也能按片段定位
+        rec["evidence"] = "; ".join(_normalize_evidence_ref(r) for r in refs)
     d["verdicts"] = [v for v in d["verdicts"] if v.get("idx") != idx]
     d["verdicts"].append(rec)
     d["verdicts"].sort(key=lambda v: v.get("idx", 0))

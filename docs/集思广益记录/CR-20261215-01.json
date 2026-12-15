@@ -40,7 +40,7 @@
     {
       "idx": 1,
       "verdict": "部分采纳",
-      "evidence": "tools/check_evidence_chain.py:251; tools/check_evidence_chain.py:295",
+      "evidence": "tools/check_evidence_chain.py:251#if \"通过\" not in selfcheck:; tools/check_evidence_chain.py:295#if not blocks:",
       "verify": "逐条对读 tools/check_evidence_chain.py 当前实现；对糊弄样本与坏样本实跑 check_evidence_chain.py --file；对暂存/工作区不一致场景写单测 TestStagedContentIsAuthoritative 实跑",
       "result": "采纳3条并已修/已记录：①验证脚本只查存在→已要求非空(getsize>0)；②闸门原读工作区可被'暂存坏/工作区好'绕过→已改读暂存区 git show :path(_staged_text)；③NO_RESEARCH 出口确实仍在（第9步，记为边界）。不采纳2条：pre-commit 自动执行验证脚本（慢/可能联网，钩子不做）；'对接JIRA'（本仓库无此系统，臆造）。另：其说法'自检只查关键词'部分属实——已加反面自检词+具体数字要求。",
       "note": "模型反馈逐条核实：3真/2否；不能照单全收",
@@ -49,7 +49,7 @@
     {
       "idx": 2,
       "verdict": "部分采纳",
-      "evidence": "tools/check_evidence_chain.py:201; tools/check_evidence_chain.py:148",
+      "evidence": "tools/check_evidence_chain.py:201#elif key == \"视角数\":; tools/check_evidence_chain.py:148#base = root or PROJECT_ROOT",
       "verify": "对读 check_evidence_chain._check_text 新增的真实性核验（行号存在性/来源去重/脚本非空/反面自检/数字/审议台账），并用 16 项坏样本单测与 7 行糊弄样本实跑",
       "result": "采纳1点：'仅做字段形式核验不足'属实——已升级为真实性核验（含真实文件行号校验、脚本存在非空、≥2不同模型台账、证伪记录）。其余（内部人员合谋、实时监控）在单人本地仓库不适用、无具体可执行项，不采纳。",
       "note": "观点空泛，仅采纳有据的一点",

@@ -51,7 +51,7 @@
     {
       "idx": 1,
       "verdict": "部分采纳",
-      "evidence": "tools/check_evidence_chain.py:287; tools/collective_review.py:330",
+      "evidence": "tools/check_evidence_chain.py:287#def _check_text(text):; tools/collective_review.py:330#fp = os.path.join(ROOT, rel)",
       "verify": "逐条对读 tools/collective_review.py::add_verdict 与 tools/check_evidence_chain.py::_git_cached/check_staged/_check_text；新增用例 test_any_complete_block_passes_even_if_example_first 实跑（30 passed）",
       "result": "4 条判断里 1 条属实：extract_block 同字段数按出现顺序取第一 → 真块可能被示例块压掉；已改为'任一块完整合规即通过'+补测试。另 3 条与当前代码不符：add_verdict 已调 check_evidence_ref 校验存在/越界/空行；_git_cached 已查 returncode!=0 抛 StagedReadError；check_staged 已用 is_analysis_doc 过滤。第 5 条它自己说不确定，属实：check_review 确实强制拦 PENDING（需验证）不闭环。",
       "note": "1 真已修 / 3 条误报 / 1 条存疑已核",
@@ -60,7 +60,7 @@
     {
       "idx": 2,
       "verdict": "证伪",
-      "evidence": "tools/collective_review.py:129; tools/collective_review.py:214; tools/collective_review.py:330; tools/check_evidence_chain.py:123",
+      "evidence": "tools/collective_review.py:129#if len(topic) < 4:; tools/collective_review.py:214#if not mid or mid in seen:; tools/collective_review.py:330#fp = os.path.join(ROOT, rel); tools/check_evidence_chain.py:123#def _looks_filled(value):",
       "verify": "对读 collective_review.start/ask/add_verdict 与 check_evidence_chain._looks_filled；tests/unit/test_collective_review.py 7 项 + test_zz_evidence_chain_gate.py 23 项实跑全绿",
       "result": "5 条里 4 条与代码事实相反：start 有 len(topic)<4 校验；ask 已按 model_id 去重且不足 2 抛 RuntimeError；add_verdict 已校验证据存在/行号/空行；_looks_filled 已在（line 123）。剩 1 条 extract_block 示例块问题已由 JS-15 取最多字段 + JS-17 任一块合规解决。整条判证伪（模型读到被截断的上下文后臆测）。",
       "note": "误报为主，不采信；其行号 35/54/72/60 与真实代码对不上",
@@ -69,7 +69,7 @@
     {
       "idx": 3,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:324",
+      "evidence": "tools/collective_review.py:324#返回 (ok, msg)。",
       "verify": "对读 add_verdict 对 verify/result 的强制校验与模块头部设计说明（验证在提交前由人/脚本实跑，pre-commit 钩子不执行脚本）",
       "result": "承认'未自动执行验证脚本'为设计选择（钩子不跑重活/联网；由人实跑后把输出摘要写进 result）；不采纳'result 必须含通过信息'——证伪题本来就要写'实测相反'，强塞'通过'字样会逼出假话。已要求 verify/result 非空才算核实。",
       "note": "1 点属实（已知边界），建议不采",

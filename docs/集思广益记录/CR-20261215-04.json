@@ -50,7 +50,7 @@
     {
       "idx": 1,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:442; tools/collective_review.py:318",
+      "evidence": "tools/collective_review.py:442#if not r.get(\"verify\") or not r.get(\"result\"):; tools/collective_review.py:532#def closed_reviews_by_js():",
       "verify": "对读 tools/collective_review.py::closed_reviews_by_js/check_review；新增用例 test_closed_reviews_by_js_ignores_invalid_record 实跑；对读 check_review 里 evidence 校验（ok,msg = check_evidence_ref(ref)）",
       "result": "采纳①：属实且已修——原来 closed_reviews_by_js 只看 status=='closed'，手写假 JSON 可骗覆盖率；现只收 check_review 通过的 CR（≥2 不同模型 + 每条核实 + 真实证据行号），加测试。②③ 部分已在：automation_mirror 的 _guard_open 对 daily 窗口是「到点后当天都可补跑」+ _note_failure 失败重试≤3 次，关机错过 04:10 服务后起第一轮即补；其称 'collective_review 未强制要求 evidence 有效' 与当前代码不符（check_review 已验）。'限制未闭环 CR 编辑权限'不适用本地单仓库，不采纳。",
       "note": "1 采纳(已修1处真口子) / 余已在或臆测",
@@ -59,7 +59,7 @@
     {
       "idx": 2,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:442; core/infra/automation_mirror.py:201",
+      "evidence": "tools/collective_review.py:442#if not r.get(\"verify\") or not r.get(\"result\"):; core/infra/automation_mirror.py:201#def _guard_open(guard):",
       "verify": "对读 closed_reviews_by_js（新校验）与 automation_mirror._guard_open（daily 窗口到点后当天放行）",
       "result": "①防造假风险属实，已用'覆盖率只认合规 CR'缓解；②与既定方案一致（已关 scheduler 侧、留 mirror）；③关机/重启漏同步风险不成立（guard 当天可补跑 + 失败重试），无需再加心跳。",
       "note": "泛泛风险提醒，1 条已采纳",
@@ -68,7 +68,7 @@
     {
       "idx": 3,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:442",
+      "evidence": "tools/collective_review.py:442#if not r.get(\"verify\") or not r.get(\"result\"):",
       "verify": "对读 closed_reviews_by_js 新校验与 test_closed_reviews_by_js_ignores_invalid_record 实跑",
       "result": "形式主义/造假风险属实，已用'合规 CR 才计数'缓解；其余建议不采纳：放宽'允许一定比例意见缺失'会削弱硬门槛；人工审核已由逐条 verdict+真实证据行号承担；定期审查后续按需。",
       "note": "风险对、方案不采",

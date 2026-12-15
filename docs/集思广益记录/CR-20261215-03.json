@@ -41,7 +41,7 @@
     {
       "idx": 0,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:192",
+      "evidence": "tools/collective_review.py:192#out = {}",
       "verify": "对读 tools/check_evidence_chain.py::check_evidence_ref/_check_fields 确认'已校验存在/越界/空行/数字'；对读 tools/collective_review.py::_order_candidates 与新单测 test_candidate_order_prefers_quality_and_provider_spread 实跑",
       "result": "建议3（优先高质量模型）属实并已落地：_order_candidates 按 quality 降序 + 厂商先各出一个 + 报错自动补位；上下文 3500→6000 字并加'引用原文否则说看不到'要求。前两条（说只正则验形态/多口径只查关键词）与当前代码不符（新闸已逐项验真：文件存在、行号范围、非空行、多口径需≥2个数字）→ 判误报（它看的是旧机制文档的过时描述）。",
       "note": "1 采纳 / 2 误报",
@@ -50,7 +50,7 @@
     {
       "idx": 1,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:219; tools/closeout_gate.py:720; tools/check_evidence_chain.py:319",
+      "evidence": "tools/collective_review.py:219#ordered, picked_prov = [], set(); tools/closeout_gate.py:720#os.path.join(BASE_DIR, \"tools\", \"check_trail_compliance.py\"),; tools/check_evidence_chain.py:319#def _staged_text(rel):",
       "verify": "对读 collective_review.ask 的新候选排序/补位/上下文逻辑；对读 check_evidence_chain._staged_text（JS-17 已实现）与 closeout_gate 第12b 行；新增 5 项单测（test_collective_review.py）实跑 57 passed",
       "result": "采纳(2)：模型调度优化已落地（quality 降序+厂商分散+失败补位+上下文6000+引用原文）；部分采纳(1)：在 closeout_gate 加第12b 条 WARN，把今日无闭环 CR 的 JS 编号列出来（先透明、不硬阻断）；(3) 暂存区防篡改在 JS-20261215-17 已实现（git show :path 读暂存区）。不采纳：付费模型需 JIRA 审批工单、验证脚本预编译'5s→0.8s'——无此系统、数字系臆造。",
       "note": "2 采纳/部分采纳，1 已在前一轮做掉，其余臆造否定",
@@ -59,7 +59,7 @@
     {
       "idx": 2,
       "verdict": "部分采纳",
-      "evidence": "tools/collective_review.py:139; tools/closeout_gate.py:720",
+      "evidence": "tools/collective_review.py:139#\"context_files\": list(context_files or []),; tools/closeout_gate.py:720#os.path.join(BASE_DIR, \"tools\", \"check_trail_compliance.py\"),",
       "verify": "对读 _build_prompts(context_chars=6000) 与 closeout_gate 12b；test_context_chars_is_configurable 等 5 项新单测实跑通过",
       "result": "采纳：扩大覆盖（先 WARN 列出无 CR 的今日 JS 编号）+ 更高质量模型/更长上下文（已改）。'全部任务硬强制走 CR 闸门'暂不做硬阻断——今日已有 17 个编号无 CR，硬拦会把整库卡死；先透明暴露、后续收紧。",
       "note": "泛泛而谈与 view1 重合，核实后部分采纳",
