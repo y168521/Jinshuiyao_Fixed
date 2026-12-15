@@ -391,6 +391,15 @@ def check_variable_naming_convention():
                 f"（存量豁免 {len(legacy_exempt)} 个，逐步迁移）")
 
 
+def _heading_tags(title_line):
+    """JS-20261215-22：提取经验标题行里的所有 [标签]——**任意位置都算**，不要求只在行尾。
+
+    旧实现用 `(\\s*\\[.+\\])?\\s*$` 只认行尾方括号组；而实际写法常是
+    `... [方法]（JS-20261215-10）`（标签后面还跟着编号后缀）→ 被误判为"无标签"。
+    """
+    return re.findall(r"\[([^\]]+)\]", title_line or "")
+
+
 def check_experience_tag_count():
     """检查经验标签数量合规：至少1个，最多3个。
 
@@ -401,10 +410,9 @@ def check_experience_tag_count():
 
     too_few = []
     too_many = []
-    for m in re.finditer(r'^### (2026-\d{2}-\d{2} .+?)(\s*\[.+\])?\s*$', content, re.MULTILINE):
+    for m in re.finditer(r'^### (2026-\d{2}-\d{2} .+)$', content, re.MULTILINE):
         title = m.group(1).strip()
-        tags_str = m.group(2) or ""
-        tags = re.findall(r'\[([^\]]+)\]', tags_str)
+        tags = _heading_tags(title)
         if len(tags) == 0:
             too_few.append(title[:30])
         elif len(tags) > 3:
