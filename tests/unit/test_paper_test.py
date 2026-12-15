@@ -65,6 +65,17 @@ def test_review_skips_empty_actual(tmp_path, monkeypatch):
     assert pt.latest_reviews(pt.load_events(ledger)) == {}
 
 
+def test_lots_cover_all_registered_lotteries():
+    """前向台账必须覆盖全部已登记彩种（JS-20261214-06）。
+
+    背景：`LOTS` 原来只有 4 个，福彩3D/排列三（天天开奖）和七星彩从没有
+    开奖前记账，学习闭环对它们没有真实裁判数据。这里钉死「登记了就要记账」。
+    """
+    from config import LOTTERY_RULES
+    missing = [lot for lot in LOTTERY_RULES if lot not in pt.LOTS]
+    assert not missing, "这些彩种还没进前向台账：%s" % missing
+
+
 def test_report_only_counts_reviewed(tmp_path):
     ledger = str(tmp_path / "ledger.jsonl")
     pt.append_event({"type": "pick", "key": "双色球|1|A", "lot": "双色球",

@@ -14,8 +14,13 @@ _BASE = os.path.dirname(os.path.abspath(__file__))
 _PROJ = os.path.dirname(_BASE)
 _ROOT = os.path.dirname(_PROJ)                       # 模型/
 CANDIDATES = [
-    r"D:\Project_Env\jinshuiyao_env\Scripts\python.exe",          # 历史旧路径（迁移期兼容，存在则优先，债务-208）
-    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Jinshuiyao", "venv", "Scripts", "python.exe"),  # AGENTS.md 约定的自动 venv
+    # JS-20261214-05：原来只列了三条**全部已失效**的路径（D 盘环境 / 约定 venv / venv_314），
+    # 于是安装器永远在第一步「找不到 python」返回 2——看门狗自 2026-09-17 后再没装起来，
+    # 两个面板恒红。按 AGENTS.md 2026-12-04 校准，本机可用的只有下面两条，必须放最前。
+    r"E:\Python314\python.exe",
+    r"E:\Project_Env\jinshuiyao_env\Scripts\python.exe",
+    r"D:\Project_Env\jinshuiyao_env\Scripts\python.exe",          # 历史旧路径（迁移期兼容，债务-208）
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Jinshuiyao", "venv", "Scripts", "python.exe"),  # 2026-09-19 系统重装后已不存在，仅兼容
     os.path.join(_ROOT, "venv_314", "Scripts", "python.exe"),     # 旧版自动化 venv（迁移期兼容）
 ]
 PY = next((p for p in CANDIDATES if os.path.isfile(p)), "")

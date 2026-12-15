@@ -37,4 +37,25 @@ def test_dantuo_costs():
 
 
 def test_unknown_structure_returns_none():
-    assert ticket_cost("七星彩", "6/8,3,4,5,6,7+2") is None
+    assert ticket_cost("七星彩", "1,2,3+4") is None
+
+
+def test_qixingcai_position_compound_costs():
+    """七星彩位置复式：注数=各位置候选数连乘（JS-20261214-06）。
+
+    旧实现一律返回 None，导致台账把 8 注的复式记成「成本未知/0 元」，
+    等于拿复式当单注比回报率。位置型注数其实是可以唯一还原的。
+    """
+    assert ticket_cost("七星彩", "06,01,06,06,06,06+04") == 2.0
+    # 首位两选 = 2 注 = 4 元
+    assert ticket_cost("七星彩", "6/8,3,4,5,6,7+2") == 4.0
+    # 2×2×1×1×1×2 = 8 注，特别号单选 → 16 元（真实台账里的复式票）
+    assert ticket_cost("七星彩", "08/09,01/03,08,06,07,03/09+11") == 16.0
+
+
+def test_qixingcai_position_dantuo_cost():
+    """位置型胆拖：胆位固定 + 拖位多选，注数同样可算（JS-20261214-06）。"""
+    # 4 个固定胆位 + 2 个两选拖位 + 特别号单选 = 4 注 = 8 元
+    assert ticket_cost("七星彩", "[胆:03,06,08,08]拖:08/09,03/09+00") == 8.0
+    # 位置不足 6 位 → 无法唯一还原，仍返回 None
+    assert ticket_cost("七星彩", "[胆:03,06]拖:08/09+00") is None

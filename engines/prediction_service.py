@@ -84,7 +84,7 @@ def other_schemes(scheme):
 
 
 def estimate_ticket_cost(rec):
-    """单注成本估算：只用能确定的票型，估不出的返回 None（不编数）。"""
+    """单注成本估算：优先按票面号码走单一真源，算不出才返回 None（不编数）。"""
     t = str(rec.get("type") or "")
     if "组六复式(5" in t:
         return 20.0
@@ -92,6 +92,18 @@ def estimate_ticket_cost(rec):
         return 40.0
     if t in ("组六", "组三", "直选", "单注"):
         return 2.0
+    # JS-20261214-04：复式/胆拖的成本本来就能从号码算准（utils/ticket_cost 是单一真源），
+    # 旧实现一律返回 None，导致「今日战报」把复式/胆拖记成"成本未知"——12-12 少算 140 元，
+    # 净额因此偏高估。现在先交给单一真源，真算不出（号码残缺/彩种未登记）才标未知。
+    try:
+        from utils.ticket_cost import ticket_cost
+        c = ticket_cost(rec.get("lot"), rec.get("nums"), pred_type=t)
+        if c is not None:
+            return float(c)
+    except Exception as e:
+        # 不静默吞：成本算不出来是「未知」，不是 0，也不该让整个战报崩掉，
+        # 但要留下可追的日志（代码体检会把裸 pass 判为静默吞异常）。
+        logger.debug("成本估算失败(lot=%s,type=%s): %s", rec.get("lot"), t, e)
     return None
 
 
@@ -606,6 +618,11 @@ class PredictionService:
                 # 而 Data.load 返回的是旧→新，这里需反转，否则 current_miss/breakthrough_score 全部失真
                 miss_data = miss_analyzer.analyze(list(reversed(arr)))
                 alerts = miss_analyzer.get_cold_alerts(1.5)
+                # JS-20261216-04：把算好的预警写回 miss_data，供下游冷号增强与
+                # SQI 遗漏信号读取。原来只打日志、没写回，两处下游读
+                # miss_data["cold_alerts"] 恒空 → 冷号增强永不触发、miss_signal 恒55。
+                if isinstance(miss_data, dict):
+                    miss_data["cold_alerts"] = alerts
                 if alerts:
                     alert_nums = [f"{n:02d}" for n, _ in alerts[:3]]
                     self.log(f"📈 {lot} 遗漏预警：{','.join(alert_nums)} 即将回补", "DEBUG")

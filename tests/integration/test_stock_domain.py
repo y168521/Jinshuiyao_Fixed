@@ -310,7 +310,26 @@ class TestStockDomainBacktest(unittest.TestCase):
         self.domain.teardown()
 
     def test_backtest_buy_hold_offline(self):
-        """买入持有回测在离线 mock 数据下应能产出报告。"""
+        """买入持有回测在离线 mock 数据下应能产出报告。
+
+        2026-12-15 校正：原实现嘴上说「离线 mock」，实际是靠本机
+        `金水谣数据` 行情缓存——缓存超过 1 天（fetcher._read_cache 的 TTL）
+        就必然红。机器状态不该决定测试成败，这里直接喂合成K线。
+        """
+        import pandas as pd
+
+        days = pd.date_range("2026-01-01", periods=40, freq="D")
+        # 缓涨 + 中途一次回撤，保证收益率/最大回撤都有非零值
+        closes = [10.0 + 0.1 * i - (1.0 if 20 <= i < 25 else 0) for i in range(40)]
+        df = pd.DataFrame({
+            "date": days,
+            "open": closes,
+            "close": closes,
+            "high": [c + 0.2 for c in closes],
+            "low": [c - 0.2 for c in closes],
+            "volume": [100000] * 40,
+        })
+        self.domain._data_cache = {"sh600519": df}
         result = self.domain.backtest(strategy="买入持有")
         self.assertTrue(result.get("success"), msg=result)
         self.assertIn("report", result)

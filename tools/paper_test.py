@@ -41,7 +41,7 @@ from utils.ticket_cost import ticket_cost
 from utils.ticket_expand import evaluate_ticket
 
 LEDGER = os.path.join(ROOT, "金水谣数据", "log", "paper_test.jsonl")
-LOTS = ["双色球", "大乐透", "七乐彩", "快乐8"]
+LOTS = ["双色球", "大乐透", "七乐彩", "快乐8", "福彩3D", "排列三", "七星彩"]
 STRATEGIES = ("A_3单注", "B_+合并", "C_+补位", "D_+胆拖", "E_+复式")
 
 
@@ -107,7 +107,12 @@ def build_strategies(lot, service):
     if not singles:
         return out
     def _cost(ts):
-        return float(sum(ticket_cost(lot, t) or 0 for t in ts))
+        # JS-20261214-06：算不出成本时返回 None（诚实标未知），不再 `or 0` 把复式当 0 元，
+        # 否则台账里"成本 0、中奖 5 元"会被读成无限回报率。
+        vals = [ticket_cost(lot, t) for t in ts]
+        if any(v is None for v in vals):
+            return None
+        return float(sum(vals))
     out["A_3单注"] = (list(singles), _cost(singles))
     m = merge_single(lot, singles)
     if m:

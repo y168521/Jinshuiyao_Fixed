@@ -12,7 +12,7 @@
   · 复式：组合数 × 2
   · 胆拖：C(拖, 需补) × 后区组合 × 2
   · 3D/排列三组六复式：C(n,3) × 2
-  · 七星彩位置复式：暂按 2 元/注的票面结构无法唯一还原，返回 None（调用方标不可比）
+  · 七星彩位置复式：各位可选数连乘 × 2（如 `08/09,01/03,08,06,07,03/09+11` = 2×2×1×1×1×2×1 = 8 注）
 """
 from __future__ import annotations
 
@@ -61,6 +61,30 @@ def ticket_cost(lot, nums, pred_type=None):
         if lot in ("福彩3D", "排列三"):
             combos = _c(len(ft), 3 - len(fd))
             return float(combos * 2) if combos else None
+        if lot == "七星彩":
+            # 位置型「胆拖」：胆位固定、拖位可多选；注数=各位置候选数连乘（JS-20261214-06）。
+            # 例：`[胆:03,06,08,08]拖:08/09,03/09+00` = 1×1×1×1×2×2×1 = 4 注 = 8 元。
+            head_raw, _, sp = str(nums).partition("+")
+            toks = []
+            for chunk in head_raw.replace("[", ",").replace("]", ",").split(","):
+                t = chunk.replace("胆:", "").replace("拖:", "").strip()
+                if t:
+                    toks.append(t)
+            if len(toks) != 6:
+                return None
+            combos = 1
+            for t in toks:
+                opts = [x for x in t.split("/") if x.strip().isdigit()]
+                if not opts:
+                    return None
+                combos *= len(opts)
+            sp = sp.strip()
+            if sp:
+                opts = [x for x in sp.split("/") if x.strip().isdigit()]
+                if not opts:
+                    return None
+                combos *= len(opts)
+            return float(combos * 2)
         return None
 
     rule = LOTTERY_RULES.get(lot) or {}
@@ -82,6 +106,25 @@ def ticket_cost(lot, nums, pred_type=None):
             return float(_c(len(front), 3) * 2)
         return 2.0
     if lot == "七星彩":
-        # 位置型复式（如 6/8）无法从字符串唯一还原注数，返回 None 让调用方标不可比。
-        return 2.0 if len(front) == 6 else None
+        # JS-20261214-06：位置型复式注数是可以唯一还原的——每位用 `/` 分隔多个候选，
+        # 注数＝各位置候选数连乘（特别号同理）。旧实现返回 None，导致台账把 8 注的票
+        # 记成「成本未知/0 元」，等于把复式当单注比。
+        raw = str(nums or "")
+        head, _, tail = raw.partition("+")
+        groups = [g.strip() for g in head.replace("，", ",").split(",") if g.strip()]
+        if len(groups) != 6:
+            return None
+        combos = 1
+        for g in groups:
+            opts = [x for x in g.replace("，", ",").split("/") if x.strip().isdigit()]
+            if not opts:
+                return None
+            combos *= len(opts)
+        sp = tail.strip()
+        if sp:
+            opts = [x for x in sp.replace("，", ",").split("/") if x.strip().isdigit()]
+            if not opts:
+                return None
+            combos *= len(opts)
+        return float(combos * 2)
     return 2.0

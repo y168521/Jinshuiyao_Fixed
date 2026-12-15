@@ -37,13 +37,15 @@ def test_today_report_totals_and_unknown_cost():
     assert rep["reviewed"] == 3
     assert rep["pending"] == 1
     assert rep["wins"] == 1
-    assert rep["cost"] == 22.0          # 20 + 2；双色球复式成本未知不计
-    assert rep["cost_unknown"] == 1
+    assert rep["cost"] == 24.0          # 20 + 2 + 双色球 6 红（单注口径）2
+    assert rep["cost_unknown"] == 0
     assert rep["prize"] == 173.0
-    assert rep["net"] == 151.0
+    assert rep["net"] == 149.0
     assert rep["by_lot"]["福彩3D"]["n"] == 3
     assert rep["by_lot"]["福彩3D"]["pending"] == 1
     assert rep["by_lot"]["福彩3D"]["wins"] == 1
-    assert rep["by_lot"]["双色球"]["unknown"] == 1
+    # JS-20261214-04：复式/胆拖不再记「未知」，能算就算准
+    assert rep["by_lot"]["双色球"]["unknown"] == 0
+    assert rep["by_lot"]["双色球"]["cost"] == 2.0
     assert len(rep["win_rows"]) == 1
     assert rep["win_rows"][0]["tier"] == "组六"

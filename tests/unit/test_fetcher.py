@@ -88,8 +88,14 @@ class TestNormalizeSymbol(unittest.TestCase):
         self.assertEqual(self.fetcher._normalize_symbol("300001"), "sz300001")
 
     def test_normalize_index_code(self):
-        """指数裸代码特例：000001/000300→sh、399001→sz（前端约定）"""
-        self.assertEqual(self.fetcher._normalize_symbol("000001"), "sh000001")
+        """指数裸代码特例：000300→sh、399001→sz；裸码000001=平安银行(sz)。
+
+        2026-12-15 校正（对齐 JS-20261215-05）：裸码 000001 不再是上证指数——
+        默认股票池 (\"000001\",\"平安银行\") 用的就是裸码，旧特例会把指数K线
+        挂在平安银行名下打分，该股全流程失真。带前缀的 sh000001 仍是上证指数。
+        """
+        self.assertEqual(self.fetcher._normalize_symbol("000001"), "sz000001")
+        self.assertEqual(self.fetcher._normalize_symbol("sh000001"), "sh000001")
         self.assertEqual(self.fetcher._normalize_symbol("000300"), "sh000300")
         self.assertEqual(self.fetcher._normalize_symbol("399001"), "sz399001")
 
