@@ -122,3 +122,24 @@ def test_no_research_with_real_reason_passes(monkeypatch):
     monkeypatch.setenv("NO_RESEARCH", "内部检查脚本，无需外部资料")
     ok, why = crt.check_staged()
     assert ok is True, why
+
+
+def test_audit_reads_res_id_from_commit_body(monkeypatch):
+    """JS-20261215-22：RES_ID 写在提交信息正文（%b）也算——只搜首行 %s 会误报 234a659。"""
+    monkeypatch.setattr(crt, "collect_commits", lambda days=7: [
+        ("234a659b", "2026-12-15", "feat: 集思广益环节机制设计文档",
+         ["docs/集思广益环节_机制设计.md"])])
+    monkeypatch.setattr(crt, "_git",
+                        lambda args: "feat: x\n\nRES_ID=RES-20261215-08"
+                        if "--pretty=format:%B" in " ".join(args) else "")
+    monkeypatch.setattr(crt, "load_ledger", lambda path=None: {"RES-20261215-08"})
+    assert crt.audit(days=7) == []
+
+
+def test_audit_still_flags_when_no_res_anywhere(monkeypatch):
+    monkeypatch.setattr(crt, "collect_commits", lambda days=7: [
+        ("deadbeef", "2026-12-15", "feat: 新增方案文档", ["docs/某机制设计.md"])])
+    monkeypatch.setattr(crt, "_git", lambda args: "feat: 新增方案文档")
+    monkeypatch.setattr(crt, "load_ledger", lambda path=None: set())
+    probs = crt.audit(days=7)
+    assert len(probs) == 1 and probs[0]["sha"] == "deadbeef"

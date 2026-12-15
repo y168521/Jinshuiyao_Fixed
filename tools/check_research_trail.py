@@ -292,12 +292,15 @@ def audit(days=7, ledger_path=LEDGER):
         need, why = needs_research(subject, added)
         if not need:
             continue
+        # JS-20261215-22：RES_ID / no-research 可能写在提交信息正文（%b）——只搜首行 %s
+        # 把 234a659（正文带 RES_ID=RES-20261215-08）误报成"没登记调研"。改取完整提交信息再搜。
+        full_msg = subject + "\n" + (_git(["log", "-1", "--pretty=format:%B", sha]) or "")
         # 有 RES 编号且台账里真有 → 通过
-        m = re.search(r"RES-(\d{8})-(\d+)", subject)
+        m = re.search(r"RES-(\d{8})-(\d+)", full_msg)
         if m and m.group(0) in used:
             continue
         # 明确声明不需要调研 → 通过
-        if "no-research" in subject.lower():
+        if "no-research" in full_msg.lower():
             continue
         js = extract_js(subject)
         problems.append({
