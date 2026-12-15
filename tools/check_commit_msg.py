@@ -23,7 +23,9 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 CR_ID_RE = re.compile(r"CR-\d{8}-\d{2}")
-NO_CR_RE = re.compile(r"NO_CR\s*=\s*[\"']?([^\"'\n\r]+)")
+# JS-20261215-23 自检发现：原正则不限位置——提交信息里解释"NO_CR=理由"这句话本身就会被匹配到而误放行。
+# 收紧为必须独占一行（行首）才算声明。
+NO_CR_RE = re.compile(r"^\s*NO_CR\s*=\s*[\"']?([^\"'\n\r]+)", re.MULTILINE)
 
 
 def _collective():

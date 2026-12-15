@@ -41,7 +41,7 @@
     {
       "idx": 0,
       "verdict": "部分采纳",
-      "evidence": "tools/check_commit_msg.py:38",
+      "evidence": "tools/check_commit_msg.py:40",
       "verify": "对读 tools/check_commit_msg.py::check_message 的错误提示（已带写法示例）与 tests/unit/test_commit_msg_gate.py 6 项",
       "result": "NO_CR 要求≥4字理由：错误信息已给出示例与两条逃生口，不算主观误杀；'防绕过'已由 check_review 对 boundary 完整性校验覆盖；'流程更重'属实（用必须写的边界清单换不返工），不采纳'简化掉'。",
       "note": "风险提醒，已具备",
@@ -50,7 +50,7 @@
     {
       "idx": 1,
       "verdict": "部分采纳",
-      "evidence": "tools/check_commit_msg.py:38",
+      "evidence": "tools/check_commit_msg.py:40",
       "verify": "对读 check_commit_msg.py 的 auto-sync 判定；check_review 读单个小 JSON，单测 0.1s 级",
       "result": "采纳③一部分：auto-sync 例外从'含 auto-sync 字样'收紧为 message 必须 auto-sync: automatic sync 开头（降低伪装）；①正则误杀风险低（CR_ID_RE 只匹配编号形态，特殊符号不影响）；②性能阻塞不成立（毫秒级）。",
       "note": "1 点已采纳收紧",

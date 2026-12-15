@@ -49,8 +49,16 @@ def test_no_cr_requires_reason(monkeypatch):
     _patch(monkeypatch)
     ok, _ = ccm.check_message("NO_CR=1")
     assert ok is False, "NO_CR=1 不算理由"
-    ok2, why = ccm.check_message('chore: 错别字 NO_CR="纯文档错别字，无需审议"')
+    ok2, why = ccm.check_message('chore: 错别字\n\nNO_CR="纯文档错别字，无需审议"')
     assert ok2 is True, why
+
+
+def test_no_cr_mentioned_in_prose_does_not_bypass(monkeypatch):
+    """自检发现的漏洞：正文里写"例外：NO_CR=理由"这句话本身不该被当成 NO_CR 声明。"""
+    _patch(monkeypatch)
+    msg = "fix: 随便改\n\n说明：如果琐碎改动可写 NO_CR=\"理由\" 放行。"
+    ok, _ = ccm.check_message(msg)
+    assert ok is False, "NO_CR 必须独占一行才算声明"
 
 
 def test_autosync_commit_passes(monkeypatch):
