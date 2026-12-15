@@ -363,3 +363,54 @@ def check_experience_field_completeness(today_str):
 # ---------------------------------------------------------------------------
 # 检查 6：调度器配置与代码同步
 # ---------------------------------------------------------------------------
+
+
+def check_worktree_zero():
+    """JS-20261215-23（完美闭环·遗留归零）：收工时不允许有未提交的源码/文档改动。
+
+    生成物/运行时噪音（check_trail_compliance.NOISE_PATTERNS，is_trail_required=False）不算；
+    其余（人写的 .py/.md 等）还留在工作区 → FAIL 列清单（要么提交、要么清理）。
+    """
+    import os
+    import sys
+    import subprocess
+    import importlib.util as _ilu
+    try:
+        base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        tools_dir = os.path.join(base, "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from git_exe import find_git
+        spec = _ilu.spec_from_file_location("ctc_zero_wt", os.path.join(tools_dir, "check_trail_compliance.py"))
+        ctc = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(ctc)
+    except Exception as e:
+        _report("闭环遗留归零", False, "检查不可用: %s（!=通过）" % e)
+        return
+    git = find_git()
+    if not git:
+        _report("闭环遗留归零", False, "git 不可用（!=通过）")
+        return
+    try:
+        r = subprocess.run([git, "-c", "core.quotepath=false", "status", "--porcelain", "-z"],
+                           cwd=base, capture_output=True)
+    except Exception as e:
+        _report("闭环遗留归零", False, "git status 失败: %s" % e)
+        return
+    raw = (r.stdout or b"").decode("utf-8", "replace")
+    parts = raw.split("\0")
+    paths, i = [], 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        st, path = entry[:2], entry[3:]
+        if st[0] in ("R", "C"):
+            i += 1
+        paths.append(path)
+    need = [p for p in paths if ctc.is_trail_required(p)]
+    if need:
+        _report("闭环遗留归零", False, "有 %d 个未提交的源码/文档改动: %s" % (len(need), "、".join(need[:6])))
+    else:
+        _report("闭环遗留归零", True, "无未提交源码/文档改动（生成物残留 %d 个不算）" % len(paths))

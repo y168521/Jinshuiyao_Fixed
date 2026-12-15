@@ -44,6 +44,7 @@ __all__ = [
     "check_trace_index",
     "check_variable_naming_convention",
     "check_wukaisan",
+    "check_worktree_zero",
     "get_changed_files_by_hash",
     "update_file_hash_baseline",
     "update_script_hash",

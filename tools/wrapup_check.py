@@ -96,6 +96,7 @@ def main():
     check_wukaisan(today_str)
     check_experience_quality()
     check_skip_frequency(today_str=today_str)
+    check_worktree_zero()  # JS-20261215-23 完美闭环·遗留归零
     check_tests(skip=args.skip_tests, today_str=today_str)
 
     # 汇总

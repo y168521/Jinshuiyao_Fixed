@@ -75,6 +75,16 @@ BOUNDARY_ITEMS = (
     "坏样本测试",
 )
 VALID_BOUNDARY_STATUS = ("已核实", "不适用")
+# JS-20261215-23（schema=3）：完美闭环清单——除边界清单外，还必须证明这 6 环都做了。
+CLOSURE_ITEMS = (
+    "问题实证",
+    "双向验证",
+    "接入点/告警出口",
+    "防漂移/防复发",
+    "遗留归零",
+    "事后观察",
+)
+VALID_CLOSURE_STATUS = ("已核实", "不适用")
 MIN_OPINION_CHARS = 40      # 避免模型回一句"无法判断"也充数
 MIN_VIEWS = 2               # 至少要 2 个不同模型的独立意见
 JS_ID_RE = re.compile(r"^JS-\d{8}-\d{2}$")
@@ -135,13 +145,14 @@ def start(topic, context_files=None, kind="general"):
         "id": rid,
         "topic": topic,
         "kind": kind,
-        "schema": 2,
+        "schema": 3,
         "context_files": list(context_files or []),
         "status": "open",
         "created_at": _now(),
         "views": [],
         "verdicts": [],
         "boundary": {},
+        "closure": {},
         "js": "",
     }
     save(d)
@@ -404,6 +415,23 @@ def add_boundary(rid, item, status, note=""):
     return d
 
 
+def add_closure(rid, item, status, note=""):
+    """JS-20261215-23（schema=3）：填一条闭环清单（问题实证/双向验证/接入点/防漂移/遗留归零/事后观察）。"""
+    d = load(rid)
+    if item not in CLOSURE_ITEMS:
+        raise ValueError("闭环项只能是 %s" % (list(CLOSURE_ITEMS),))
+    if status not in VALID_CLOSURE_STATUS:
+        raise ValueError("闭环状态只能是 %s" % (list(VALID_CLOSURE_STATUS),))
+    note = (note or "").strip()
+    if len(note) < 2:
+        raise ValueError("闭环项「%s」必须写证据说明（≥2字）" % item)
+    d.setdefault("closure", {})[item] = {
+        "status": status, "note": note, "at": _now(),
+    }
+    save(d)
+    return d
+
+
 def check_review(d):
     """闸门校验：返回 (ok, problems)。d 可以是 record dict 或 CR-id。"""
     if isinstance(d, str):
@@ -461,6 +489,18 @@ def check_review(d):
                 problems.append("边界清单项「%s」状态非法: %r" % (_item, _rec.get("status")))
             elif len(str(_rec.get("note") or "").strip()) < 2:
                 problems.append("边界清单项「%s」缺核实说明" % _item)
+    # JS-20261215-23（schema=3）：完美闭环清单 6 项必填
+    if int(d.get("schema") or 1) >= 3:
+        c = d.get("closure") or {}
+        for _item in CLOSURE_ITEMS:
+            _rec = c.get(_item)
+            if not isinstance(_rec, dict):
+                problems.append("闭环清单缺项：%s（schema3 必填）" % _item)
+                continue
+            if _rec.get("status") not in VALID_CLOSURE_STATUS:
+                problems.append("闭环清单项「%s」状态非法: %r" % (_item, _rec.get("status")))
+            elif len(str(_rec.get("note") or "").strip()) < 2:
+                problems.append("闭环清单项「%s」缺证据说明" % _item)
     if d.get("status") != "closed":
         problems.append("审议未闭环（status=%r）" % d.get("status"))
     if not JS_ID_RE.match(str(d.get("js") or "")):
@@ -590,6 +630,12 @@ def main(argv=None):
     p_b.add_argument("--status", required=True, choices=list(VALID_BOUNDARY_STATUS))
     p_b.add_argument("--note", default="")
 
+    p_cl2 = sub.add_parser("closure", help="填完美闭环清单（schema3 必填 6 项）")
+    p_cl2.add_argument("rid")
+    p_cl2.add_argument("--item", required=True, choices=list(CLOSURE_ITEMS))
+    p_cl2.add_argument("--status", required=True, choices=list(VALID_CLOSURE_STATUS))
+    p_cl2.add_argument("--note", default="")
+
     p_cl = sub.add_parser("close", help="闭环并关联 JS 编号")
     p_cl.add_argument("rid")
     p_cl.add_argument("--js", required=True)
@@ -628,6 +674,10 @@ def main(argv=None):
             d = add_boundary(args.rid, args.item, args.status, args.note)
             print("已登记边界项：%s = %s（累计 %d/%d）" % (
                 args.item, args.status, len(d.get("boundary") or {}), len(BOUNDARY_ITEMS)))
+        elif args.cmd == "closure":
+            d = add_closure(args.rid, args.item, args.status, args.note)
+            print("已登记闭环项：%s = %s（累计 %d/%d）" % (
+                args.item, args.status, len(d.get("closure") or {}), len(CLOSURE_ITEMS)))
         elif args.cmd == "close":
             d = close(args.rid, args.js)
             print("已闭环 %s -> %s" % (d["id"], d["js"]))
