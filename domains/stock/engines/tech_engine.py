@@ -10,6 +10,53 @@ import math
 logger = logging.getLogger(__name__)
 
 
+def calc_volume_profile(closes, volumes, top_n=3, bins=20):
+    """成交密集区（描述层）—— JS-20261215-11。
+
+    把收盘价按价格区间分桶，累计每桶成交量，返回成交最密的 top_n 个价位区间。
+    这是**对已发生事实的描述**：给定同样K线，任何人算出的结果都一样，可独立复核。
+
+    诚实边界（务必遵守）：
+    - 日K只有当日总成交量，无法区分大单/被套成本 → 这是"成交密集区近似"，
+      **不是真实筹码分布，更不代表"防守必反弹"**；
+    - 结果只做展示参考，不得当成买卖信号或"预测力"证据。
+
+    Returns: [{low, high, volume_share, volume}, ...] 按成交量占比降序。
+    """
+    if not closes or not volumes or len(closes) != len(volumes):
+        return []
+    pairs = [(float(c), float(v)) for c, v in zip(closes, volumes)
+             if c is not None and v is not None]
+    if not pairs:
+        return []
+    lo = min(c for c, _ in pairs)
+    hi = max(c for c, _ in pairs)
+    if hi <= lo:
+        # 全部同一价：单桶
+        total = sum(v for _, v in pairs)
+        return [{"low": lo, "high": hi, "volume_share": 1.0, "volume": total}]
+    width = (hi - lo) / bins
+    buckets = {}
+    for c, v in pairs:
+        idx = min(int((c - lo) / width), bins - 1)
+        b = buckets.setdefault(idx, {"volume": 0.0, "prices": []})
+        b["volume"] += v
+        b["prices"].append(c)
+    total = sum(b["volume"] for b in buckets.values())
+    if total <= 0:
+        return []
+    result = []
+    for idx, b in buckets.items():
+        result.append({
+            "low": round(lo + idx * width, 4),
+            "high": round(lo + (idx + 1) * width, 4),
+            "volume_share": round(b["volume"] / total, 4),
+            "volume": round(b["volume"], 2),
+        })
+    result.sort(key=lambda x: x["volume_share"], reverse=True)
+    return result[:top_n]
+
+
 class TechnicalEngine:
     """技术指标计算引擎"""
 
@@ -61,6 +108,10 @@ class TechnicalEngine:
         # 成交量分析
         if volumes:
             result["volume"] = self._calc_volume(volumes)
+
+        # JS-20261215-11：成交密集区（描述层，非预测信号）
+        # 用已有 closes/volumes，不新增数据源；纯描述可复核。
+        result["volume_profile"] = calc_volume_profile(closes, volumes, top_n=3)
 
         # 综合评价
         result["composite"] = self._composite_score(result)

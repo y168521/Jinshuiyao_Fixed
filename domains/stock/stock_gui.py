@@ -288,6 +288,8 @@ class StockAnalysisWindow:
             ("ma60", "MA60"),
             ("trend", "趋势方向"),
             ("strength", "趋势强度"),
+            # JS-20261215-11：成交密集区（历史事实描述，非预测信号）
+            ("volume_zone", "成交密集区"),
         ]
         for key, label in ind_items:
             row = tk.Frame(ind_frame, bg=Theme.BG_CARD)
@@ -688,6 +690,17 @@ class StockAnalysisWindow:
         # 趋势强度
         strength = trend.get("strength", 0)
         self._ind_labels["strength"].config(text=f"{strength:.1f}")
+
+        # JS-20261215-11：成交密集区（描述历史成交，不是"防守必反弹"预测）
+        zones = indicators.get("volume_profile") or []
+        if zones:
+            # 只显示最密的2个区，避免一行太长；占比%让人知道密度
+            parts = ["%.2f~%.2f(%.0f%%)" % (z["low"], z["high"], z["volume_share"] * 100)
+                     for z in zones[:2]]
+            self._ind_labels["volume_zone"].config(text=" / ".join(parts),
+                                                   fg=Theme.TEXT_SECONDARY)
+        else:
+            self._ind_labels["volume_zone"].config(text="--", fg=Theme.TEXT_MUTED)
 
         # 交易信号
         signals = result.get("signals", [])
