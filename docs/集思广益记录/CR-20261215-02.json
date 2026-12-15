@@ -1,0 +1,82 @@
+{
+  "id": "CR-20261215-02",
+  "topic": "代码质量多视角评审：审查本次新增/修改的两个工具 tools/collective_review.py（集思广益台账）与 tools/check_evidence_chain.py（证据链闸门真实性核验升级）。请找出真实 bug、边界错误、静默失败、可被绕过的口子，每条给出 文件/函数/行号 + 理由 + 建议；不确定就说不确定。",
+  "kind": "code",
+  "context_files": [
+    "tools/collective_review.py",
+    "tools/check_evidence_chain.py",
+    "tests/unit/test_collective_review.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-15T10:38:05",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:38:08",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:38:08",
+      "opinion": "（1）真实 bug：  \ntools/collective_review.py 的 `add_verdict` 函数未验证 `evidence` 中文件/行号有效性（行号越界、文件不存在、空行）。  \n依据：`test_verdict_requires_real_evidence` 测试未覆盖实际存储后校验环节（如 `evidence=\"invalid.py:5\"` 是否静默存档）。  \n建议：在 `add_verdict` 中增加 `os.path.exists(evidence.split(':')[0])` 和 `line_count(evidence.split(':')[1])` 校验，失败抛 `ValueError`。\n\n（2）边界错误：  \n`check_evidence_chain.py` 解析证据块时，若文档存在多个 `<!-- EVIDENCE_CHAIN -->` 块且字段数相同，可能误选非有效块。  \n依据：`extract_block` 仅取字段最全的块，未考虑内容有效性（如 `审议编号` 是否匹配当前 CR-ID）。  \n建议：增加对 `审议编号` 的校验（`block[\"审议编号\"] == current_cr_id`）。\n\n（3）静默失败风险：  \n`check_evidence_chain.py` 中 `git_cached` 未捕获 `git diff` 调用失败（如暂存区为空），可能静默返回空导致误判。  \n依据：`StagedReadError` 抛出失败但未处理 `git` 命令可能失败的其他场景（如权限不足）。  \n建议：在 `git_cached` 中增加对 `out.returncode` 的校验（非0时抛 `StagedReadError`）。\n\n（4）可绕过口子：  \n`check_evidence_chain.py` 允许篡改 `暂存区` 新增的文档（如 `--diff-filter=A` 未过滤非分析类文件）。  \n依据：`is_analysis_doc` 仅检查路径关键词，未校验 `暂存区` 内容是否为分析类文档。  \n建议：在 `staged_new_files` 中增加 `is_analysis_doc` 过滤。\n\n（5）不确定：  \n`collective_review.py` 是否在 `check` 阶段强制校验 `verdict` 是否包含 `PENDING_VERDICT`？需查看 `check` 函数逻辑。",
+      "error": null,
+      "chars": 1057
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:39:15",
+      "opinion": "{\n    \"tools/collective_review.py\":\n        [\n            {\"file\": \"tools/collective_review.py\", \"function\": \"start\", \"line\": 35, \"reason\": \"议题和参考文件为空可能导致后续无法验证\", \"suggestion\": \"应提供默认值或提示输入\"},\n            {\"file\": \"tools/collective_review.py\", \"function\": \"ask\", \"line\": 54, \"reason\": \"同模型多次调用会被允许，违反至少两个模型的要求\", \"suggestion\": \"增加模型唯一性校验\"},\n            {\"file\": \"tools/collective_review.py\", \"function\": \"verdict\", \"line\": 72, \"reason\": \"未校验证据文件是否存在和行号有效性\", \"suggestion\": \"增加文件和行号存在性校验\"},\n            {\"file\": \"tools/check_evidence_chain.py\", \"function\": \"extract_block\", \"line\": 60, \"reason\": \"可能误抓示例证据块\", \"suggestion\": \"增加示例块过滤逻辑\"},\n            {\"file\": \"tools/check_evidence_chain.py\", \"function\": \"_looks_filled\", \"line\": 1, \"reason\": \"未定义，可能无法有效糊弄检测\", \"suggestion\": \"实现该函数进行非空和非占位符校验\"}\n        ],\n    \"tools/check_evidence_chain.py\":\n        [\n            {\"file\": \"tools/check_evidence_chain.py\", \"function\": \"extract_block\", \"line\": 60, \"reason\": \"可能误抓示例证据块\", \"suggestion\": \"增加示例块过滤逻辑\"},\n            {\"file\": \"tools/check_evidence_chain.py\", \"function\": \"_looks_filled\", \"line\": 1, \"reason\": \"未定义，可能无法有效糊弄检测\", \"suggestion\": \"实现该函数进行非空和非占位符校验\"}\n        ]\n}",
+      "error": null,
+      "chars": 1161
+    },
+    {
+      "perspective": "安全与口径单一真源专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:39:24",
+      "opinion": "{\n  \"文件/函数/行号\": \"tools/collective_review.py:215\",\n  \"理由\": \"在 `add_verdict` 方法中，验证脚本的执行结果未被检查，可能导致静默失败。\",\n  \"建议\": \"在 `add_verdict` 方法中增加对验证脚本执行结果的检查，确保验证脚本返回了预期的结果。例如，可以检查 `result` 是否包含预期的通过信息。\"\n}",
+      "error": null,
+      "chars": 195
+    }
+  ],
+  "verdicts": [
+    {
+      "idx": 1,
+      "verdict": "部分采纳",
+      "evidence": "tools/check_evidence_chain.py:287; tools/collective_review.py:269",
+      "verify": "逐条对读 tools/collective_review.py::add_verdict 与 tools/check_evidence_chain.py::_git_cached/check_staged/_check_text；新增用例 test_any_complete_block_passes_even_if_example_first 实跑（30 passed）",
+      "result": "4 条判断里 1 条属实：extract_block 同字段数按出现顺序取第一 → 真块可能被示例块压掉；已改为'任一块完整合规即通过'+补测试。另 3 条与当前代码不符：add_verdict 已调 check_evidence_ref 校验存在/越界/空行；_git_cached 已查 returncode!=0 抛 StagedReadError；check_staged 已用 is_analysis_doc 过滤。第 5 条它自己说不确定，属实：check_review 确实强制拦 PENDING（需验证）不闭环。",
+      "note": "1 真已修 / 3 条误报 / 1 条存疑已核",
+      "at": "2026-12-15T10:40:15"
+    },
+    {
+      "idx": 2,
+      "verdict": "证伪",
+      "evidence": "tools/collective_review.py:121; tools/collective_review.py:184; tools/collective_review.py:269; tools/check_evidence_chain.py:123",
+      "verify": "对读 collective_review.start/ask/add_verdict 与 check_evidence_chain._looks_filled；tests/unit/test_collective_review.py 7 项 + test_zz_evidence_chain_gate.py 23 项实跑全绿",
+      "result": "5 条里 4 条与代码事实相反：start 有 len(topic)<4 校验；ask 已按 model_id 去重且不足 2 抛 RuntimeError；add_verdict 已校验证据存在/行号/空行；_looks_filled 已在（line 123）。剩 1 条 extract_block 示例块问题已由 JS-15 取最多字段 + JS-17 任一块合规解决。整条判证伪（模型读到被截断的上下文后臆测）。",
+      "note": "误报为主，不采信；其行号 35/54/72/60 与真实代码对不上",
+      "at": "2026-12-15T10:40:15"
+    },
+    {
+      "idx": 3,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:263",
+      "verify": "对读 add_verdict 对 verify/result 的强制校验与模块头部设计说明（验证在提交前由人/脚本实跑，pre-commit 钩子不执行脚本）",
+      "result": "承认'未自动执行验证脚本'为设计选择（钩子不跑重活/联网；由人实跑后把输出摘要写进 result）；不采纳'result 必须含通过信息'——证伪题本来就要写'实测相反'，强塞'通过'字样会逼出假话。已要求 verify/result 非空才算核实。",
+      "note": "1 点属实（已知边界），建议不采",
+      "at": "2026-12-15T10:40:15"
+    }
+  ],
+  "js": "JS-20261215-18",
+  "asked_at": "2026-12-15T10:39:28",
+  "closed_at": "2026-12-15T10:40:15"
+}

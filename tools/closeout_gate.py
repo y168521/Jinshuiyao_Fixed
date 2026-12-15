@@ -13,8 +13,9 @@
   9. 留痕文件行数骤降闸 —— 防"误把并发会话的中间态当最终版提交"导致历史留痕丢失
  10. 未跟踪源码闸 —— 防"新建目录被 git status 折叠成一行，源码数月未入库"
  11. 孤儿检查器闸 —— 防"检查脚本写完没人接进调用链，问题抓到了也没人看见"
+ 12. 编号四处齐全闸 —— 防"今天有登记但某个 JS 编号缺汇总行/明细段/经验箱"（JS-20261215-16）
 
-硬阻断项（FAIL 即禁止收工）：1-5、8-11；6/7 仅告警。可用 --override 紧急跳过。
+硬阻断项（FAIL 即禁止收工）：1-5、8-12；6/7 仅告警。可用 --override 紧急跳过。
 """
 
 import io
@@ -689,6 +690,31 @@ def main():
 
     # 11: 孤儿检查器闸（JS-20260925-05）—— 防"检查脚本写完没人接进调用链"
     if not _check_orphan_checkers():
+        all_ok = False
+
+    # 12: 编号四处齐全闸（JS-20261215-16）——
+    # 旧门禁只查"今天有没有任意一条登记"；2026-12-15 复盘查出汇总表缺 14 行、
+    # 一个任务三件套全无、一个补提交只剩悬空号、经验箱缺条目，一次都没响。
+    try:
+        import importlib.util as _ilu3
+        _spec3 = _ilu3.spec_from_file_location(
+            "check_trail_compliance",
+            os.path.join(BASE_DIR, "tools", "check_trail_compliance.py"),
+        )
+        _ctc = _ilu3.module_from_spec(_spec3)
+        _spec3.loader.exec_module(_ctc)
+        ok_m, msg_m, missing_m = _ctc.check_js_matrix()
+        if ok_m:
+            print("  [OK] 编号四处齐全闸: %s" % msg_m)
+        else:
+            print("  [FAIL] 编号四处齐全闸: %s" % msg_m)
+            for js, lack in sorted((missing_m or {}).items()):
+                print("         %s 缺: %s" % (js, "、".join(lack)))
+            print("         四处 = 交接中心bullet / 总索引汇总行 / 总索引明细段 / 经验箱")
+            all_ok = False
+    except Exception as e:
+        # 不可用 ≠ 通过：闸坏了自己必须报红（否则又是不会响的警报器）
+        print("  [FAIL] 编号四处齐全闸: 检查不可用 (%s: %s) → 禁止收工" % (type(e).__name__, e))
         all_ok = False
 
     _log_gate_result(all_ok, override)

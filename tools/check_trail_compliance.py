@@ -234,6 +234,89 @@ def latest_source_mtime(paths):
     return latest
 
 
+# ============================================================================
+# 编号四处齐全校验（JS-20261215-16）
+# ============================================================================
+# 背景：2026-12-15 复盘查出——旧门禁只查「今天有没有任意一条登记」，
+# 一整天 17 个编号里：汇总表缺 14 行、一个任务(02)三件套全无、一个补提交(06)
+# 只剩悬空号、经验箱缺 13 条目，门禁一次都没响。
+# 规矩：今天提交里出现的每个 JS 编号，必须在四处都留名（缺一即 FAIL）：
+#   ① 交接中心 bullet   `- **JS-编号（`
+#   ② 总索引汇总表行     `| JS-编号 |`
+#   ③ 总索引明细段       `## JS-编号 `
+#   ④ 经验箱              完整出现 `JS-编号`（`12/13` 简写不算 13 有记录）
+# 只查「今天 git 提交里出现的编号」，历史欠账不追。
+
+_JS_ID_RE = re.compile(r"JS-\d{8}-\d{2}(?:/\d{2})*")
+
+
+def extract_js_ids(text):
+    """从文本提取 JS 编号；`JS-YYYYMMDD-12/13` 简写展开成两个完整编号。"""
+    out = set()
+    for m in _JS_ID_RE.finditer(text or ""):
+        sid = m.group(0)
+        head, nums = sid.rsplit("-", 1)
+        for n in nums.split("/"):
+            out.add("%s-%s" % (head, n))
+    return out
+
+
+def today_commit_js_ids(day=None):
+    """今日（本地日期）提交里出现过的 JS 编号；git 不可用返回 None（≠ 通过）。"""
+    day = day or today_str()
+    lines, rc = _run_git(["log", "--since=%s 00:00:00" % day,
+                          "--pretty=format:%s%n%b"])
+    if rc != 0:
+        return None
+    return sorted(extract_js_ids("\n".join(lines)))
+
+
+def check_js_matrix(ids=None, base_dir=None):
+    """返回 (ok, msg, missing: dict[js -> list[str]])。
+
+    ids 不传则查今天提交里的编号；base_dir 默认 BASE_DIR（测试可注入临时目录）。
+    """
+    if ids is None:
+        ids = today_commit_js_ids()
+        if ids is None:
+            return False, "git log 不可用，取不到今日提交编号（这不等于通过）", {}
+    ids = sorted(set(ids))
+    if not ids:
+        return True, "今日提交未出现 JS 编号（0 个）", {}
+
+    base = base_dir or BASE_DIR
+    paths = {
+        "交接中心": os.path.join(base, TRAIL_FILES["交接中心"]),
+        "总索引": os.path.join(base, TRAIL_FILES["总索引"]),
+        "经验箱": os.path.join(base, TRAIL_FILES["经验箱"]),
+    }
+    texts = {}
+    for k, fp in paths.items():
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                texts[k] = f.read()
+        except Exception as e:
+            return False, "读取 %s 失败: %s（这不等于通过）" % (k, e), {}
+
+    missing = {}
+    for js in ids:
+        esc = re.escape(js)
+        lack = []
+        if not re.search(r"^- \*\*" + esc + r"[（(]", texts["交接中心"], re.M):
+            lack.append("交接中心bullet")
+        if not re.search(r"^\| " + esc + r" \|", texts["总索引"], re.M):
+            lack.append("总索引汇总行")
+        if not re.search(r"^## " + esc + r"[ \u3000]", texts["总索引"], re.M):
+            lack.append("总索引明细段")
+        if js not in texts["经验箱"]:
+            lack.append("经验箱")
+        if lack:
+            missing[js] = lack
+    if missing:
+        return False, "今日 %d 个编号里 %d 个四处不全" % (len(ids), len(missing)), missing
+    return True, "今日 %d 个编号四处齐全" % len(ids), {}
+
+
 def main():
     if os.environ.get("SKIP_TRAIL_CHECK") == "1":
         print("[trail] SKIP 留痕检查（SKIP_TRAIL_CHECK=1）")
@@ -278,6 +361,17 @@ def main():
         return 1
 
     print("[trail] OK 三件套齐全，留痕合规")
+
+    # 编号四处齐全校验（JS-20261215-16）
+    ok_m, msg_m, missing_m = check_js_matrix()
+    if not ok_m:
+        print("[trail-matrix] FAIL %s" % msg_m)
+        for js, lack in sorted(missing_m.items()):
+            print("[trail-matrix]   %s 缺: %s" % (js, "、".join(lack)))
+        print("[trail-matrix] 四处 = 交接中心bullet / 总索引汇总行 / 总索引明细段 / 经验箱")
+        print("[trail-matrix] 修复：给缺的编号补齐四处留痕再提交")
+        return 1
+    print("[trail-matrix] OK %s" % msg_m)
     return 0
 
 

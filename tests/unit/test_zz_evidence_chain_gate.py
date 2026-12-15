@@ -1,18 +1,47 @@
 # -*- coding: utf-8 -*-
-"""JS-20261215-15 证据链闸门：先喂坏样本证明会红（不能只是摆设）。"""
+"""JS-20261215-15/17 证据链闸门：先喂坏样本证明会红（不能只是摆设）。
+
+JS-20261215-17 加强：2026-12-15 实测发现旧闸门是"格式闸"——一份 7 行糊弄块
+（视角来源=我自己 / 证据行号=a.py:1(不存在) / 验证脚本=没脚本 / 自检记录=已通过。/
+真实数据=我编的 / 多口径统计=均值 中位 胜率）直接 rc=0 过关。
+本次把每条都升级为**真实核验**，并把集思广益落到有据可查的 CR 台账。
+"""
+import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.abspath(os.path.join(_HERE, "..", ".."))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+import tools.check_evidence_chain as cec  # noqa: E402
 from tools.check_evidence_chain import (  # noqa: E402
     check_file, is_analysis_doc, parse_fields, extract_block,
 )
+
+CR_ID = "CR-20261215-99"
+CR_GOOD = {
+    "id": CR_ID,
+    "topic": "测试议题：一个好样本",
+    "status": "closed",
+    "js": "JS-20261215-99",
+    "views": [
+        {"perspective": "数据质量", "model": "m-one",
+         "opinion": "观点一：" + "这是一条足够长的独立意见，用来满足有效性校验的最低字数要求。" * 2, "chars": 60, "error": None},
+        {"perspective": "反方", "model": "m-two",
+         "opinion": "观点二：" + "这是一条来自另一个模型的独立意见，用来满足有效性校验的最低字数要求。" * 2, "chars": 60, "error": None},
+    ],
+    "verdicts": [
+        {"idx": 0, "verdict": "采纳", "evidence": "tools/collective_review.py:1",
+         "verify": "pytest -q", "result": "ok"},
+        {"idx": 1, "verdict": "证伪", "evidence": "tools/collective_review.py:2",
+         "verify": "pytest -q", "result": "实测相反"},
+    ],
+}
 
 GOOD = """# 某某口播提炼与核查
 
@@ -21,11 +50,13 @@ GOOD = """# 某某口播提炼与核查
 <!-- EVIDENCE_CHAIN
 视角数: 2
 视角来源: 数据质量专家; 策略有效性专家
-证据行号: domains/foo.py:12; tools/bar.py:88
-验证脚本: tools/research/verify_xxx.py
+证据行号: tools/check_evidence_chain.py:1; tools/collective_review.py:1
+验证脚本: tests/unit/test_zz_evidence_chain_gate.py
 自检记录: 人造样本先自检通过(阳性[60]/阴性[80]均符合预期)
 真实数据: 上证8771根真实日K(1990-2026)
-多口径统计: 均值+中位+胜率三者并列,与基线对比
+多口径统计: 均值+8.2%/中位-1.1%/胜率39~42%,与基线对比
+证伪记录: 放量上涨必起爆被真实K线证伪(放量上涨次日胜率39~42%)
+审议编号: CR-20261215-99
 -->
 """
 
@@ -41,6 +72,19 @@ def check_text(text):
 
 
 class TestEvidenceGate(unittest.TestCase):
+    """用临时集合目录提供一张合规的 CR 记录，隔离真实台账。"""
+
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp()
+        with open(os.path.join(self._tmp, CR_ID + ".json"), "w", encoding="utf-8") as f:
+            json.dump(CR_GOOD, f, ensure_ascii=False)
+        self._p = patch.object(cec, "COLLECTIVE_DIR", self._tmp)
+        self._p.start()
+
+    def tearDown(self):
+        self._p.stop()
+        import shutil
+        shutil.rmtree(self._tmp, ignore_errors=True)
 
     def test_good_block_passes(self):
         ok, why = check_text(GOOD)
@@ -52,7 +96,7 @@ class TestEvidenceGate(unittest.TestCase):
         self.assertTrue(any("缺少" in w for w in why))
 
     def test_missing_field_fails(self):
-        bad = GOOD.replace("验证脚本: tools/research/verify_xxx.py\n", "")
+        bad = GOOD.replace("验证脚本: tests/unit/test_zz_evidence_chain_gate.py\n", "")
         ok, why = check_text(bad)
         self.assertFalse(ok)
         self.assertTrue(any("缺字段：验证脚本" in w for w in why), why)
@@ -71,14 +115,14 @@ class TestEvidenceGate(unittest.TestCase):
         self.assertTrue(any("视角数必须>=2" in w for w in why), why)
 
     def test_fake_line_number_fails(self):
-        bad = GOOD.replace("证据行号: domains/foo.py:12; tools/bar.py:88",
+        bad = GOOD.replace("证据行号: tools/check_evidence_chain.py:1; tools/collective_review.py:1",
                            "证据行号: 我看了代码觉得没问题")
         ok, why = check_text(bad)
         self.assertFalse(ok)
         self.assertTrue(any("文件:行号" in w for w in why), why)
 
     def test_only_mean_fails(self):
-        bad = GOOD.replace("多口径统计: 均值+中位+胜率三者并列,与基线对比",
+        bad = GOOD.replace("多口径统计: 均值+8.2%/中位-1.1%/胜率39~42%,与基线对比",
                            "多口径统计: 均值跑赢基线")
         ok, why = check_text(bad)
         self.assertFalse(ok)
@@ -91,12 +135,94 @@ class TestEvidenceGate(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("自检" in w for w in why), why)
 
+    # ── JS-20261215-17 新增：旧闸门挡不住的"瞎写"必须被拦 ──
+    def test_single_view_source_fails(self):
+        bad = GOOD.replace("视角来源: 数据质量专家; 策略有效性专家", "视角来源: 我自己")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("视角来源须 >=2 个不同来源" in w for w in why), why)
+
+    def test_nonexistent_evidence_file_fails(self):
+        bad = GOOD.replace("证据行号: tools/check_evidence_chain.py:1; tools/collective_review.py:1",
+                           "证据行号: a.py:1")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("证据文件不存在" in w for w in why), why)
+
+    def test_out_of_range_line_fails(self):
+        bad = GOOD.replace("证据行号: tools/check_evidence_chain.py:1; tools/collective_review.py:1",
+                           "证据行号: tools/collective_review.py:999999")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("越界" in w for w in why), why)
+
+    def test_script_must_exist(self):
+        bad = GOOD.replace("验证脚本: tests/unit/test_zz_evidence_chain_gate.py",
+                           "验证脚本: tools/research/verify_xxx.py")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("验证脚本必须指向" in w for w in why), why)
+
+    def test_selfcheck_only_pass_fails(self):
+        bad = GOOD.replace("自检记录: 人造样本先自检通过(阳性[60]/阴性[80]均符合预期)",
+                           "自检记录: 已通过。")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("反面自检" in w for w in why), why)
+
+    def test_multi_metric_needs_numbers(self):
+        bad = GOOD.replace("多口径统计: 均值+8.2%/中位-1.1%/胜率39~42%,与基线对比",
+                           "多口径统计: 均值+中位+胜率三者并列,与基线对比")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("具体数字" in w for w in why), why)
+
+    def test_missing_falsified_record_fails(self):
+        bad = GOOD.replace("证伪记录: 放量上涨必起爆被真实K线证伪(放量上涨次日胜率39~42%)\n", "")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("缺字段：证伪记录" in w for w in why), why)
+
+    def test_fake_review_id_fails(self):
+        bad = GOOD.replace("审议编号: CR-20261215-99", "审议编号: CR-20261215-98")
+        ok, why = check_text(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("审议记录不存在" in w for w in why), why)
+
+    def test_review_with_same_model_twice_fails(self):
+        """审议记录里两个视角是同一个模型 → 不算集思广益，闸门必须拦。"""
+        bad = json.loads(json.dumps(CR_GOOD))
+        bad["views"][1]["model"] = "m-one"
+        with open(os.path.join(self._tmp, CR_ID + ".json"), "w", encoding="utf-8") as f:
+            json.dump(bad, f, ensure_ascii=False)
+        ok, why = check_text(GOOD)
+        self.assertFalse(ok)
+        self.assertTrue(any("不合规" in w for w in why), why)
+
     def test_trigger_scope(self):
         """只触发分析类文档；普通代码/数据不误伤。"""
         self.assertTrue(is_analysis_doc("docs/口播提炼与核查.md"))
         self.assertTrue(is_analysis_doc("docs/数据验证.md"))
         self.assertFalse(is_analysis_doc("domains/stock/domain.py"))
         self.assertFalse(is_analysis_doc("金水谣数据/data.json"))
+
+    def test_any_complete_block_passes_even_if_example_first(self):
+        """CR-20261215-02 评审指出：两块字段数相同（示例也写满9字段）时旧逻辑按出现顺序
+        取第一个 → 真块被忽略。改为任一块完整合规即通过。"""
+        example = """<!-- EVIDENCE_CHAIN
+视角数: 2
+视角来源: 示例甲; 示例乙
+证据行号: a.py:1
+验证脚本: x.py
+自检记录: 失败后通过
+真实数据: 示例
+多口径统计: 均值1 中位2 胜率3
+证伪记录: 示例
+审议编号: CR-20261215-98
+-->"""
+        doc = "# 文档\n\n正文示例：\n" + example + "\n\n真块：\n\n" + GOOD
+        ok, why = check_text(doc)
+        self.assertTrue(ok, "应识别第二块完整证据块：%s" % why)
 
 
 if __name__ == "__main__":
@@ -128,5 +254,38 @@ class TestEvidenceBlockExtraction(unittest.TestCase):
 正文里写个示例：<!-- EVIDENCE_CHAIN ... -->
 
 """ + GOOD
-        ok, why = check_text(doc)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, CR_ID + ".json"), "w", encoding="utf-8") as f:
+                json.dump(CR_GOOD, f, ensure_ascii=False)
+            with patch.object(cec, "COLLECTIVE_DIR", d):
+                ok, why = check_text(doc)
         self.assertTrue(ok, "应跳过示例块、取到真证据块：%s" % why)
+
+
+class TestStagedContentIsAuthoritative(unittest.TestCase):
+    """JS-20261215-17：钩子必须校验**暂存区**内容，不能读工作区。
+
+    漏洞（集思广益反馈指出）：旧 check_staged 用 check_file(工作区路径)；
+    先暂存一份没证据块的坏文档，再把工作区改成带证据块的好文档（不 add），
+    闸门看工作区=好、提交进去的却是暂存区那份坏的。
+    """
+
+    def test_staged_bad_worktree_good_still_fails(self):
+        bad = "# 提炼\n\n没有证据块\n"
+        with patch.object(cec, "staged_new_files", lambda: ["docs/某某提炼.md"]), \
+                patch.object(cec, "_staged_text", lambda rel: bad), \
+                patch.object(cec, "check_file",
+                             side_effect=AssertionError("不应再读工作区文件")):
+            ok, why = cec.check_staged()
+        self.assertFalse(ok)
+        self.assertIn("缺少", why)
+
+    def test_staged_good_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, CR_ID + ".json"), "w", encoding="utf-8") as f:
+                json.dump(CR_GOOD, f, ensure_ascii=False)
+            with patch.object(cec, "staged_new_files", lambda: ["docs/某某提炼.md"]), \
+                    patch.object(cec, "_staged_text", lambda rel: GOOD), \
+                    patch.object(cec, "COLLECTIVE_DIR", d):
+                ok, why = cec.check_staged()
+        self.assertTrue(ok, why)

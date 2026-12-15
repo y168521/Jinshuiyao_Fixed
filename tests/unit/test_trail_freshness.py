@@ -120,6 +120,8 @@ class TestMainWiring:
             _write(tmp_path / rel, TRAIL_TODAY, mtime=trail_mtime)
         _write(tmp_path / "core" / "x.py", "print(1)\n", mtime=src_mtime)
         monkeypatch.setattr(ctc, "get_staged_files", lambda: ["core/x.py"])
+        # 本文件只测"新鲜度"口径；矩阵校验另有 test_trail_matrix_gate.py 测
+        monkeypatch.setattr(ctc, "today_commit_js_ids", lambda day=None: [])
 
     def test_main_blocks_stale(self, tmp_path, monkeypatch, capsys):
         now = time.time()
@@ -143,6 +145,7 @@ class TestMainWiring:
         for rel in ctc.TRAIL_FILES.values():
             _write(tmp_path / rel, TRAIL_TODAY, mtime=now)
         monkeypatch.setattr(ctc, "get_staged_files", lambda: ["core/gone.py"])
+        monkeypatch.setattr(ctc, "today_commit_js_ids", lambda day=None: [])
         rc = ctc.main()
         assert rc == 0
 
@@ -224,4 +227,5 @@ class TestRuntimeArtifactsExcluded:
         monkeypatch.setattr(ctc, "get_staged_files",
                             lambda: ["core/x.py",
                                      "金水谣数据/log/archive_baseline.json"])
+        monkeypatch.setattr(ctc, "today_commit_js_ids", lambda day=None: [])
         assert ctc.main() == 0, "运行时状态文件重写后仍被当成改动基准，假警未除"
