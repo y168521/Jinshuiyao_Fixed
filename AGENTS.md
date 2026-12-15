@@ -50,6 +50,7 @@
 > - **编号分配**：`E:\Python314\python.exe tools/next_js_number.py` 输出今天下一个可用 JS 编号（如 `JS-20260924-13`），取号后立即使用，避免撞号。`--dry-run` 查看已用编号。
 > - **安全追加**：写留痕前用 `E:\Python314\python.exe tools/safe_append.py --file <文件> --content <内容>`，脚本会先 `git pull --rebase` 拉取最新再追加，减少多 AI 并发覆盖。**留痕三件套只追加不修改已有行**。
 > - **日期容错**：留痕检查支持 `2026-09-24` / `2026/9/24` / `9月24日` / `JS-20260924-NN` 等多种日期格式，不会因格式不同误判。
+> - **多 AI 并行五条（JS-20261215-22 撞号后加）**：①取号必须走 `E:\Python314\python.exe tools/next_js_number.py`（原子锁 60 分钟，长任务 `--renew`；手写编号会导致撞号）；②**禁止 `git add -A`**，只加自己改的文件；③同机两个 AI 会话优先各开 git worktree；④三件套只追加（优先 tools/safe_append.py）；⑤撞号后到者改号（参照 JS-20261215-21→22），不篡改对方已提交编号。
 
 ---
 
