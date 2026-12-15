@@ -1,0 +1,105 @@
+{
+  "id": "CR-20261215-06",
+  "topic": "设计并落地两处强制：A) git commit-msg 钩子——每个提交信息必须含一条已闭环且 check_review 通过的 CR 编号（或写 NO_CR=≥4字理由）；例外：自动同步脚本提交（message 含 auto-sync）放行。B) collective_review 新 schema=2 的 CR 结案前必须填齐「边界清单」6 项（空值/异常路径/重复并发/旧数据兼容/失败与告警出口/坏样本测试），每项写已核实或不适用+理由。旧 CR 按 schema=1 兼容不追溯。请从你的视角指出：这套强制最可能在哪里误杀正常提交、或被人/脚本绕过、或让流程更重？给3条最该注意的具体建议（300字内）。",
+  "kind": "general",
+  "context_files": [
+    "tools/collective_review.py",
+    "tools/install_hooks.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-15T13:14:04",
+  "views": [
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:14:08",
+      "opinion": "{\n     \"**判断**：这套强制最可能误杀正常提交在 commit-msg 钩子的 NO_CR 理由要求上，因为理由需≥4字且必须合理，正常小修小补提交可能被误判；最可能被人/脚本绕过在 collective_review 结案检查，如果脚本未正确填充边界清单；最可能导致流程更重在新 schema=2 的 6 项边界清单，增加了验证负担。**依据**：参考文件 tools/collective_review.py 显示审议需严格证据链，但未直接涉及提交钩子，故对钩子部分不确定；边界清单要求源于新 schema，可能过度约束正常流程。**建议**：1. 定义 NO_CR 理由的明确指导方针，避免主观误判；2. 实现自动化工具监控提交和 CR 关联，防止绕过；3. 定期审查边界清单必要性，简化流程以提升效率。\"",
+      "error": null,
+      "chars": 361
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:14:59",
+      "opinion": "判断：强制A易误杀正常提交，强制B增加流程负担；存在绕过风险。\n\n依据：\n1. git钩子可能因正则校验不严误杀（如提交信息含特殊符号或未正确分割字段）；\n2. collective_review schema=2的边界清单（6项）需人工逐条核验，开发耗时增加；\n3. 自动同步脚本例外依赖message含auto-sync，可能被恶意脚本滥用（如修改提交信息伪装自动同步）。\n\n建议：\n1. git钩子增加容错机制（如忽略大小写、补充校验失败原因），参考【EVIDENCE_RE】正则需扩展特殊字符处理；\n2. collective_review钩子（check_evidence_chain.py）优化性能，避免频繁校验阻塞提交；\n3. 自动同步脚本例外需结合代码哈希或日志审计，防止非自动提交伪装通过。",
+      "error": null,
+      "chars": 354
+    },
+    {
+      "perspective": "反方与认知偏差视角",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:15:17",
+      "opinion": "{\n    \"判断\": [\n        \"强制 A 可能误杀正常提交，因开发者忘记 NO_CR=≥4字理由或自动同步脚本未加 message。\",\n        \"强制 B 可能被脚本绕过，因边界清单需手动填写，脚本可伪造。\",\n        \"流程更重，增加提交负担和沟通成本。\"\n    ],\n    \"依据\": [\n        \"文件 tools/install_hooks.py 中提到自动同步脚本提交（message 含 auto-sync）放行，但未明确 NO_CR=≥4字理由的细节，可能导致遗漏。\",\n        \"文件 tools/collective_review.py 中边界清单需手动填写，未提及自动化校验手段，易被脚本绕过。\",\n        \"文件 tools/collective_review.py 中 schema=2 要求填写边界清单，增加提交前检查步骤，加重流程负担。\"\n    ],\n    \"建议\": [\n        \"明确 NO_CR=≥4字理由的格式和示例，减少遗漏。\",\n        \"增加边界清单的自动化校验，防止脚本绕过。\",\n        \"提供边界清单的模板或半自动化工具，减轻手动填写负担。\"\n    ]\n}",
+      "error": null,
+      "chars": 547
+    }
+  ],
+  "verdicts": [
+    {
+      "idx": 0,
+      "verdict": "部分采纳",
+      "evidence": "tools/check_commit_msg.py:38",
+      "verify": "对读 tools/check_commit_msg.py::check_message 的错误提示（已带写法示例）与 tests/unit/test_commit_msg_gate.py 6 项",
+      "result": "NO_CR 要求≥4字理由：错误信息已给出示例与两条逃生口，不算主观误杀；'防绕过'已由 check_review 对 boundary 完整性校验覆盖；'流程更重'属实（用必须写的边界清单换不返工），不采纳'简化掉'。",
+      "note": "风险提醒，已具备",
+      "at": "2026-12-15T13:16:05"
+    },
+    {
+      "idx": 1,
+      "verdict": "部分采纳",
+      "evidence": "tools/check_commit_msg.py:38",
+      "verify": "对读 check_commit_msg.py 的 auto-sync 判定；check_review 读单个小 JSON，单测 0.1s 级",
+      "result": "采纳③一部分：auto-sync 例外从'含 auto-sync 字样'收紧为 message 必须 auto-sync: automatic sync 开头（降低伪装）；①正则误杀风险低（CR_ID_RE 只匹配编号形态，特殊符号不影响）；②性能阻塞不成立（毫秒级）。",
+      "note": "1 点已采纳收紧",
+      "at": "2026-12-15T13:16:05"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:340; tools/collective_review.py:357",
+      "verify": "对读 collective_review.add_boundary/check_review（schema2 缺项即问题）与 CLI boundary 子命令",
+      "result": "采纳'模板/半自动减负'：提供 boundary CLI 子命令逐项填写 + 错误提示；NO_CR 示例已在错误信息中；'脚本伪造边界'属已知边界（结构闸防不住刻意造假，仍需逐条核实+实测）。",
+      "note": "泛泛，能落地的已落",
+      "at": "2026-12-15T13:16:05"
+    }
+  ],
+  "js": "JS-20261215-23",
+  "asked_at": "2026-12-15T13:15:26",
+  "schema": 2,
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "提交信息文件缺失/为空 → main 返回 1；check_message('')无 CR → False",
+      "at": "2026-12-15T13:16:05"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "找不到 python 的 hook 直接 FAIL；CR 记录缺失/损坏 → check_review 返回问题列表 → 拒",
+      "at": "2026-12-15T13:16:05"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "多个 CR 编号逐个校验、任一合规即过；commit-msg 每次提交独立执行无可变共享状态",
+      "at": "2026-12-15T13:16:05"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "旧 CR 无 schema 默认按 1 → 不要求 boundary；现有 CR-01..05 不受影响",
+      "at": "2026-12-15T13:16:05"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "失败打印 FAIL+修复步骤与逃生口 SKIP_CR_GATE=1 / --no-verify",
+      "at": "2026-12-15T13:16:05"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "test_commit_msg_gate 6 项（缺 CR/坏 CR/NO_CR=1/合法 CR/auto-sync/SKIP）+ boundary 2 项",
+      "at": "2026-12-15T13:16:05"
+    }
+  },
+  "closed_at": "2026-12-15T13:16:05"
+}

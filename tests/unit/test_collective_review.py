@@ -39,6 +39,12 @@ def _fake_ask(text, err=None):
 LONG = "这是一条足够长的独立意见，用于通过集思广益的有效性校验，包含判断与依据，不少于四十个字符。"
 
 
+def _fill_boundary(cr, rid):
+    """JS-20261215-23：schema2 的 CR 闭环前必须填齐 6 项边界清单。"""
+    for item in cr.BOUNDARY_ITEMS:
+        cr.add_boundary(rid, item, "已核实", "测试已核实")
+
+
 def test_ask_requires_two_different_models(cr):
     d = cr.start("测试议题：集思广益至少两个模型")
     with pytest.raises(RuntimeError):
@@ -115,10 +121,42 @@ def test_close_requires_every_view_verified(cr):
 
     cr.add_verdict(d["id"], 1, "证伪", evidence="tools/collective_review.py:2",
                    verify="复跑", result="实测相反")
+    _fill_boundary(cr, d["id"])
     d = cr.close(d["id"], "JS-20261215-17")
     assert d["status"] == "closed"
     ok, problems = cr.check_review(d["id"])
     assert ok, problems
+
+
+def test_schema2_close_requires_all_six_boundary_items(cr):
+    """JS-20261215-23：schema2 的 CR 边界清单 6 项缺一不许闭环；填齐才过。"""
+    d = cr.start("测试议题：边界清单必填")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"), ask_fn=_fake_ask(LONG))
+    cr.add_verdict(d["id"], 0, "采纳", evidence="tools/collective_review.py:1",
+                   verify="v", result="r")
+    cr.add_verdict(d["id"], 1, "证伪", evidence="tools/collective_review.py:2",
+                   verify="v", result="r")
+    with pytest.raises(ValueError):
+        cr.close(d["id"], "JS-20261215-23")  # 边界清单没填 → 拒
+    for item in cr.BOUNDARY_ITEMS[:-1]:
+        cr.add_boundary(d["id"], item, "已核实", "测试已核实")
+    with pytest.raises(ValueError):
+        cr.close(d["id"], "JS-20261215-23")  # 还差最后一项 → 拒
+    cr.add_boundary(d["id"], cr.BOUNDARY_ITEMS[-1], "已核实", "测试已核实")
+    d2 = cr.close(d["id"], "JS-20261215-23")
+    assert d2["status"] == "closed"
+    ok, problems = cr.check_review(d["id"])
+    assert ok, problems
+
+
+def test_boundary_rejects_bad_item_or_empty_note(cr):
+    d = cr.start("测试议题：边界项合法性")
+    with pytest.raises(ValueError):
+        cr.add_boundary(d["id"], "乱写的项", "已核实", "x")
+    with pytest.raises(ValueError):
+        cr.add_boundary(d["id"], cr.BOUNDARY_ITEMS[0], "已核实", "")
+    with pytest.raises(ValueError):
+        cr.add_boundary(d["id"], cr.BOUNDARY_ITEMS[0], "随便状态", "xx")
 
 
 def test_same_model_twice_fails_check(cr):
@@ -207,6 +245,7 @@ def test_model_scoreboard_and_closed_map(cr):
                    verify="v", result="r")
     cr.add_verdict(d["id"], 1, "证伪", evidence="tools/collective_review.py:2",
                    verify="v", result="r")
+    _fill_boundary(cr, d["id"])
     cr.close(d["id"], "JS-20261215-97")
     sc = cr.model_scoreboard()
     assert sc["m1"]["采纳"] == 1 and sc["m1"]["opinions"] == 1

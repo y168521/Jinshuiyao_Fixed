@@ -65,6 +65,16 @@ PERSPECTIVES = {
 
 VALID_VERDICTS = ("采纳", "部分采纳", "证伪")
 PENDING_VERDICT = "需验证"
+# JS-20261215-23（schema=2）：结案前必填边界清单，缺一项不许 closed。
+BOUNDARY_ITEMS = (
+    "空值/空输入",
+    "异常路径",
+    "重复/并发",
+    "旧数据兼容",
+    "失败与告警出口",
+    "坏样本测试",
+)
+VALID_BOUNDARY_STATUS = ("已核实", "不适用")
 MIN_OPINION_CHARS = 40      # 避免模型回一句"无法判断"也充数
 MIN_VIEWS = 2               # 至少要 2 个不同模型的独立意见
 JS_ID_RE = re.compile(r"^JS-\d{8}-\d{2}$")
@@ -125,11 +135,13 @@ def start(topic, context_files=None, kind="general"):
         "id": rid,
         "topic": topic,
         "kind": kind,
+        "schema": 2,
         "context_files": list(context_files or []),
         "status": "open",
         "created_at": _now(),
         "views": [],
         "verdicts": [],
+        "boundary": {},
         "js": "",
     }
     save(d)
@@ -325,6 +337,23 @@ def add_verdict(rid, idx, verdict, evidence="", verify="", result="", note=""):
     return d
 
 
+def add_boundary(rid, item, status, note=""):
+    """JS-20261215-23（schema=2）：填一条边界清单（6 项必填；每项写说明）。"""
+    d = load(rid)
+    if item not in BOUNDARY_ITEMS:
+        raise ValueError("边界项只能是 %s" % (list(BOUNDARY_ITEMS),))
+    if status not in VALID_BOUNDARY_STATUS:
+        raise ValueError("边界状态只能是 %s" % (list(VALID_BOUNDARY_STATUS),))
+    note = (note or "").strip()
+    if len(note) < 2:
+        raise ValueError("边界项「%s」必须写核实说明（≥2字）" % item)
+    d.setdefault("boundary", {})[item] = {
+        "status": status, "note": note, "at": _now(),
+    }
+    save(d)
+    return d
+
+
 def check_review(d):
     """闸门校验：返回 (ok, problems)。d 可以是 record dict 或 CR-id。"""
     if isinstance(d, str):
@@ -370,6 +399,18 @@ def check_review(d):
                 ok, msg = check_evidence_ref(ref)
                 if not ok:
                     problems.append("第 %d 条证据无效: %s" % (i, msg))
+    # JS-20261215-23（schema=2）：边界清单 6 项必填
+    if int(d.get("schema") or 1) >= 2:
+        b = d.get("boundary") or {}
+        for _item in BOUNDARY_ITEMS:
+            _rec = b.get(_item)
+            if not isinstance(_rec, dict):
+                problems.append("边界清单缺项：%s（schema2 必填）" % _item)
+                continue
+            if _rec.get("status") not in VALID_BOUNDARY_STATUS:
+                problems.append("边界清单项「%s」状态非法: %r" % (_item, _rec.get("status")))
+            elif len(str(_rec.get("note") or "").strip()) < 2:
+                problems.append("边界清单项「%s」缺核实说明" % _item)
     if d.get("status") != "closed":
         problems.append("审议未闭环（status=%r）" % d.get("status"))
     if not JS_ID_RE.match(str(d.get("js") or "")):
@@ -493,6 +534,12 @@ def main(argv=None):
     p_c = sub.add_parser("check", help="校验某条审议是否合规（闸门入口）")
     p_c.add_argument("rid")
 
+    p_b = sub.add_parser("boundary", help="填边界清单（schema2 必填 6 项）")
+    p_b.add_argument("rid")
+    p_b.add_argument("--item", required=True, choices=list(BOUNDARY_ITEMS))
+    p_b.add_argument("--status", required=True, choices=list(VALID_BOUNDARY_STATUS))
+    p_b.add_argument("--note", default="")
+
     p_cl = sub.add_parser("close", help="闭环并关联 JS 编号")
     p_cl.add_argument("rid")
     p_cl.add_argument("--js", required=True)
@@ -527,6 +574,10 @@ def main(argv=None):
                 for pr in problems:
                     print("  - %s" % pr)
             return 0 if ok else 1
+        elif args.cmd == "boundary":
+            d = add_boundary(args.rid, args.item, args.status, args.note)
+            print("已登记边界项：%s = %s（累计 %d/%d）" % (
+                args.item, args.status, len(d.get("boundary") or {}), len(BOUNDARY_ITEMS)))
         elif args.cmd == "close":
             d = close(args.rid, args.js)
             print("已闭环 %s -> %s" % (d["id"], d["js"]))

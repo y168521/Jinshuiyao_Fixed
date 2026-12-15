@@ -22,6 +22,7 @@ import subprocess
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _IS_WINDOWS = sys.platform == "win32"
 _SRC = os.path.join(_ROOT, "tools", "pre-commit-hook-wrapper.sh")
+_SRC_COMMIT_MSG = os.path.join(_ROOT, "tools", "commit-msg-hook-wrapper.sh")
 
 
 # JS-20260921-03：本机 git 不在 PATH（真实 git 在 E:\下载\Git\bin\git.exe），
@@ -74,6 +75,14 @@ def main():
     # Windows + Linux 统一用 sh wrapper（Git for Windows 自带 sh.exe 可执行）
 
     print(f"[install_hooks] ✅ 已安装 pre-commit hook -> {dst}")
+
+    # JS-20261215-23：commit-msg 钩子（提交信息必须关联闭环 CR，或写 NO_CR=理由）
+    if os.path.isfile(_SRC_COMMIT_MSG):
+        dst_msg = os.path.join(hooks_dir, "commit-msg")
+        shutil.copyfile(_SRC_COMMIT_MSG, dst_msg)
+        print(f"[install_hooks] ✅ 已安装 commit-msg hook -> {dst_msg}")
+    else:
+        print(f"[install_hooks] WARN 缺 commit-msg 规范源: {_SRC_COMMIT_MSG}")
     print(f"[install_hooks] 后续提交自动运行: AST 语法检查 + 跨文档审计 + 收工门禁三件套")
     print(f"[install_hooks] 紧急绕过：git commit --no-verify")
 
