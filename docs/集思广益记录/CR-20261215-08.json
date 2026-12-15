@@ -1,0 +1,234 @@
+{
+  "id": "CR-20261215-08",
+  "topic": "给「集思广益」加一层筛选甄别，防掺假/注水：现状已有 ≥2 个不同模型意见、逐条核实(采纳/部分采纳/证伪+证据)、边界清单6项、闭环清单6项、事后复查。请从你的视角建议：模型意见里最该自动筛掉什么（雷同复读/编造文件行号/空话套话/答非所问）？怎么防止筛选本身变形式？用最具体可落地的写法，300字内。",
+  "kind": "general",
+  "schema": 4,
+  "context_files": [
+    "tools/collective_review.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-15T13:32:32",
+  "views": [
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:32:35",
+      "opinion": "{\n     \"**判断**：自动筛掉雷同复读/编造文件行号/空话套话/答非所问的回答。\"",
+      "error": null,
+      "chars": 45
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:33:21",
+      "opinion": "（1）模型意见自动筛除标准：①雷同复读（相似度>{}",
+      "error": null,
+      "chars": 26
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:33:33",
+      "opinion": "{\n    \"判断\": \"模型意见里最该自动筛掉的是雷同复读、编造文件行号、空话套话、答非所问。依据是：参考文件中明确要求至少2个不同模型独立作答，且意见需有可核验证据。\",\n    \"依据\": \"1. 雷同复读/编造文件行号/空话套话/答非所问：违反了「独立作答」和「证据核验」要求。\\n2. 筛选甄别入口（SCREEN_RESULTS）可自动剔除这些无效意见。\",\n    \"防止筛选变形式\": \"1. SCREEN_RESULTS 必须校验意见长度（MIN_OPINION_CHARS）；\\n2. 采纳/证伪必须附带 `文件:行号` 证据，通过正则（EVIDENCE_RE）和文件存在性校验实现。\"\n}",
+      "error": null,
+      "chars": 304
+    },
+    {
+      "perspective": "反方与认知偏差视角",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-15T13:33:39",
+      "opinion": "{  \n    \"判断\":  \n    1.1  \t\t\t\t\n\t\t\t\t\n    \t\t,\"模型意见里最该自动筛掉的雷同复读、编造文件行号、空话套话、答非所问\"  \n    \t:  \"雷同复读\"  \n    \t, \"防止筛选本身变形式\"  \n    \t:  \"通过设定严格的证据链和验证方法，确保模型意见的真实性和独立性。\"  \n    \t, \"具体可落地的写法\"  \n    \t:  \"在每条模型意见后附加'文件:行号'证据，并要求验证方法和输出摘要，确保模型意见的真实性和独立性。\"  \n    \t, \"防止筛选本身变形式\"  \n    \t:  \"在审核过程中，引入人工复核机制，确保筛选标准不被滥用。\"  \n}",
+      "error": null,
+      "chars": 305
+    }
+  ],
+  "verdicts": [
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:432#def opinion_similarity(a, b):; tools/collective_review.py:478#def analyze_opinion(d, idx, passed_idxs=None):; tools/collective_review.py:537#def add_screen(rid, idx, result, reason=\"\"):; tests/unit/test_collective_review.py:370#def test_screen_rejects_fabricated_reference(cr):",
+      "verify": "对读 collective_review.py 的 opinion_similarity/analyze_opinion/add_screen；pytest tests/unit/test_collective_review.py 25 passed（新增7项坏样本/写盘重试）",
+      "result": "采纳：落地完整筛选甄别（schema4）：逐条通过/剔除+理由；自动查过短/假文件引用/行号越界/空话/雷同复读；剔除不计票，闭环重算防事后改意见。其把 EVIDENCE_RE 当校验机制不准确（实际未用于引用正则，已换成 _PATH_EXT_RE 真校验文件存在与行号），故为部分采纳。",
+      "note": "方向与落地一致，细节点纠正",
+      "at": "2026-12-15T13:35:52"
+    },
+    {
+      "idx": 3,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:673#if schema >= 4:; tools/collective_review.py:96#DUP_THRESHOLD = 0.60        # 两条意见相似度≥此值 → 判雷同复读，不算独立视角; tests/unit/test_collective_review.py:380#def test_screen_rejects_duplicate_padding(cr):",
+      "verify": "对读 check_review schema>=4 分支 + DUP_THRESHOLD；tests/unit/test_collective_review.py 25 passed",
+      "result": "采纳：用证据链（逐条 verdict 真文件:行号+验证输出）+自动甄别（相似度/假引用/空话）防掺假，事后篡改也会变红（test_check_review_rechecks_screening_even_after_close）。不单独增设『人工复核面板』——理由与核实 verdict 已是人工判断留痕，避免多一层形式。",
+      "note": "采纳证据链+自动甄别，不另造面板",
+      "at": "2026-12-15T13:35:52"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "空/报错意见不计票也不需甄别；screen idx越界、结果非法、理由<4字均 ValueError；有测试",
+      "at": "2026-12-15T13:35:52"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "引用文件读取失败记 bad_lines 疑点；清单/记录读失败走既有异常→CLI FAIL；老 CR schema<4 老逻辑",
+      "at": "2026-12-15T13:35:52"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "重复 screen 同 idx 覆盖原记录；save 仍 tmp+os.replace 原子写盘，遇同步盘短暂占用自动重试",
+      "at": "2026-12-15T13:35:52"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "schema 1–3 历史 CR（CR-01..07）不走筛选分支、照旧 check 合规；新 start 直接 schema=4",
+      "at": "2026-12-15T13:35:52"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "add_screen 有疑点判通过直接 ValueError；check_review 重算疑点/雷同→close 拒，commit-msg/closeout 调 check_review 自动阻断",
+      "at": "2026-12-15T13:35:52"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "test_collective_review.py 新增 7 项（缺甄别拒闭环/短+空话拒/假引用拒/复读只算1票/空理由拒/提议路径不误伤/事后篡改变红/同步盘写盘重试），25 passed",
+      "at": "2026-12-15T13:35:52"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "用户要求集思广益加筛选防掺假；CR-08 真实 4 条回答中 2 条被截断/过短剔除（45/26字），证明筛选层必要",
+      "at": "2026-12-15T13:35:52"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "正向 CR-08 实跑 2 通过 2 剔除后闭环；反向 7 项坏样本（复读/假引用/空话/过短/空理由/缺甄别/篡改/写盘重试）逐项变红，25 passed",
+      "at": "2026-12-15T13:35:52"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "screen CLI + start schema4；check_review schema>=4 强制并重算；close/commit-msg/closeout_gate 都调用 check_review 自动生效",
+      "at": "2026-12-15T13:35:52"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "闭环时重算 analyze_opinion 不只信 screening 记录；DUP_THRESHOLD 常量单一真源；提议新建路径不误伤；schema4 起新 CR 必带甄别",
+      "at": "2026-12-15T13:35:52"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "历史 schema1-3 兼容；CR-08 本身用新机制完成甄别+核实+闭环；测试覆盖 25 passed；文档/三件套登记齐",
+      "at": "2026-12-15T13:35:52"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "自检即时生效（每个新 CR schema4 缺甄别无法 close/提交），无外部定时依赖；CR-08 已在本轮真实跑通",
+      "at": "2026-12-15T13:35:52"
+    }
+  },
+  "js": "JS-20261215-25",
+  "asked_at": "2026-12-15T13:33:45",
+  "screening": {
+    "0": {
+      "result": "剔除",
+      "reason": "回答被截断仅45字，自动甄别无具体依据（无数字/代码标识/文件引用），不能作为可核实意见",
+      "metrics": {
+        "chars": 45,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.165,
+        "sim_with": 3,
+        "topic_overlap": 0.168,
+        "has_anchor": false,
+        "flags": [
+          "空话套话/无具体依据（无数字、无代码标识、无文件引用）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "空话套话",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-15T13:35:52"
+    },
+    "1": {
+      "result": "剔除",
+      "reason": "回答被截断仅26字（低于40字门槛），没有完整建议可供核实",
+      "metrics": {
+        "chars": 26,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.119,
+        "sim_with": 0,
+        "topic_overlap": 0.067,
+        "has_anchor": true,
+        "flags": [
+          "字数不足（26<40）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-15T13:35:52"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "304字，指出自动筛雷同/编造行号/空话/答非所问，引用 SCREEN_RESULTS、MIN_OPINION_CHARS、EVIDENCE_RE 等真实符号并给出防形式化要点",
+      "metrics": {
+        "chars": 304,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.164,
+        "sim_with": 3,
+        "topic_overlap": 0.353,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-15T13:35:52"
+    },
+    "3": {
+      "result": "通过",
+      "reason": "305字，指出证据链+复核防筛选变形式，虽JSON格式混乱但核心观点切题、可逐条核实",
+      "metrics": {
+        "chars": 305,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.165,
+        "sim_with": 0,
+        "topic_overlap": 0.361,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-15T13:35:52"
+    }
+  },
+  "closed_at": "2026-12-15T13:35:52"
+}

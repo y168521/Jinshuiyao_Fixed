@@ -30,17 +30,35 @@ def _cfgs(*models):
     return [{"_model_id": m, "_provider": "fake"} for m in models]
 
 
+_TAILS = {
+    "m1": "另从数据质量视角补充：先核对历史样本量与字段口径，再给出 2 条可复查的检查点，避免把噪声当规律。",
+    "m2": "另从工程成本视角补充：优先走最小改动方案，估算维护成本与执行耗时，并明确回滚与告警出口。",
+}
+
+
 def _fake_ask(text, err=None):
     def fn(cfg, sys_p, usr_p, timeout, max_tokens):
-        return text, err
+        if err is not None:
+            return text, err
+        if len(text) < 40:
+            return text, None
+        # 每个模型给明显不同的补充段，避免测试夹具自己触发「雷同复读」
+        mid = cfg.get("_model_id")
+        tail = _TAILS.get(mid, "另从安全视角补充：检查权限边界与单一真源，列出 3 项验证清单并写明失败出口。")
+        return "%s\n%s" % (text, tail), None
     return fn
 
 
-LONG = "这是一条足够长的独立意见，用于通过集思广益的有效性校验，包含判断与依据，不少于四十个字符。"
+LONG = "这是一条足够长的独立意见，依据 tools/collective_review.py:1 与实测 3 项，包含判断与依据，不少于四十个字符。"
 
 
 def _fill_boundary(cr, rid):
-    """JS-20261215-23：schema>=2 的 CR 闭环前必须填齐 6 项边界清单 + schema3 的 6 项闭环清单。"""
+    """schema>=4 的 CR 闭环前必须：甄别通过 + 边界清单 6 项 + 闭环清单 6 项。"""
+    raw = cr.load(rid)
+    screening = raw.get("screening") or {}
+    for i, v in enumerate(raw.get("views") or []):
+        if (v.get("opinion") or "").strip() and not v.get("error") and str(i) not in screening:
+            cr.add_screen(rid, i, "通过", "测试已核实：有具体依据")
     for item in cr.BOUNDARY_ITEMS:
         cr.add_boundary(rid, item, "已核实", "测试已核实")
     for item in cr.CLOSURE_ITEMS:
@@ -138,6 +156,8 @@ def test_schema2_close_requires_all_six_boundary_items(cr):
                    verify="v", result="r")
     cr.add_verdict(d["id"], 1, "证伪", evidence="tools/collective_review.py:2",
                    verify="v", result="r")
+    cr.add_screen(d["id"], 0, "通过", "测试已核实：有具体依据")
+    cr.add_screen(d["id"], 1, "通过", "测试已核实：有具体依据")
     with pytest.raises(ValueError):
         cr.close(d["id"], "JS-20261215-23")  # 边界清单没填 → 拒
     for item in cr.BOUNDARY_ITEMS[:-1]:
@@ -299,3 +319,139 @@ def test_add_verdict_auto_attaches_snippet(cr):
     assert ev.startswith("tools/collective_review.py:1#"), ev
     ok, msg = cr.check_evidence_ref(ev)
     assert ok, msg
+
+
+# ── JS-20261215-25（schema=4）筛选甄别：防掺假/注水/复读/编造引用 ───────────
+
+def test_schema4_requires_screening_before_close(cr):
+    """没做筛选甄别 → 不许闭环；逐条甄别通过后才行。"""
+    d = cr.start("测试议题：筛选甄别必填")
+    assert d["schema"] == 4
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"), ask_fn=_fake_ask(LONG))
+    for i in (0, 1):
+        cr.add_verdict(d["id"], i, "采纳", evidence="tools/collective_review.py:1",
+                       verify="v", result="r")
+    for item in cr.BOUNDARY_ITEMS:
+        cr.add_boundary(d["id"], item, "已核实", "测试已核实")
+    for item in cr.CLOSURE_ITEMS:
+        cr.add_closure(d["id"], item, "已核实", "测试已核实")
+    with pytest.raises(ValueError) as ei:
+        cr.close(d["id"], "JS-20261215-25")
+    assert "未做筛选甄别" in str(ei.value)
+    cr.add_screen(d["id"], 0, "通过", "有文件引用与数字依据，切题")
+    cr.add_screen(d["id"], 1, "通过", "有文件引用与数字依据，切题")
+    d2 = cr.close(d["id"], "JS-20261215-25")
+    assert d2["status"] == "closed"
+    ok, problems = cr.check_review(d["id"])
+    assert ok, problems
+
+
+def test_screen_rejects_short_or_empty_talk(cr):
+    d = cr.start("测试议题：短回答/空话不能通过甄别")
+    short = "不知道"
+    talk = "我们应当从全局出发加强统筹协调完善制度机制提升整体效能确保各项工作落实到位取得实效"  # 无数字/代码/引用
+    texts = {"m1": short, "m2": talk}
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"),
+           ask_fn=lambda cfg, sys_p, usr_p, t, mt: (texts[cfg["_model_id"]], None))
+    with pytest.raises(ValueError) as e1:
+        cr.add_screen(d["id"], 0, "通过", "看起来还行")
+    assert "字数不足" in str(e1.value)
+    with pytest.raises(ValueError) as e2:
+        cr.add_screen(d["id"], 1, "通过", "说得挺全面")
+    assert "空话套话" in str(e2.value)
+    # 判「剔除」可以登记，但不计入有效视角
+    d = cr.add_screen(d["id"], 0, "剔除", "只有“不知道”，没有依据")
+    d = cr.add_screen(d["id"], 1, "剔除", "空话套话，无具体依据")
+    assert d["screening"]["0"]["result"] == "剔除"
+    ok, problems = cr.check_review(d["id"])
+    assert not ok and any("有效视角不足" in p for p in problems)
+
+
+def test_screen_rejects_fabricated_reference(cr):
+    fake = "核心依据是 tools/no_such_module_xyz.py:99 显示已经实现，建议直接照此落地并加 3 项检查验证效果。"
+    d = cr.start("测试议题：编造引用必须被拦")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"),
+           ask_fn=lambda cfg, sys_p, usr_p, t, mt: (fake + cfg["_model_id"], None))
+    with pytest.raises(ValueError) as ei:
+        cr.add_screen(d["id"], 0, "通过", "有文件有行号")
+    assert "引用不存在" in str(ei.value)
+
+
+def test_screen_rejects_duplicate_padding(cr):
+    """两个模型复读同一段话：第一条通过后，第二条不能也判通过（不算独立视角）。"""
+    same = "建议把闭环清单加进收工门禁，并在 tools/closeout_gate.py 里检查 6 项边界是否填齐，缺一即阻断提交。"
+    d = cr.start("测试议题：复读充数必须被拦")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"),
+           ask_fn=lambda cfg, sys_p, usr_p, t, mt: (same, None))
+    cr.add_screen(d["id"], 0, "通过", "有具体文件名与数字")
+    with pytest.raises(ValueError) as ei:
+        cr.add_screen(d["id"], 1, "通过", "独立意见")
+    assert "雷同复读" in str(ei.value)
+    d = cr.add_screen(d["id"], 1, "剔除", "与第 0 条几乎逐字复读，不算独立视角")
+    cr.add_verdict(d["id"], 0, "采纳", evidence="tools/collective_review.py:1",
+                   verify="v", result="r")
+    ok, problems = cr.check_review(d["id"])
+    assert not ok and any("有效视角不足" in p for p in problems)
+
+
+def test_screen_rejects_empty_reason(cr):
+    d = cr.start("测试议题：甄别理由不能为空")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"), ask_fn=_fake_ask(LONG))
+    with pytest.raises(ValueError):
+        cr.add_screen(d["id"], 0, "通过", "")
+    with pytest.raises(ValueError):
+        cr.add_screen(d["id"], 0, "通过", "嗯")
+
+
+def test_screen_proposal_path_not_false_positive(cr):
+    """“建议新增 docs/待定新方案.md”是提议，不是编造已有文件引用。"""
+    text = "按 2 条现状看，建议新增 `docs/新方案待定.md` 来记录每次闭环结果，避免只靠对话记忆丢失。"
+    d = cr.start("测试议题：提议新文件不算编造")
+    d = cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"),
+               ask_fn=lambda cfg, sys_p, usr_p, t, mt: (text + cfg["_model_id"], None))
+    m = cr.analyze_opinion(d, 0)
+    assert m["missing_refs"] == []
+    assert m["flags"] == [], m["flags"]
+    assert m["suggested"] == "通过"
+
+
+def test_check_review_rechecks_screening_even_after_close(cr):
+    """甄别记录写了「通过」，但原始意见被改成复读/假引用 → 复核必须重新变红。"""
+    d = cr.start("测试议题：甄别不能一劳永逸")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"), ask_fn=_fake_ask(LONG))
+    for i in (0, 1):
+        cr.add_verdict(d["id"], i, "采纳", evidence="tools/collective_review.py:1",
+                       verify="v", result="r")
+    _fill_boundary(cr, d["id"])
+    cr.close(d["id"], "JS-20261215-95")
+    raw = cr.load(d["id"])
+    raw["views"][1]["opinion"] = raw["views"][0]["opinion"]  # 事后改成复读
+    cr.save(raw)
+    ok, problems = cr.check_review(d["id"])
+    assert not ok
+    assert any("雷同复读" in p for p in problems), problems
+    # 再改成假引用 → 同样变红
+    raw["views"][1]["opinion"] = "核心依据是 tools/another_missing_xyz.py:7 的结论，实测 2 项都已通过，建议直接采用。"
+    cr.save(raw)
+    ok, problems = cr.check_review(d["id"])
+    assert not ok
+    assert any("引用不存在" in p for p in problems), problems
+
+
+def test_save_retries_transient_replace_lock(cr, monkeypatch):
+    """同步盘短暂占用目标文件导致 os.replace PermissionError → 自动重试，不丢记录。"""
+    d = cr.start("测试议题：写盘重试")
+    real_replace = cr.os.replace
+    calls = {"n": 0}
+
+    def flaky(a, b):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError("sync lock")
+        return real_replace(a, b)
+
+    monkeypatch.setattr(cr.os, "replace", flaky)
+    d["topic"] = "重试后写入成功"
+    cr.save(d)
+    assert calls["n"] == 2
+    assert cr.load(d["id"])["topic"] == "重试后写入成功"

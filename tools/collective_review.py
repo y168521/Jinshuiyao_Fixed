@@ -15,15 +15,19 @@
   2. ask    —— **真的调不同模型**（项目免费模型池，禁付费兜底）分别以不同视角独立作答；
                原始回答逐字存证（含 model/provider/时间/错误信息）。少于 2 个不同模型 →
                直接报错，不许同一个模型回答两次充数。
-  3. verdict—— 逐条核实每个视角提出的意见：采纳 / 部分采纳 / 证伪（+ 需验证，但闭环前必须改掉）。
+  3. screen —— 筛选甄别（JS-20261215-25 / schema=4）：每条有回答的意见都必须判
+               通过/剔除并写具体理由；自动复核（太短/编造引用/空话/雷同复读）有疑点
+               不许判通过；剔除的不计票。防复读、注水、假引用混进集思广益。
+  4. verdict—— 逐条核实每个通过甄别的意见：采纳 / 部分采纳 / 证伪（+ 需验证，但闭环前必须改掉）。
                采纳/证伪都必须给 `文件:行号` 证据（当场校验文件存在、行号不越界、该行非空）、
                验证方法与输出摘要。空口白牙的"采纳"记不进去。
-  4. close  —— 闭环并关联 JS 编号；闭环前会跑一遍 check，不合格拒绝关闭。
-  5. check  —— 闸门入口（check_evidence_chain.py 会调用）：不合格即阻断提交。
+  5. close  —— 闭环并关联 JS 编号；闭环前会跑一遍 check，不合格拒绝关闭。
+  6. check  —— 闸门入口（check_evidence_chain.py 会调用）：不合格即阻断提交。
 
 用法：
     python tools/collective_review.py start "议题" [--context-file docs/x.md]
     python tools/collective_review.py ask <CR-id> [--max-models 3] [--max-tokens 600]
+    python tools/collective_review.py screen <CR-id> --idx 0 --result 通过 --reason "具体依据..."
     python tools/collective_review.py verdict <CR-id> --idx 0 --verdict 采纳 \
         --evidence tools/foo.py:12 --verify "python tools/research/verify_x.py" --result "..."
     python tools/collective_review.py check <CR-id>
@@ -85,6 +89,12 @@ CLOSURE_ITEMS = (
     "事后观察",
 )
 VALID_CLOSURE_STATUS = ("已核实", "不适用")
+# JS-20261215-25（schema=4）：筛选甄别——每条模型意见必须先被甄别（通过才计入有效视角；
+# 雷同复读/编造引用/空话 → 剔除），防"参假/注水"混进集思广益。
+SCREEN_RESULTS = ("通过", "剔除")
+SCREEN_ITEMS = ("相关性", "具体性", "引用真实性", "独立性")
+DUP_THRESHOLD = 0.60        # 两条意见相似度≥此值 → 判雷同复读，不算独立视角
+MIN_SCREEN_REASON = 4       # 甄别理由至少 4 字，不许只点结果
 MIN_OPINION_CHARS = 40      # 避免模型回一句"无法判断"也充数
 MIN_VIEWS = 2               # 至少要 2 个不同模型的独立意见
 JS_ID_RE = re.compile(r"^JS-\d{8}-\d{2}$")
@@ -130,7 +140,17 @@ def save(d):
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, p)
+    # 同步盘（坚果云）偶发短暂占用目标文件 → os.replace 短暂 PermissionError，重试几次
+    last = None
+    for attempt in range(5):
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError as e:
+            last = e
+            import time
+            time.sleep(0.2 * (attempt + 1))
+    raise last
 
 
 def start(topic, context_files=None, kind="general"):
@@ -145,11 +165,12 @@ def start(topic, context_files=None, kind="general"):
         "id": rid,
         "topic": topic,
         "kind": kind,
-        "schema": 3,
+        "schema": 4,
         "context_files": list(context_files or []),
         "status": "open",
         "created_at": _now(),
         "views": [],
+        "screening": {},
         "verdicts": [],
         "boundary": {},
         "closure": {},
@@ -363,6 +384,209 @@ def check_evidence_ref(ref):
     return True, "ok"
 
 
+# ── JS-20261215-25（schema=4）：筛选甄别（防掺假/注水/复读/编造引用） ──────────
+
+_PATH_EXT_RE = re.compile(
+    r"[\w\-./\\]+\.(?:py|md|json|html|js|ps1|bat|txt|ya?ml|toml|sql|css)(?::(\d+))?",
+    re.IGNORECASE)
+_PROPOSAL_CUES = ("新增", "新建", "创建", "添加", "建议", "推荐", "可以加", "需新",
+                  "新目录", "新文件", "加一个", "做一", "补一", "另建")
+_REPO_INDEX = None
+
+
+def _repo_file_index():
+    """仓库文件名 → 绝对路径（惰性一次构建；用于识别模型只写文件名的情况）。"""
+    global _REPO_INDEX
+    if _REPO_INDEX is None:
+        idx = {}
+        for dp, dn, fn in os.walk(ROOT):
+            dn[:] = [d for d in dn if d not in (
+                ".git", "__pycache__", ".pytest_cache", "node_modules", ".mypy_cache")]
+            for f in fn:
+                idx.setdefault(f, os.path.join(dp, f))
+        _REPO_INDEX = idx
+    return _REPO_INDEX
+
+
+def _resolve_ref_file(rel):
+    fp = os.path.join(ROOT, rel)
+    if os.path.isfile(fp):
+        return fp
+    if "/" not in rel and rel in _repo_file_index():
+        return _repo_file_index()[rel]
+    return None
+
+
+def _normalize_opinion(text):
+    return re.sub(
+        r"[\s\u3000\"'“”‘’`.,，。；;：:!！?？、（）()\[\]【】{}<>《》—\-_/\\|]+",
+        "", (text or "").lower())
+
+
+def _bigrams(s):
+    if len(s) >= 2:
+        return {s[i:i + 2] for i in range(len(s) - 1)}
+    return {s} if s else set()
+
+
+def opinion_similarity(a, b):
+    """两条意见的相似度（字符二元组 Jaccard；包含关系直接判 1.0）。"""
+    na, nb = _normalize_opinion(a), _normalize_opinion(b)
+    if not na or not nb:
+        return 0.0
+    if len(na) >= 40 and (na in nb or nb in na):
+        return 1.0
+    ba, bb = _bigrams(na), _bigrams(nb)
+    if not ba or not bb:
+        return 0.0
+    return len(ba & bb) / float(len(ba | bb))
+
+
+def _extract_repo_refs(text):
+    """找出意见里引用的仓库文件（含可选行号），返回 (refs, missing, bad_lines)。"""
+    text = text or ""
+    refs, missing, bad_lines = [], [], []
+    for m in _PATH_EXT_RE.finditer(text):
+        raw = m.group(0)
+        path = raw.split(":", 1)[0] if re.search(r":\d+$", raw) else raw
+        ctx_before = text[max(0, m.start() - 12):m.start()]
+        if any(cue in ctx_before for cue in _PROPOSAL_CUES):
+            # "建议新增 xxx.md" 属于提议新建路径，不是编造引用
+            continue
+        ln = int(m.group(1)) if m.group(1) else None
+        if ln is None:
+            m2 = re.match(r"^[`\s]*(?:第\s*)?(\d+)\s*行", text[m.end():m.end() + 10])
+            if m2:
+                ln = int(m2.group(1))
+        rel = path.replace("\\", "/").lstrip("./")
+        fp = _resolve_ref_file(rel)
+        if not fp:
+            missing.append(rel)
+            continue
+        refs.append("%s%s" % (rel, ":%d" % ln if ln else ""))
+        if ln is not None:
+            try:
+                with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+                if ln < 1 or ln > len(lines) or not lines[ln - 1].strip():
+                    bad_lines.append("%s:%d（越界或空行）" % (rel, ln))
+            except OSError as e:
+                bad_lines.append("%s（读取失败:%s）" % (rel, e))
+    return refs, missing, bad_lines
+
+
+def analyze_opinion(d, idx, passed_idxs=None):
+    """自动甄别一条意见：算指标 + 自动疑点 + 建议（通过/剔除）。
+
+    passed_idxs：已判「通过」的其它意见下标；用于查雷同复读（只和通过的比，
+    避免"原始意见"与"复读意见"互相拖累，复读那条无法通过即可）。
+    """
+    views = d.get("views") or []
+    v = views[idx]
+    op = (v.get("opinion") or "").strip()
+    refs, missing, bad_lines = _extract_repo_refs(op)
+    has_digit = bool(re.search(r"\d", op))
+    has_ascii = bool(re.search(r"[A-Za-z_]{2,}", op))
+    has_anchor = bool(refs) or has_digit or has_ascii
+    max_sim, sim_with = 0.0, None
+    for j, other in enumerate(views):
+        if j == idx:
+            continue
+        oop = (other.get("opinion") or "").strip()
+        if not oop or other.get("error"):
+            continue
+        s = opinion_similarity(op, oop)
+        if s > max_sim:
+            max_sim, sim_with = s, j
+    flags = []
+    if len(op) < MIN_OPINION_CHARS:
+        flags.append("字数不足（%d<%d）" % (len(op), MIN_OPINION_CHARS))
+    if missing:
+        flags.append("引用不存在的文件：%s" % "、".join(missing[:3]))
+    if bad_lines:
+        flags.append("引用的行号无效：%s" % "、".join(bad_lines[:3]))
+    if not has_anchor:
+        flags.append("空话套话/无具体依据（无数字、无代码标识、无文件引用）")
+    if passed_idxs:
+        for j in passed_idxs:
+            if j == idx or j < 0 or j >= len(views):
+                continue
+            oop = (views[j].get("opinion") or "").strip()
+            if not oop:
+                continue
+            s = opinion_similarity(op, oop)
+            if s >= DUP_THRESHOLD:
+                flags.append("与第 %d 条雷同复读（相似度 %.2f≥%.2f）" % (j, s, DUP_THRESHOLD))
+    tb = _bigrams(_normalize_opinion(d.get("topic") or ""))
+    ob = _bigrams(_normalize_opinion(op))
+    topic_overlap = (len(tb & ob) / float(len(tb))) if tb and ob else 0.0
+    return {
+        "chars": len(op),
+        "refs": refs,
+        "missing_refs": missing,
+        "bad_lines": bad_lines,
+        "max_sim": round(max_sim, 3),
+        "sim_with": sim_with,
+        "topic_overlap": round(topic_overlap, 3),
+        "has_anchor": has_anchor,
+        "flags": flags,
+        "suggested": "剔除" if flags else "通过",
+    }
+
+
+def add_screen(rid, idx, result, reason=""):
+    """JS-20261215-25（schema=4）：登记一条意见的筛选甄别（通过/剔除 + 具体理由）。
+
+    防"筛选变形式"：
+    - 每条有回答的意见都必须被甄别；只有判「通过」的才计入有效视角；
+    - 自动疑点（太短/编造引用/空话/雷同）还在时不许判「通过」；
+    - 判「通过」时自动复核，和已通过意见雷同的会被拦（复读不算独立视角）。
+    """
+    d = load(rid)
+    views = d.get("views") or []
+    if idx < 0 or idx >= len(views):
+        raise ValueError("idx 越界: 当前只有 %d 条意见" % len(views))
+    if result not in SCREEN_RESULTS:
+        raise ValueError("甄别结果只能是 %s" % list(SCREEN_RESULTS))
+    v = views[idx]
+    if not (v.get("opinion") or "").strip() or v.get("error"):
+        raise ValueError("第 %d 条没有有效回答（空/报错），不计入集思广益，无需甄别" % idx)
+    reason = (reason or "").strip()
+    if len(reason) < MIN_SCREEN_REASON:
+        raise ValueError("甄别必须写明具体理由（≥%d字），不许只点个结果" % MIN_SCREEN_REASON)
+    screening = d.get("screening") or {}
+    passed_idxs = []
+    if result == "通过":
+        for k, rec in screening.items():
+            if isinstance(rec, dict) and rec.get("result") == "通过" and str(k) != str(idx):
+                try:
+                    passed_idxs.append(int(k))
+                except ValueError:
+                    continue
+    metrics = analyze_opinion(d, idx, passed_idxs=passed_idxs if result == "通过" else None)
+    if result == "通过" and metrics["flags"]:
+        raise ValueError("第 %d 条不得判「通过」：%s；应判「剔除」或重新问模型"
+                         % (idx, "；".join(metrics["flags"])))
+    checks = {
+        "相关性": "有议题词" if metrics["topic_overlap"] > 0 else "未见议题词",
+        "具体性": "有依据" if metrics["has_anchor"] else "空话套话",
+        "引用真实性": "ok" if not (metrics["missing_refs"] or metrics["bad_lines"])
+                      else "疑点（%s）" % "、".join((metrics["missing_refs"] + metrics["bad_lines"])[:2]),
+        "独立性": "ok" if metrics["max_sim"] < DUP_THRESHOLD
+                  else "与第 %s 条相似 %.2f" % (metrics["sim_with"], metrics["max_sim"]),
+    }
+    d.setdefault("screening", {})[str(idx)] = {
+        "result": result,
+        "reason": reason,
+        "metrics": metrics,
+        "checks": checks,
+        "at": _now(),
+    }
+    d["schema"] = max(int(d.get("schema") or 1), 4)
+    save(d)
+    return d
+
+
 def add_verdict(rid, idx, verdict, evidence="", verify="", result="", note=""):
     """逐条核实：采纳/部分采纳/证伪必须有可核验的真实证据。"""
     d = load(rid)
@@ -441,9 +665,54 @@ def check_review(d):
             return False, ["读取审议记录失败: %s" % e]
     problems = []
     views = d.get("views") or []
-    good = [v for v in views
-            if (v.get("opinion") or "").strip() and not v.get("error")
-            and len((v.get("opinion") or "").strip()) >= MIN_OPINION_CHARS]
+    schema = int(d.get("schema") or 1)
+
+    def _is_candidate(v):
+        return bool((v.get("opinion") or "").strip()) and not v.get("error")
+
+    if schema >= 4:
+        # JS-20261215-25：每条有回答的意见必须先甄别；只有判「通过」且自动复核无
+        # 疑点的才算有效视角（剔除的不计票，避免复读/编造/空话凑数）。
+        screening = d.get("screening") or {}
+        passed = []
+        for i, v in enumerate(views):
+            if not _is_candidate(v):
+                continue
+            rec = screening.get(str(i))
+            if not isinstance(rec, dict):
+                problems.append("第 %d 条意见未做筛选甄别（schema4 必填：通过/剔除+理由）" % i)
+                continue
+            res = rec.get("result")
+            if res not in SCREEN_RESULTS:
+                problems.append("第 %d 条甄别结果非法: %r" % (i, res))
+                continue
+            if len(str(rec.get("reason") or "").strip()) < MIN_SCREEN_REASON:
+                problems.append("第 %d 条甄别缺具体理由（≥%d字）" % (i, MIN_SCREEN_REASON))
+            if res == "通过":
+                passed.append(i)
+        for i in passed:
+            m = analyze_opinion(d, i)
+            if m["flags"]:
+                problems.append("第 %d 条甄别为通过，但自动复核发现疑点：%s"
+                                % (i, "；".join(m["flags"])))
+        for a in range(len(passed)):
+            for b in range(a + 1, len(passed)):
+                i, j = passed[a], passed[b]
+                s = opinion_similarity(views[i].get("opinion"), views[j].get("opinion"))
+                if s >= DUP_THRESHOLD:
+                    problems.append("第 %d 与第 %d 条意见雷同复读（相似度 %.2f≥%.2f），不算独立视角"
+                                    % (i, j, s, DUP_THRESHOLD))
+        effective = {i for i in passed
+                     if len((views[i].get("opinion") or "").strip()) >= MIN_OPINION_CHARS}
+        good_idxs = effective
+        good = [views[i] for i in sorted(effective)]
+    else:
+        good = [v for v in views
+                if (v.get("opinion") or "").strip() and not v.get("error")
+                and len((v.get("opinion") or "").strip()) >= MIN_OPINION_CHARS]
+        good_idxs = {i for i, v in enumerate(views)
+                     if (v.get("opinion") or "").strip() and not v.get("error")
+                     and len((v.get("opinion") or "").strip()) >= MIN_OPINION_CHARS}
     models = {v.get("model") for v in good if v.get("model")}
     if len(good) < MIN_VIEWS:
         problems.append("有效视角不足：需要至少 %d 个不同模型的非空意见（实际有效 %d 条、共登记 %d 条）"
@@ -452,9 +721,6 @@ def check_review(d):
         problems.append("不同模型不足：需要至少 %d 个不同模型（实际 %s）"
                         % (MIN_VIEWS, sorted(models) or "无"))
     verdict_by_idx = {v.get("idx"): v for v in (d.get("verdicts") or [])}
-    good_idxs = {i for i, v in enumerate(views)
-                 if (v.get("opinion") or "").strip() and not v.get("error")
-                 and len((v.get("opinion") or "").strip()) >= MIN_OPINION_CHARS}
     if good_idxs and not verdict_by_idx:
         problems.append("没有任何核实结论（有效意见 %d 条，verdicts 为空）" % len(good_idxs))
     for i in sorted(good_idxs):
@@ -612,6 +878,12 @@ def main(argv=None):
     p_ask.add_argument("--timeout", type=int, default=60)
     p_ask.add_argument("--max-tokens", type=int, default=600)
 
+    p_sc = sub.add_parser("screen", help="筛选甄别某条意见（schema4 必填：通过/剔除+理由）")
+    p_sc.add_argument("rid")
+    p_sc.add_argument("--idx", type=int, required=True)
+    p_sc.add_argument("--result", required=True, choices=list(SCREEN_RESULTS))
+    p_sc.add_argument("--reason", default="")
+
     p_v = sub.add_parser("verdict", help="逐条核实某条意见")
     p_v.add_argument("rid")
     p_v.add_argument("--idx", type=int, required=True)
@@ -656,6 +928,16 @@ def main(argv=None):
             for i, v in enumerate(d["views"]):
                 print("[%d] %s | %s | %d字 | err=%s" % (
                     i, v.get("model"), v.get("perspective"), v.get("chars"), v.get("error")))
+            for i, v in enumerate(d["views"]):
+                if (v.get("opinion") or "").strip() and not v.get("error"):
+                    m = analyze_opinion(d, i)
+                    tail = ("；" + "；".join(m["flags"])) if m.get("flags") else ""
+                    print("  自动甄别[%d]：建议%s%s" % (i, m["suggested"], tail))
+        elif args.cmd == "screen":
+            d = add_screen(args.rid, args.idx, args.result, args.reason)
+            rec = d["screening"][str(args.idx)]
+            print("已甄别第 %d 条 = %s（%s）；指标：%s" % (
+                args.idx, rec["result"], rec["reason"], rec["checks"]))
         elif args.cmd == "verdict":
             d = add_verdict(args.rid, args.idx, args.verdict,
                             args.evidence, args.verify, args.result, args.note)
