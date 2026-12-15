@@ -28,6 +28,10 @@ if _proj_root not in sys.path:
     sys.path.insert(0, _proj_root)
 from utils.log_rotation import check_and_rotate
 
+# JS-20261215-09：服务进程没有控制台，子进程必须带 CREATE_NO_WINDOW，否则每跑一个
+# 定时任务就弹一个黑色控制台窗口（单一真源 utils/subproc.py）。
+from utils.subproc import run as _run_hidden, check_output as _check_output_hidden
+
 logger = logging.getLogger(__name__)
 
 from .scheduler_tasks import TaskScheduler
@@ -871,13 +875,12 @@ class JinshuiyaoScheduler(TaskScheduler):
             logger.info("[网关索引] 跳过：生成脚本不存在")
             return
         try:
-            import subprocess
             # JS-20261206-01：text=True 在 Windows 按 GBK 解码子进程 UTF-8 中文输出，
             # 读取线程会抛 UnicodeDecodeError、输出被吞（日志只剩"(无输出)"）。
             # 显式 UTF-8 + errors=replace，与 review_report.py::_SUB 口径一致。
-            proc = subprocess.run([sys.executable, script], cwd=root,
-                                  capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=180)
+            proc = _run_hidden([sys.executable, script], cwd=root,
+                               capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=180)
             tail = (proc.stdout or proc.stderr or "").strip().splitlines()
             if proc.returncode == 0:
                 logger.info("[网关索引] 已刷新：%s",
@@ -960,14 +963,13 @@ class JinshuiyaoScheduler(TaskScheduler):
         """
         logger.info("[AI代码审查] 开始定时语义审查...")
         try:
-            import subprocess as _sp
             import json as _json
 
             _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
             # 1) 收集最近7天改动的 .py 文件（git 跟踪的源码，排除测试/生成目录）
             try:
-                out = _sp.check_output(
+                out = _check_output_hidden(
                     ["git", "log", "--since=7.days", "--name-only", "--pretty=format:",
                      "--diff-filter=ACM"],
                     cwd=_root, text=True, timeout=30, errors="replace",
@@ -998,7 +1000,7 @@ class JinshuiyaoScheduler(TaskScheduler):
             env = dict(os.environ)
             env["AI_REVIEW_PROVIDER"] = "siliconflow"
             script = os.path.join(_root, "tools", "ai_review_agent.py")
-            proc = _sp.run(
+            proc = _run_hidden(
                 [sys.executable, script, "--files", ",".join(files), "--json"],
                 cwd=_root, capture_output=True, timeout=30 * 60, env=env,
             )
@@ -1032,14 +1034,13 @@ class JinshuiyaoScheduler(TaskScheduler):
         """
         logger.info("[免费模型] 开始每日自动同步...")
         try:
-            import subprocess as _sp
             _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             secrets_dir = os.path.join(os.path.expanduser("~"), ".jinshuiyao-secrets")
             if not os.path.isfile(os.path.join(secrets_dir, "siliconflow_key.txt")):
                 logger.info("[免费模型] 无硅基流动密钥，跳过同步（免费优先约定）")
                 return
             script = os.path.join(_root, "tools", "sync_free_models.py")
-            proc = _sp.run(
+            proc = _run_hidden(
                 [sys.executable, script],
                 cwd=_root, capture_output=True, timeout=20 * 60,
             )
@@ -1131,14 +1132,13 @@ class JinshuiyaoScheduler(TaskScheduler):
         done, failed = [], []
         for name, cmd in tools:
             try:
-                import subprocess
                 parts = cmd.split()
                 path = os.path.join(root, parts[0])
                 argv = [sys.executable, path] + parts[1:]
                 # JS-20261206-01：同上，显式 UTF-8 防 GBK 解码崩溃/输出被吞。
-                proc = subprocess.run(argv, cwd=root, capture_output=True,
-                                      text=True, encoding="utf-8",
-                                      errors="replace", timeout=300)
+                proc = _run_hidden(argv, cwd=root, capture_output=True,
+                                   text=True, encoding="utf-8",
+                                   errors="replace", timeout=300)
                 if proc.returncode == 0:
                     done.append(name)
                 else:

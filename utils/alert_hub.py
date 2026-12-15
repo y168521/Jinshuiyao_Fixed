@@ -107,15 +107,15 @@ def _append_log(record: dict):
         sys.stderr.write("[ALERT-HUB] 告警日志写入失败: %s\n" % e)
 
 
-# CREATE_NO_WINDOW = 0x08000000。写死常量而不是 getattr 兜底：
-# 兜底成 0 就等于「不设标志位」，Windows 下会照常新建一个可见控制台窗口，
-# 这种「悄悄退化成弹窗」正是 2026-12-10 连续三次被用户截图的原因（JS-20261210-13）。
+# JS-20261215-09：CREATE_NO_WINDOW 常量与判平台逻辑已抽到 utils/subproc.py 作单一真源
+# （原来这里、scheduler、automation_mirror 各写一份，新写的两处漏了标志位 → 又弹黑窗）。
+# 本模块保留 `_no_window_flag()` 函数名，避免外部引用断掉。
+try:
+    from utils.subproc import no_window_flag as _no_window_flag
+except ImportError:  # 直接跑 `python utils/alert_hub.py` 时项目根不在 sys.path
+    from subproc import no_window_flag as _no_window_flag  # type: ignore
+
 CREATE_NO_WINDOW = 0x08000000
-
-
-def _no_window_flag():
-    """子进程启动标志：Windows 下绝不新建控制台窗口。"""
-    return CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 def popup(title: str, message: str, timeout_ms: int = 5000) -> bool:

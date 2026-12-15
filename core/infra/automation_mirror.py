@@ -20,14 +20,20 @@ Batch 2（见 memory）：记忆蒸馏/启动提示词同步（纯文件，写�
 """
 import os
 import sys
+import re
 import json
 import threading
-import subprocess
 from datetime import datetime
 
 _proj = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _log_dir = os.path.join(_proj, "金水谣数据", "log")
 _interval_min = 15  # 每 15 分钟巡检一次守卫窗口
+
+if _proj not in sys.path:
+    sys.path.insert(0, _proj)
+# JS-20261215-09：服务进程没有控制台，子进程若不带 CREATE_NO_WINDOW，Windows 会给
+# 每个定时任务新开一个黑色控制台窗口 → 用户看到的就是一个个黑窗连环弹。
+from utils.subproc import run as _run_hidden  # noqa: E402
 
 # 镜像任务表（Batch 1：纯脚本，无 AI，脚本均已存在）
 MIRROR_TASKS = [
@@ -88,6 +94,57 @@ MIRROR_TASKS = [
 _wd_map = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5, "SUN": 6}
 _state = {}            # name -> 周期键（本周期已跑标记）
 _state_lock = threading.Lock()
+
+# JS-20261215-09：去重标记必须落盘。
+# 原来只存在内存里，服务一重启就全清空，于是「今天已经跑过的任务」在下次巡检时
+# 全部被当成没跑 → 当天所有已过点的任务连环补跑一遍（用户看到的就是疯狂弹窗）。
+# 落盘后仍保留设计意图：当天真没跑过的任务，窗口开着就补跑。
+_STATE_FILE = os.path.join(_log_dir, "automation_mirror_state.json")
+
+
+def _load_state():
+    """从磁盘恢复「本周期已跑」标记；文件缺失/损坏都当空表，绝不影响调度。"""
+    import logging
+    try:
+        with open(_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {str(k): str(v) for k, v in data.items()}
+    except FileNotFoundError:
+        return {}  # 首次运行还没有状态文件，属正常
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "[automation_mirror] 状态文件读取失败，按空表处理: %s", e)
+        return {}
+    return {}
+
+
+def _prune_state(data):
+    """只留还有用的键：daily 的旧日期标记今天用不上，直接丢。"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    keep = {}
+    for k, v in data.items():
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", v) and v != today:
+            continue  # 昨天/更早的 daily 标记，过期无用
+        keep[k] = v
+    return keep
+
+
+def _save_state():
+    """原子写盘（先写 tmp 再替换），失败只记 debug，不打断任务。"""
+    try:
+        os.makedirs(_log_dir, exist_ok=True)
+        tmp = _STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_prune_state(_state), f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _STATE_FILE)
+    except Exception as _se:
+        import logging
+        logging.getLogger(__name__).debug("[automation_mirror] 状态写盘失败: %s", _se)
+
+
+# 模块导入时把上次落盘的「本周期已跑」标记取回来（重启不丢）。
+_state = _load_state()
 
 
 def _period_key(guard):
@@ -165,6 +222,7 @@ def _make_func(task):
         try:
             with _state_lock:
                 _state[name] = pk  # 先标记，防同周期重复（地：隔离）
+                _save_state()      # 立刻落盘：进程重启后不再重跑今天已跑过的任务
             if not os.path.isfile(script):
                 sys.stderr.write("[mirror] 脚本缺失: %s\n" % script)
                 _write_log(name, desc, 127, "", "脚本缺失: %s" % script)
@@ -180,7 +238,7 @@ def _make_func(task):
             env = dict(os.environ)
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUTF8"] = "1"
-            r = subprocess.run(
+            r = _run_hidden(
                 cmd,
                 cwd=_proj, capture_output=True, text=True,
                 encoding='utf-8', errors='replace', timeout=900, env=env,

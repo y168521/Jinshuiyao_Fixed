@@ -23,6 +23,9 @@ AI代码助手(DeepSeek备用)/usage.json
 金水谣数据/log/alert_hub_state.json
 金水谣数据/log/alert_digest.json*
 金水谣数据/log/inspect_status.json
+# JS-20261215-09 镜像任务「本周期已跑」标记（运行时产物，落盘只为重启不重跑）
+金水谣数据/log/automation_mirror_state.json
+金水谣数据/log/automation_mirror_state.json.tmp
 金水谣数据/secure/encrypted_keys.dat
 金水谣数据/users/*/.secret_key
 金水谣数据/review/ai_review_cache.json

@@ -225,13 +225,23 @@ def assess():
     return False, "服务存活（/health 与功能端点均响应）", detail
 
 
+def _kill_cmd(pid):
+    """结束整棵进程树（/T）的命令。
+
+    JS-20261215-09：原来只杀父进程（没有 /T），服务被 kill 后它起的定时任务
+    子进程会变成孤儿继续跑——2026-12-15 实测：重启后 `sync_free_models.py`
+    还在跑，而且那个可见控制台黑窗一直挂在屏幕上，用户以为"又弹窗了"。
+    """
+    return ["taskkill", "/F", "/T", "/PID", str(pid)]
+
+
 def restart_server(force=False):
     """安全重启：kill 旧进程 → 用 py -3.14 拉起。返回 (success: bool, msg: str)。"""
     old_pid = get_18888_pid()
     if old_pid and not force:
         try:
             subprocess.run(
-                ["taskkill", "/F", "/PID", str(old_pid)],
+                _kill_cmd(old_pid),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
             )
             log(f"已 taskkill 旧进程 PID={old_pid}")
@@ -244,7 +254,7 @@ def restart_server(force=False):
     if still:
         try:
             subprocess.run(
-                ["taskkill", "/F", "/PID", str(still)],
+                _kill_cmd(still),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
             )
             log(f"兜底 taskkill PID={still}")

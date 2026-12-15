@@ -5443,11 +5443,13 @@ class App:
             pool_lbl.config(text="正在同步（联网探活，约1-2分钟）…", fg=T.GOLD)
 
             def _worker():
-                import subprocess
+                from utils.subproc import run as _run_hidden
                 try:
                     script = os.path.join(_PROJECT_DIR, "tools", "sync_free_models.py")
-                    p = subprocess.run([sys.executable, script], cwd=_PROJECT_DIR,
-                                       capture_output=True, text=True, timeout=300)
+                    # JS-20261215-09：桌面程序用 pythonw 启动时本身没控制台，
+                    # 子进程不带 CREATE_NO_WINDOW 会弹黑窗。
+                    p = _run_hidden([sys.executable, script], cwd=_PROJECT_DIR,
+                                    capture_output=True, text=True, timeout=300)
                     tail = (p.stdout or p.stderr or "").strip().splitlines()
                     msg = " | ".join(tail[-2:]) if tail else "(无输出)"
                     self.root.after(0, lambda: (
