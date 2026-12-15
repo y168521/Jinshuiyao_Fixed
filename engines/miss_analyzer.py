@@ -83,10 +83,24 @@ class MissAnalyzer:
                          "max_miss": int, "breakthrough_score": float}}
         """
         num_range = self._get_range()
+        # JS-20261217-01：两遍扫描。第一遍收集有历史间隔号码的平均遗漏，
+        # 作为"从未出现/只出现一次"号码(avg=0)的基准。原来 avg=0 直接给0分，
+        # 导致"从未开出"这种最强遗漏信号反而被判成没有预警——越冷越不报。
+        stats = {num: self._calc_miss(num, history) for num in num_range}
+        known_avgs = [avg for _, avg, _ in stats.values() if avg > 0]
+        global_avg = sum(known_avgs) / len(known_avgs) if known_avgs else 0.0
+
         result = {}
         for num in num_range:
-            current, avg, max_m = self._calc_miss(num, history)
-            bt_score = current / avg if avg > 0 else 0.0
+            current, avg, max_m = stats[num]
+            if avg > 0:
+                bt_score = current / avg
+            elif global_avg > 0:
+                # 无历史间隔：用全局平均遗漏作分母，current 越大突破分越高
+                bt_score = current / global_avg
+            else:
+                # 完全无基准（如历史太短）：按当前遗漏期数给保守正分，不硬给0
+                bt_score = float(current) if current > 0 else 0.0
             result[num] = {
                 "current_miss": current,
                 "avg_miss": round(avg, 2),

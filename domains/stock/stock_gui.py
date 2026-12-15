@@ -650,15 +650,23 @@ class StockAnalysisWindow:
         if latest is not None:
             self._price_main.config(text=f"{latest:.2f}")
 
-        # JS-20261216-03：MA 用 get_ma 兼容引擎的嵌套层级（原来只读顶层恒 None）
+        # JS-20261217-01：优先用引擎产出的昨收算真实当日涨跌幅。
+        # 原来拿不到昨收，把"距MA5的偏离"当涨跌%显示——语义错，会误导。
         from domains.stock.domain import get_ma
-        ma5 = get_ma(indicators, "ma5")
-        if latest and ma5:
-            # 注：这是"距MA5的偏离"不是当日涨跌幅（语义问题另记，此处不改口径）
-            change = (latest - ma5) / ma5 * 100
+        prev = indicators.get("prev_close")
+        if latest is not None and prev and prev > 0:
+            change = (latest - prev) / prev * 100
             color = Theme.COLOR_GREEN if change >= 0 else Theme.COLOR_RED
-            self._price_change.config(text=f"{'+' if change >= 0 else ''}{change:.2f}%",
+            self._price_change.config(text=f"今日{'+' if change >= 0 else ''}{change:.2f}%",
                                       fg=color)
+        else:
+            # 降级路径没有昨收：如实标注是"距MA5"，不冒充当日涨跌
+            ma5 = get_ma(indicators, "ma5")
+            if latest and ma5:
+                dev = (latest - ma5) / ma5 * 100
+                self._price_change.config(
+                    text=f"距MA5{'+' if dev >= 0 else ''}{dev:.2f}%",
+                    fg=Theme.TEXT_SECONDARY)
 
         # MA指标
         for key, fmt in [("ma5", "{:.2f}"), ("ma20", "{:.2f}"), ("ma60", "{:.2f}")]:

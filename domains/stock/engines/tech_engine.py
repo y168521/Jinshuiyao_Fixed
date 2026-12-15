@@ -37,6 +37,9 @@ class TechnicalEngine:
 
         result = {
             "latest_price": closes[-1],
+            # JS-20261217-01：补昨收，供界面算真实当日涨跌幅。
+            # 原来界面拿不到昨收，把"距MA5的偏离"冒充涨跌%，语义错。
+            "prev_close": closes[-2] if len(closes) >= 2 else closes[-1],
             "data_length": len(closes),
         }
 
