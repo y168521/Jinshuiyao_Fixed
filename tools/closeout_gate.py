@@ -598,13 +598,16 @@ def _log_gate_result(all_ok, override):
 
 # JS-20261215-22：集思广益覆盖率从"只 WARN"收紧为硬门槛（自本编号起；之前的历史编号不追溯）。
 CR_MANDATORY_SINCE = "JS-20261215-22"
+# 历史遗留的「编号日期漂移」编号：它们是 12-15 当天的工作、但手写编号写成了 16/17 日，
+# 字符串比较会误当作 >= 22 的新编号 → 显式豁免，不追溯。
+DRIFTED_LEGACY_JS = frozenset({"JS-20261216-01", "JS-20261217-01"})
 
 
-def _split_cr_mandate(ids, covered, since=CR_MANDATORY_SINCE):
+def _split_cr_mandate(ids, covered, since=CR_MANDATORY_SINCE, exempt=DRIFTED_LEGACY_JS):
     """把今日 JS 编号分成 (必须有关联闭环 CR 而缺失的, 历史编号只提示的)。"""
     missing = [j for j in ids if j not in covered]
-    must = [j for j in missing if j >= since]
-    old = [j for j in missing if j < since]
+    old = [j for j in missing if j < since or j in (exempt or ())]
+    must = [j for j in missing if j not in old]
     return must, old
 
 
