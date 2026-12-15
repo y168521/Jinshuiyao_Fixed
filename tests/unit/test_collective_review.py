@@ -154,3 +154,62 @@ def test_verdict_rejects_evidence_on_empty_line(cr, tmp_path):
     ok, msg = cr.check_evidence_ref("%s:2" % f)
     assert not ok
     assert "空行" in msg
+
+
+# ── JS-20261215-19（来自 CR-20261215-03 集思广益）新增 ───────────────────
+
+def test_candidate_order_prefers_quality_and_provider_spread(cr):
+    """原来按配置顺序取前3 → 全是低分小模型；现在按 quality 降序 + 厂商先各出一个。"""
+    cfgs = [{"_model_id": "a-low", "_provider": "A"},
+            {"_model_id": "a-high", "_provider": "A"},
+            {"_model_id": "b-mid", "_provider": "B"}]
+    q = {"a-low": 40, "a-high": 80, "b-mid": 70}
+    ordered = [c["_model_id"] for c in cr._order_candidates(cfgs, quality=q)]
+    assert ordered == ["a-high", "b-mid", "a-low"]
+
+
+def test_ask_backfills_when_a_model_errors(cr):
+    """模型报错/答太短 → 自动用后面的候选补位，凑够 max_models 个有效回答。"""
+    cfgs = [{"_model_id": "m1", "_provider": "A"},
+            {"_model_id": "m2", "_provider": "B"},
+            {"_model_id": "m3", "_provider": "C"}]
+    q = {"m1": 90, "m2": 80, "m3": 70}
+    import unittest.mock as _m
+    with _m.patch.object(cr, "_quality_map", lambda: q):
+        d = cr.start("测试议题：模型报错自动补位")
+        seen = []
+
+        def fn(cfg, sys_p, usr_p, timeout, max_tokens):
+            seen.append(cfg["_model_id"])
+            if cfg["_model_id"] == "m1":
+                return None, "ALL_FREE_DOWN"
+            return "有效意见：" + LONG, None
+
+        d = cr.ask(d["id"], max_models=2, cfg_list=cfgs, ask_fn=fn)
+    assert seen == ["m1", "m2", "m3"]  # m1 失败后自动补到 m2/m3
+    good = [v for v in d["views"] if not v["error"]]
+    assert len(good) >= 2
+    assert {v["model"] for v in good} == {"m2", "m3"}
+
+
+def test_context_chars_is_configurable(cr):
+    d = cr.start("测试议题：上下文长度可配")
+    d["context_files"] = ["tools/collective_review.py"]
+    small = cr._build_prompts(d, "视角", context_chars=100)[1]
+    big = cr._build_prompts(d, "视角", context_chars=6000)[1]
+    assert len(big) > len(small) + 1000
+
+
+def test_model_scoreboard_and_closed_map(cr):
+    d = cr.start("测试议题：模型成绩单")
+    cr.ask(d["id"], cfg_list=_cfgs("m1", "m2"), ask_fn=_fake_ask(LONG))
+    cr.add_verdict(d["id"], 0, "采纳", evidence="tools/collective_review.py:1",
+                   verify="v", result="r")
+    cr.add_verdict(d["id"], 1, "证伪", evidence="tools/collective_review.py:2",
+                   verify="v", result="r")
+    cr.close(d["id"], "JS-20261215-97")
+    sc = cr.model_scoreboard()
+    assert sc["m1"]["采纳"] == 1 and sc["m1"]["opinions"] == 1
+    assert sc["m2"]["证伪"] == 1
+    cmap = cr.closed_reviews_by_js()
+    assert d["id"] in cmap.get("JS-20261215-97", [])

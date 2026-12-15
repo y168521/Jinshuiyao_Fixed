@@ -717,6 +717,28 @@ def main():
         print("  [FAIL] 编号四处齐全闸: 检查不可用 (%s: %s) → 禁止收工" % (type(e).__name__, e))
         all_ok = False
 
+    # 12b: 集思广益覆盖度提示（WARN，不阻断）—— JS-20261215-19
+    # 台账显示今天有些 JS 编号没有经过 collective_review（动手前没集思广益）。
+    # 先透明展示缺口，等覆盖率上来再考虑收紧为阻断。
+    try:
+        import importlib.util as _ilu4
+        _spec4 = _ilu4.spec_from_file_location(
+            "collective_review_cov",
+            os.path.join(BASE_DIR, "tools", "collective_review.py"))
+        _crv = _ilu4.module_from_spec(_spec4)
+        _spec4.loader.exec_module(_crv)
+        _ids = _ctc.today_commit_js_ids()
+        if _ids:
+            _covered = _crv.closed_reviews_by_js()
+            _uncov = [j for j in _ids if j not in _covered]
+            if _uncov:
+                print("  [WARN] 集思广益覆盖: 今日 %d 个 JS 编号里 %d 个无闭环 CR 台账"
+                      "（动手前没走集思广益）: %s" % (len(_ids), len(_uncov), "、".join(_uncov[:12])))
+            else:
+                print("  [OK] 集思广益覆盖: 今日 %d 个 JS 编号都有闭环 CR 台账" % len(_ids))
+    except Exception as e:
+        print("  [WARN] 集思广益覆盖: 检查不可用 (%s)" % e)
+
     _log_gate_result(all_ok, override)
 
     print("-" * 60)

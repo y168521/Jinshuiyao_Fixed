@@ -136,17 +136,18 @@ def start(topic, context_files=None, kind="general"):
     return d
 
 
-def _build_prompts(d, perspective):
+def _build_prompts(d, perspective, context_chars=6000):
     extra = ""
     if d.get("kind") == "code":
         extra = (
             "这是代码质量评审：只提能落到具体文件/函数/行号的问题；"
-            "每条问题必须说清「错在哪、怎么证明、建议怎么改」，没证据的猜测标明是猜测。"
+            "每条问题必须说清「错在哪、怎么证明、建议怎么改」，没证据的猜测标明是猜测；"
+            "引用你批评的原文片段以证明你读过；看不到的代码就说看不到，不许猜行号。"
         )
     sys_p = (
         "你是「%s」。请独立、严谨地回应下面的议题："
         "（1）先列你的判断；（2）每条判断给出你依据的事实或检查点；（3）不确定的地方直接说不知道，"
-        "不要编造数据、来源或行号；（4）用中文，300 字以内。%s"
+        "（4）用中文，300 字以内；（5）评论文件时引用原文片段或行号证明你读过，看不到就说看不到。%s"
     ) % (perspective, extra)
     ctx = ""
     for rel in d.get("context_files", [])[:3]:
@@ -154,7 +155,7 @@ def _build_prompts(d, perspective):
         if os.path.isfile(fp):
             try:
                 with open(fp, "r", encoding="utf-8", errors="replace") as f:
-                    ctx += "\n\n【参考文件 %s】\n%s" % (rel, f.read()[:3500])
+                    ctx += "\n\n【参考文件 %s】\n%s" % (rel, f.read()[:context_chars])
             except Exception as e:
                 import logging
                 logging.getLogger(__name__).warning(
@@ -171,33 +172,79 @@ def _default_ask(cfg, sys_p, usr_p, timeout, max_tokens):
     return text, err
 
 
-def ask(rid, max_models=3, ask_fn=None, timeout=60, max_tokens=600, cfg_list=None):
-    """真的去问不同模型：每个模型一个独立视角，原始回答逐字入账。"""
-    d = load(rid)
-    if cfg_list is None:
-        from core.ai.free_model_pool import get_free_provider_cfgs
-        cfg_list = get_free_provider_cfgs()
-    # 去重：同一 model_id 只取一条（同一模型问两次 = 自己跟自己开会，不算集思广益）
-    picked, seen = [], set()
+def _quality_map():
+    """从免费模型池配置读各模型 quality 分（读不到返回空表，不阻断）。"""
+    try:
+        from core.ai.free_model_pool import load_pool_config, _CONFIG_PATH
+        cfg = load_pool_config(_CONFIG_PATH)
+        out = {}
+        for _prov, pdata in (cfg.get("providers") or {}).items():
+            for m in (pdata.get("models") or []):
+                if m.get("id") is not None:
+                    out[str(m.get("id"))] = int(m.get("quality", 0) or 0)
+        return out
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning("[collective_review] 读模型质量表失败: %s", e)
+        return {}
+
+
+def _order_candidates(cfg_list, quality=None):
+    """模型候选排序：按 quality 从高到低，并让厂商先各出一个（JS-20261215-19 调整）。
+
+    原来按配置的 priority 顺序取前 3 → 全是硅基 8B/9B 小模型，配置里质量 88 的
+    qwen3.8-max 从没被用过（CR-02 里 9 条意见 7 条与代码事实相反，与此有关）。
+    """
+    quality = quality if quality is not None else _quality_map()
+    seen, items = set(), []
     for c in cfg_list:
         mid = c.get("_model_id")
         if not mid or mid in seen:
             continue
         seen.add(mid)
-        picked.append(c)
-        if len(picked) >= max_models:
-            break
-    if len(picked) < MIN_VIEWS:
+        items.append((quality.get(str(mid), 50), c))
+    items.sort(key=lambda x: -x[0])
+    ordered, picked_prov = [], set()
+    for q, c in items:
+        prov = c.get("_provider") or ""
+        if prov not in picked_prov:
+            picked_prov.add(prov)
+            ordered.append((q, c))
+    for q, c in items:
+        if (q, c) not in ordered:
+            ordered.append((q, c))
+    return [c for _q, c in ordered]
+
+
+def ask(rid, max_models=3, ask_fn=None, timeout=60, max_tokens=600, cfg_list=None,
+        context_chars=6000):
+    """真的去问不同模型：每个模型一个独立视角，原始回答逐字入账。
+
+    JS-20261215-19 调整（来自 CR-20261215-03 集思广益、逐条核实后采纳）：
+    - 候选按 quality 从高到低 + 厂商分散（不再按配置顺序只取小模型）；
+    - 某个模型报错/答得太短 → 自动从候选池补位，凑够 max_models 个有效回答为止；
+    - 上下文每文件 3500→6000 字（原来截断太狠，模型看不到就臆测行号）。
+    """
+    d = load(rid)
+    if cfg_list is None:
+        from core.ai.free_model_pool import get_free_provider_cfgs
+        cfg_list = get_free_provider_cfgs()
+    # 去重：同一 model_id 只取一条（同一模型问两次 = 自己跟自己开会，不算集思广益）
+    ordered = _order_candidates(cfg_list)
+    if len(ordered) < MIN_VIEWS:
         raise RuntimeError(
             "可用免费模型不足 %d 个（实际 %d 个）——集思广益至少要 %d 个不同模型的观点，"
             "不得同一个模型充数；请等免费模型池恢复后再审议"
-            % (MIN_VIEWS, len(picked), MIN_VIEWS))
+            % (MIN_VIEWS, len(ordered), MIN_VIEWS))
 
     fn = ask_fn or _default_ask
     plist = PERSPECTIVES.get(d.get("kind") or "general", PERSPECTIVES["general"])
-    for i, cfg in enumerate(picked):
-        persp = plist[i % len(plist)]
-        sys_p, usr_p = _build_prompts(d, persp)
+    got = 0
+    for cfg in ordered:
+        if got >= max_models:
+            break
+        persp = plist[got % len(plist)]
+        sys_p, usr_p = _build_prompts(d, persp, context_chars=context_chars)
         view = {
             "perspective": persp,
             "model": cfg.get("_model_id"),
@@ -215,6 +262,8 @@ def ask(rid, max_models=3, ask_fn=None, timeout=60, max_tokens=600, cfg_list=Non
         view["error"] = err
         view["chars"] = len(view["opinion"])
         d["views"].append(view)
+        if view["opinion"] and not view["error"] and len(view["opinion"]) >= MIN_OPINION_CHARS:
+            got += 1
 
     d["asked_at"] = _now()
     save(d)
@@ -361,6 +410,53 @@ def list_reviews():
     return out
 
 
+def model_scoreboard():
+    """统计各模型历史意见的核实结果（采纳/部分采纳/证伪）——用数据选模型。
+
+    JS-20261215-19：防"只找同意自己的模型"——看各模型被核实为真/误报的比例。
+    """
+    score = {}
+    try:
+        names = [f for f in os.listdir(store_dir()) if f.endswith(".json")]
+    except OSError:
+        names = []
+    for f in names:
+        try:
+            with open(os.path.join(store_dir(), f), "r", encoding="utf-8") as fh:
+                d = json.load(fh)
+        except Exception:
+            continue
+        vmap = {v.get("idx"): v.get("verdict") for v in (d.get("verdicts") or [])}
+        for i, v in enumerate(d.get("views") or []):
+            if not (v.get("opinion") or "").strip() or v.get("error"):
+                continue
+            m = v.get("model") or "?"
+            rec = score.setdefault(m, {"opinions": 0, "采纳": 0, "部分采纳": 0, "证伪": 0})
+            rec["opinions"] += 1
+            vd = vmap.get(i)
+            if vd in ("采纳", "部分采纳", "证伪"):
+                rec[vd] += 1
+    return score
+
+
+def closed_reviews_by_js():
+    """{JS编号: [CR编号, ...]}：已闭环的集思广益记录（供覆盖度提示用）。"""
+    out = {}
+    try:
+        names = [f for f in os.listdir(store_dir()) if f.endswith(".json")]
+    except OSError:
+        names = []
+    for f in names:
+        try:
+            with open(os.path.join(store_dir(), f), "r", encoding="utf-8") as fh:
+                d = json.load(fh)
+        except Exception:
+            continue
+        if d.get("status") == "closed" and d.get("js"):
+            out.setdefault(str(d["js"]), []).append(str(d.get("id")))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="集思广益台账（多视角真实记录 + 逐条核实）")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -394,6 +490,7 @@ def main(argv=None):
     p_cl.add_argument("--js", required=True)
 
     sub.add_parser("list", help="列出所有审议")
+    sub.add_parser("stats", help="各模型历史意见的核实结果（采纳/部分采纳/证伪）")
 
     args = ap.parse_args(argv)
 
@@ -428,6 +525,13 @@ def main(argv=None):
         elif args.cmd == "list":
             for line in list_reviews() or ["(暂无审议记录)"]:
                 print(line)
+        elif args.cmd == "stats":
+            sc = model_scoreboard()
+            if not sc:
+                print("(暂无已核实的模型意见)")
+            for m, r in sorted(sc.items(), key=lambda kv: -kv[1]["opinions"]):
+                print("  %-40s 意见%2d  采纳%2d  部分采纳%2d  证伪%2d" % (
+                    m, r["opinions"], r["采纳"], r["部分采纳"], r["证伪"]))
     except Exception as e:
         print("[集思广益] FAIL: %s" % e)
         return 1

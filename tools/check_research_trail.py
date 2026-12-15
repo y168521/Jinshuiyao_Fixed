@@ -51,8 +51,13 @@ DOC_TOPIC_HINTS = ("调研", "方案", "设计", "机制", "对照")
 
 
 def _git(args):
+    r"""跑 git（优先走 tools/git_exe 定位，避免 PATH 里没有 git 时静默返回空）。
+
+    JS-20261215-19：原来直接写死 "git"——本机 git 不在 PATH（在 E:\下载\Git\bin），
+    `audit()` 于是永远拿到空提交列表并返回"0 个问题"= 假绿。find_git 失败才退回 "git"。
+    """
     try:
-        p = subprocess.run(["git", "-c", "core.quotepath=false"] + args,
+        p = subprocess.run([_git_exe() or "git", "-c", "core.quotepath=false"] + args,
                            cwd=PROJECT_ROOT, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=60)
         return p.stdout or ""
@@ -60,8 +65,24 @@ def _git(args):
         return ""
 
 
-def load_ledger(path=LEDGER):
-    """返回台账里登记过的 JS 编号集合（从"用到了哪"列提取）。"""
+def _git_exe():
+    try:
+        _td = os.path.dirname(os.path.abspath(__file__))
+        if _td not in sys.path:
+            sys.path.insert(0, _td)
+        from git_exe import find_git
+        return find_git()
+    except Exception:
+        return None
+
+
+def load_ledger(path=None):
+    """返回台账里登记过的编号集合（JS 与 RES 都收）。
+
+    JS-20261215-19 修 bug：原来正则只收 JS- 编号，而 audit() 拿 RES 编号来查
+    `in used` → 永远是 False → 连规范登记了 RES 的提交也会被判"没登记"。
+    """
+    path = path or LEDGER
     used = set()
     if not os.path.isfile(path):
         return used
@@ -69,9 +90,53 @@ def load_ledger(path=LEDGER):
         text = open(path, encoding="utf-8").read()
     except OSError:
         return used
-    for m in re.finditer(r"JS-\d{8}-\d+", text):
+    for m in re.finditer(r"(?:JS|RES)-\d{8}-\d+", text):
         used.add(m.group(0))
     return used
+
+
+_RES_ROW_RE = re.compile(r"^\|\s*(RES-\d{8}-\d+)\s*\|")
+
+
+def _ledger_rows(path=None):
+    """台账里的 RES 表格行：{RES编号: 行文本}。"""
+    path = path or LEDGER
+    rows = {}
+    if not os.path.isfile(path):
+        return rows
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                m = _RES_ROW_RE.match(line.strip())
+                if m:
+                    rows[m.group(1)] = line.strip()
+    except OSError:
+        return rows
+    return rows
+
+
+def _res_row_ok(row):
+    """RES 台账行是否有实质内容：'查了什么(来源)' 与 '结论' 两列不能是占位。"""
+    cols = [c.strip() for c in row.strip().strip("|").split("|")]
+    if len(cols) < 5:
+        return False
+    for idx in (3, 4):  # 列: 编号|日期|要解决的问题|查了什么(来源)|结论|用到了哪
+        v = cols[idx] if idx < len(cols) else ""
+        if len(v) < 6 or v in ("无", "-", "--", "待补", "TBD", "N/A"):
+            return False
+    return True
+
+
+def _staged_ledger_added_res():
+    """本次暂存里 docs/调研台账.md **新增**的 RES 行编号列表。"""
+    diff = _git_cached(["-U0", "--", "docs/调研台账.md"])
+    added = []
+    for line in diff.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            m = _RES_ROW_RE.match(line[1:].strip())
+            if m:
+                added.append(m.group(1))
+    return added
 
 
 def collect_commits(days=7):
@@ -180,9 +245,22 @@ def check_staged():
         return True, ""
 
     if any("调研台账" in f for f in staged_all_files()):
-        return True, "本次已更新调研台账"
-    if os.environ.get("RES_ID", "").strip():
-        return True, "已提供 RES_ID=%s" % os.environ["RES_ID"].strip()
+        # JS-20261215-19：原来"只要暂存里有调研台账.md"就放行——改一行空白也算。
+        # 现在要求真的新增了至少一条 RES 表格行。
+        try:
+            added = _staged_ledger_added_res()
+        except StagedReadError:
+            raise
+        if added:
+            return True, "本次已更新调研台账（新增 %s）" % "、".join(added)
+        # 只碰了台账文件但没新增 RES 行：不放行，继续走下面其它表态方式
+    res_id = os.environ.get("RES_ID", "").strip()
+    if res_id:
+        rows = _ledger_rows()
+        if res_id in rows and _res_row_ok(rows[res_id]):
+            return True, "已提供 RES_ID=%s（台账行有据）" % res_id
+        return False, ("RES_ID=%s 不在调研台账里，或台账行缺实质内容（来源/结论）——"
+                       "写个编号不等于做了调研" % res_id)
     if os.environ.get("NO_RESEARCH", "").strip():
         return True, "已声明不需要调研：%s" % os.environ["NO_RESEARCH"].strip()
     return False, "；".join("%s（%s）" % (f, w) for f, w in need)

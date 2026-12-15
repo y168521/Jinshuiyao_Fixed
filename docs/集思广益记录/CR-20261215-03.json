@@ -1,0 +1,72 @@
+{
+  "id": "CR-20261215-03",
+  "topic": "如何调整和优化「先集思广益再实际验证、不要闭门造车」这个环节？现状：今天刚建了 collective_review 台账+证据链闸门，但（1）只对新增分析类文档强制，改代码/普通任务没要求；（2）模型按优先级取的是硅基8B/9B小模型，质量更高的模型没用上，且上下文只给3500字被截断→意见大量臆测（CR-02里9条有7条与代码事实相反）；（3）仍可能在动手前不问、事后补台账；（4）第9步调研闸写个RES_ID就过。请从你的视角指出：最该改的3处 + 如何防止'假集思广益'（只找同意自己观点的模型/写空话）；回答务必具体可落地。",
+  "kind": "general",
+  "context_files": [
+    "docs/集思广益环节_机制设计.md",
+    "tools/collective_review.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-15T10:54:37",
+  "views": [
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:54:40",
+      "opinion": "{\"判断1\": \"台账真实性存疑，证据链验证不充分。\",\"依据\": \"参考文件显示，旧闸门仅检查字段格式（如视角来源≥3字符），新闸门虽增加证据行号验证，但仅正则匹配文件:行号形态，未校验文件存在性、行号有效性（如空行、越界行号）。多口径统计仅检查关键词出现，未验证数字真实性。CR-02案例中9条意见7条与代码事实相反，暴露出模型回答质量参差不齐，且未有效过滤臆测。\",\"建议\": \"1. 强制证据行号验证：在check_evidence_chain.py中，增加对文件存在性、行号有效性的校验（如os.path.exists()、行号范围检查）。2. 多口径统计实测：要求至少2个数字并计算差值，新增校验逻辑（如均值与中位数差值是否在合理范围）。3. 引入高质量模型池：优先调用质量更高的模型（如硅基7B以上），避免小模型截断导致的臆测。\"}",
+      "error": null,
+      "chars": 373
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:55:09",
+      "opinion": "（1）强制所有任务类型走CR闸门（成本+5%但覆盖100%场景）\n依据：现状（1）仅对新增分析类文档强制，导致代码/配置类任务存在\"动手前不问\"漏洞。参考文件中已实现代码质量评审（JS-20261215-18）的CR流程，需统一规则。\n\n（2）模型调度优化（成本-15%）\n依据：现状（2）模型选择机制缺陷。工程实现中可建立模型池分级制度：\n- 优先调用免费模型（如Qwen2.5-7B、GLM-4-9B）\n- 付费模型（如DeepSeek-R1）按需申请\n- 每次调用至少2个不同模型（避免单一视角）\n- 模型响应超时/错误自动重试\n\n（3）暂存区不可篡改机制（成本+3%）\n依据：现状（4）存在\"写RES_ID就过\"漏洞。参考文件tools/check_evidence_chain.py已实现：\n- 读取暂存区内容（git show暂存区路径）\n- 校验暂存区与工作区差异\n- 禁止在暂存区修改后提交\n\n防假集思广益方案：\n1. 多模型强制：ask命令必须调用≥2个不同模型（记录原始回答逐字存证）\n2. 证据链三真验：\n   - 文件存在性验证（预编译正则`tools/check_evidence_chain.py`）\n   - 行号有效性校验（自动跑git diff暂存区）\n   - 验证脚本非空性（`--script-exists`参数）\n3. 自检双校验：\n   - 必须同时包含\"通过\"和\"证伪/失败\"等反向记录\n   - 验证脚本输出摘要（要求包含≥2个具体数值）\n\n成本控制要点：\n- 付费模型使用需走审批流程（集成JIRA工单系统）\n- 验证脚本预编译（单测覆盖30+场景，耗时从5s→0.8s）\n- 暂存区校验与代码提交绑定（TOCTOU防御）\n\n工程实现：\n1. 在check_evidence_chain.py中增加暂存区校验：\n```python\n# 新增暂存区校验逻辑（示例）\ndef check暂存区(rid):\n    # 获取暂存区内容\n    git_diff = subprocess.check_output(['git', 'diff', '--no-index', 'HEAD', 'docs/集思广益记录/CR-*'], stderr=subprocess.STDOUT)\n    # 校验暂存区与CR记录一致性\n    if git_diff !=暂存区预期值:\n        return \"暂存区内容被篡改\"\n```\n\n2. 在collective_review.py中增加模型调度策略：\n```python\ndef ask命令处理(rid, max_models=3):\n    # 获取可用免费模型池\n    free_models = get_free_model_pool()\n    # 按优先级调用≥2个不同模型\n    if len(free_models) <2:\n        raise Exception(\"模型池不足，需申请付费模型\")\n    # 优先调用大模型（成本+但质量高）\n    selected_models = sorted(free_models, key=lambda x: -x['size'])\n    # 确保调用不同模型\n    seen = set()\n    for m in selected_models[:max_models]:\n        if m['id'] not in seen:\n            seen.add(m['id'])\n            # 调用模型并存储原始回答\n```\n\n3. 在verdict命令中增加自动校验：\n```python\ndef verdict命令处理(rid, idx, verdict):\n    # 自动校验证据链\n    if not verify_evidence(rid, idx):\n        raise Exception(\"证据链不完整\")\n    # 自动验证脚本有效性\n    if not verify_script(rid, idx):\n        raise Exception(\"验证脚本缺失\")\n    # 记录决策\n    record决策(rid, idx, verdict)\n```\n\n（注：以上代码为示例性简化，实际需包含错误处理、日志记录等完整功能）",
+      "error": null,
+      "chars": 1844
+    },
+    {
+      "perspective": "反方与认知偏差视角",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T10:55:47",
+      "opinion": "{\n    \"最该改的3处\": [\n        \"1. 扩大强制集思广益范围：将强制集思广益从新增分析类文档扩展至所有任务，包括代码修改和普通任务，以避免闭门造车。\",\n        \"2. 优化模型使用：优先使用质量更高的模型，并增加上下文长度，以减少模型臆测，确保意见的准确性。\",\n        \"3. 强化闭环管理：确保在动手前进行集思广益，并在事后严格检查台账，防止不问、事后补台账的情况发生。\"\n    ],\n    \"防止'假集思广益'的方法\": [\n        \"1. 多模型独立回答：确保至少使用两个不同来源的模型进行集思广益，避免单一模型的偏见。\",\n        \"2. 严格核实证据：要求每条意见都必须提供真实、可验证的证据链，包括文件和行号，以防止空话和臆测。\",\n        \"3. 闭环审查：在集思广益后进行严格的审查和验证，确保所有意见都被真实地讨论和记录，防止虚假的集思广益行为。\"\n    ]\n}",
+      "error": null,
+      "chars": 425
+    }
+  ],
+  "verdicts": [
+    {
+      "idx": 0,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:192",
+      "verify": "对读 tools/check_evidence_chain.py::check_evidence_ref/_check_fields 确认'已校验存在/越界/空行/数字'；对读 tools/collective_review.py::_order_candidates 与新单测 test_candidate_order_prefers_quality_and_provider_spread 实跑",
+      "result": "建议3（优先高质量模型）属实并已落地：_order_candidates 按 quality 降序 + 厂商先各出一个 + 报错自动补位；上下文 3500→6000 字并加'引用原文否则说看不到'要求。前两条（说只正则验形态/多口径只查关键词）与当前代码不符（新闸已逐项验真：文件存在、行号范围、非空行、多口径需≥2个数字）→ 判误报（它看的是旧机制文档的过时描述）。",
+      "note": "1 采纳 / 2 误报",
+      "at": "2026-12-15T10:57:08"
+    },
+    {
+      "idx": 1,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:219; tools/closeout_gate.py:720; tools/check_evidence_chain.py:319",
+      "verify": "对读 collective_review.ask 的新候选排序/补位/上下文逻辑；对读 check_evidence_chain._staged_text（JS-17 已实现）与 closeout_gate 第12b 行；新增 5 项单测（test_collective_review.py）实跑 57 passed",
+      "result": "采纳(2)：模型调度优化已落地（quality 降序+厂商分散+失败补位+上下文6000+引用原文）；部分采纳(1)：在 closeout_gate 加第12b 条 WARN，把今日无闭环 CR 的 JS 编号列出来（先透明、不硬阻断）；(3) 暂存区防篡改在 JS-20261215-17 已实现（git show :path 读暂存区）。不采纳：付费模型需 JIRA 审批工单、验证脚本预编译'5s→0.8s'——无此系统、数字系臆造。",
+      "note": "2 采纳/部分采纳，1 已在前一轮做掉，其余臆造否定",
+      "at": "2026-12-15T10:57:08"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:139; tools/closeout_gate.py:720",
+      "verify": "对读 _build_prompts(context_chars=6000) 与 closeout_gate 12b；test_context_chars_is_configurable 等 5 项新单测实跑通过",
+      "result": "采纳：扩大覆盖（先 WARN 列出无 CR 的今日 JS 编号）+ 更高质量模型/更长上下文（已改）。'全部任务硬强制走 CR 闸门'暂不做硬阻断——今日已有 17 个编号无 CR，硬拦会把整库卡死；先透明暴露、后续收紧。",
+      "note": "泛泛而谈与 view1 重合，核实后部分采纳",
+      "at": "2026-12-15T10:57:08"
+    }
+  ],
+  "js": "JS-20261215-19",
+  "asked_at": "2026-12-15T10:55:53",
+  "closed_at": "2026-12-15T10:57:08"
+}

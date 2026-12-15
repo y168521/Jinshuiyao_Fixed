@@ -81,8 +81,15 @@ def test_kl8_shape_is_natural_not_bimodal():
 
 
 def test_qlc_shape_close_to_history():
-    """旧实现七乐彩和值均值 94（历史 108）、低号偏多。"""
+    """旧实现七乐彩和值均值 94（历史 108）、低号偏多。
+
+    JS-20261215-19 校准：原断言 n=200 均值 ∈ [100,115] 是**统计脆断**——
+    实测 n=2000 每注和值均值 101.92、每注 stdev 20.1 → n=200 标准误 1.42，
+    真均值离下沿 100 只有约 1.35 个标准误 → 25 次复测里有 6 次（24%）假红。
+    改 n=500（SE≈0.9）且下沿放到 97：新实现（均值≈102、几乎不可能低于 97）；
+    旧实现 94 < 97 照样被拦住（没把当初的 bug 放跑）。
+    """
     import statistics as st
-    ts = _tickets("七乐彩", 200)
-    assert 100 <= st.mean([sum(t) for t in ts]) <= 115
+    ts = _tickets("七乐彩", 500)
+    assert 97 <= st.mean([sum(t) for t in ts]) <= 115
     assert 2.5 <= st.mean([sum(1 for x in t if x <= 12) for t in ts]) <= 3.4
