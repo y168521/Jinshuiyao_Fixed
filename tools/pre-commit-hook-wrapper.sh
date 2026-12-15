@@ -176,7 +176,7 @@ echo "[pre-commit] OK 写操作收口合规"
 #       只是"改了历史上出过事的文件"仍只提示。
 #     · 集思广益：新增工具/方案类改动，提交信息既无 RES-编号也无 no-research → 阻断。
 #   两个都留知情出口：PIT_OK=1 / no-research（留痕，不是禁止）。
-echo "[pre-commit] 8/9 历史坑匹配..."
+echo "[pre-commit] 8/10 历史坑匹配..."
 "$PY" "$ROOT/tools/pitfall_matcher.py" --staged --quiet
 rc=$?
 if [ $rc -ne 0 ]; then
