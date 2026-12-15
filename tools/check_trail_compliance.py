@@ -78,6 +78,8 @@ NOISE_PATTERNS = [
     "知识网关索引.md",
     "strategy_ledger.json",
     "金水谣数据/attribution/",
+    # JS-20261215-24：事后复查清单（运行时状态，像本轮事项清单一样不入留痕新鲜度闸）
+    "金水谣数据/log/待复查清单.json",
 ]
 
 # 三个留痕文件（相对项目根）

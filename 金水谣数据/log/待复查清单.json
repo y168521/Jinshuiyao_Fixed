@@ -1,0 +1,48 @@
+{
+  "items": [
+    {
+      "id": "PC-20261215-01",
+      "what": "今晚 18:30「A股情绪日报_每周…」计划任务自动触发是否 rc=0 且产出当日 html",
+      "due": "2026-12-15 19:05",
+      "how": "Get-ScheduledTaskInfo 的 LastTaskResult + deliverables 当日文件；新 scheduler_run.ps1 日志在 %LOCALAPPDATA%\\Jinshuiyao\\runtime\\logs",
+      "js": "JS-20261215-20",
+      "status": "pending",
+      "created": "2026-12-15 13:30",
+      "result": "",
+      "checked_at": ""
+    },
+    {
+      "id": "PC-20261215-02",
+      "what": "明天 09:00 mirror_fund_daily 正常跑完（不再 900s 超时）产出 fund_report_2026-12-16.html",
+      "due": "2026-12-16 09:30",
+      "how": "automation_mirror.jsonl 当日 mirror_fund_daily rc=0 + 金水谣数据/fund_reports 当日报告；若失败应自动重试≤3次",
+      "js": "JS-20261215-20",
+      "status": "pending",
+      "created": "2026-12-15 13:30",
+      "result": "",
+      "checked_at": ""
+    },
+    {
+      "id": "PC-20261215-03",
+      "what": "明天 07:06 closeout_gate_task 恢复 rc=0（今早 07:07 曾 FAIL）",
+      "due": "2026-12-16 07:30",
+      "how": "计划任务 LastTaskResult=0 + closeout_gate_task.log + 健康告警不再列 closeout_gate_task.FAIL",
+      "js": "JS-20261215-20",
+      "status": "pending",
+      "created": "2026-12-15 13:30",
+      "result": "",
+      "checked_at": ""
+    },
+    {
+      "id": "PC-20261215-04",
+      "what": "自动同步下一轮能否自动提交生成物（NOISE 生效后不再被留痕新鲜度闸拦）",
+      "due": "2026-12-16 11:40",
+      "how": "git log 看 auto-sync 提交 / git status 生成物是否干净",
+      "js": "JS-20261215-22",
+      "status": "pending",
+      "created": "2026-12-15 13:30",
+      "result": "",
+      "checked_at": ""
+    }
+  ]
+}

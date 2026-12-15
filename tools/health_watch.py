@@ -416,11 +416,33 @@ CHECK_SCOPE = {
     "check_forward_ledger": "ops",
     "check_paper_daily_runs": "ops",
     "check_sync_bloat": "ops",
+    "check_post_check_due": "ops",
 }
 
 KNOWLEDGE_CHECKS = ("check_assets", "check_scheduler", "check_decisions", "check_archives")
 OPS_CHECKS = ("check_gate_flag", "check_gate_task_freshness", "check_autosync_freshness",
-              "check_forward_ledger", "check_paper_daily_runs", "check_sync_bloat")
+              "check_forward_ledger", "check_paper_daily_runs", "check_sync_bloat",
+              "check_post_check_due")
+
+
+def check_post_check_due():
+    """事后复查清单：到点还没复查的项（闭环最后一层，JS-20261215-24 / CR-20261215-07）。"""
+    try:
+        import post_check
+        due = post_check.due_pending()
+    except Exception as e:
+        return [{"item": "事后复查", "name": "待复查清单读取失败",
+                 "detail": "%s: %s" % (type(e).__name__, e),
+                 "how": "检查 tools/post_check.py 与 金水谣数据/log/待复查清单.json"}]
+    out = []
+    for it in due:
+        out.append({
+            "item": "事后复查",
+            "name": "%s 到期未复查" % it.get("id"),
+            "detail": "%s（due %s，js=%s）" % (it.get("what"), it.get("due"), it.get("js") or "-"),
+            "how": "按说明实测后跑 python tools/post_check.py done %s --result \"实测输出\"" % it.get("id"),
+        })
+    return out
 
 
 def check_sync_bloat():
