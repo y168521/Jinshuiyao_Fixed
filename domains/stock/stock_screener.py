@@ -194,9 +194,10 @@ class StockScreener:
             elif ma5 < ma20 < ma60:
                 score -= 10
 
-        rsi_list = indicators.get("rsi", {}).get("rsi_list", [])
-        if rsi_list and len(rsi_list) > 0:
-            rsi_val = rsi_list[-1]
+        # JS-20261215-06：tech_engine._calc_rsi 产出的是标量 rsi（不是 rsi_list 列表）
+        rsi_val = indicators.get("rsi", {}).get("rsi")
+        if rsi_val is not None:
+            rsi_val = float(rsi_val)
             if 40 <= rsi_val <= 60:
                 score += 5
             elif rsi_val > 80:
@@ -210,30 +211,32 @@ class StockScreener:
         """技术因子：MACD/KDJ/布林带/成交量综合信号"""
         score = 50
 
+        # JS-20261215-06：以下字段全部对齐 tech_engine 的真实产出。
+        # 原来读 macd.cross / kdj.cross / kdj.position / bb.position=="lower"
+        # 都不存在或语义不同（bb.position 是0~1浮点），四处加分恒不触发。
         macd = indicators.get("macd", {})
         if macd.get("trend") == "bull":
             score += 15
         elif macd.get("trend") == "bear":
             score -= 10
-        if macd.get("cross") == "golden":
+        if macd.get("signal") == "buy":
             score += 10
-        elif macd.get("cross") == "death":
+        elif macd.get("signal") == "sell":
             score -= 10
 
         kdj = indicators.get("kdj", {})
-        if kdj.get("cross") == "golden":
+        if kdj.get("golden_cross") is True:
             score += 8
-        elif kdj.get("cross") == "death":
-            score -= 8
-        if kdj.get("position") == "oversold":
+        kdjs = kdj.get("signal")
+        if kdjs == "oversold":
             score += 5
-        elif kdj.get("position") == "overbought":
+        elif kdjs == "overbought":
             score -= 5
 
         bb = indicators.get("bollinger", {})
-        if bb.get("position") == "lower":
+        if bb.get("signal") == "lower_touch":
             score += 5
-        elif bb.get("position") == "upper":
+        elif bb.get("signal") == "upper_touch":
             score -= 5
 
         score += len(signals) * 4
