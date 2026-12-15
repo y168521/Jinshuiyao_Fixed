@@ -13,10 +13,13 @@
 """
 import os
 import sys
+import logging
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 # -----------------------------------------------------------------------
 # 导入路径处理
@@ -89,6 +92,90 @@ class StockAnalysisWindow:
 
         # 启动时自动刷新数据
         self.root.after(500, self._auto_refresh)
+
+        # JS-20261215-13：成交密集区自动更新定时器（每60秒拉一次快照）
+        # 只更新"成交密集区"一行，不碰用户的手动分析流程。
+        self._live_profile_busy = False
+        self.root.after(60000, self._schedule_live_profile)
+
+    # ---------------------------------------------------------------
+    # 成交密集区·自动更新（JS-20261215-13）
+    # 只更新展示，不做交易建议；源失败标"离线"，绝不冒充实时。
+    # ---------------------------------------------------------------
+
+    def _schedule_live_profile(self):
+        """定时调度：窗口还活着、且有选中标的时才拉快照。"""
+        try:
+            if self._current_symbol and not self._live_profile_busy:
+                threading.Thread(target=self._poll_live_profile,
+                                 daemon=True).start()
+        finally:
+            # 窗口销毁后 winfo_exists 会抛 TclError，自然停止循环
+            try:
+                if self.root.winfo_exists():
+                    self.root.after(60000, self._schedule_live_profile)
+            except Exception as e:
+                # 窗口销毁后 winfo_exists 抛 TclError = 预期停止，记debug留痕
+                logger.debug("[密集区实时] 定时器停止(窗口已关闭): %s", e)
+
+    def _poll_live_profile(self):
+        """线程里拉实时快照，回主线程只更新密集区那一行。"""
+        self._live_profile_busy = True
+        symbol = self._current_symbol
+        try:
+            from domains.stock.fetcher import StockFetcher
+            quote = StockFetcher().get_realtime(symbol) if symbol else None
+            # get_realtime 的 time 是本地拉取时间，不是交易所时间——
+            # 所以只把"是否拿到快照"当来源标记，绝不拿它当数据新鲜度证据。
+            if quote and quote.get("price") and quote.get("volume"):
+                quote = dict(quote)
+                quote["is_realtime"] = True
+            else:
+                quote = None  # 源失败：按离线处理
+            self.root.after(0, lambda: self._apply_live_profile(symbol, quote))
+        except Exception as e:
+            # 拉取失败也要回主线程标离线，且留日志——不能静默吞异常
+            logger.warning("[密集区实时] 快照拉取失败(%s): %s", symbol, e)
+            self.root.after(0, lambda: self._apply_live_profile(symbol, None))
+        finally:
+            self._live_profile_busy = False
+
+    def _apply_live_profile(self, symbol, quote):
+        """回主线程更新密集区标签（只动这一行）。"""
+        from domains.stock.engines.tech_engine import should_apply_snapshot
+        if not should_apply_snapshot(symbol, self._current_symbol):
+            return  # 用户已切换标的，丢弃过期快照
+        label = self._ind_labels.get("volume_zone")
+        if label is None:
+            return
+        # 原始K线直接取自己缓存的 DataFrame（不动分析链，改动隔离）
+        df = self._data_cache.get(symbol)
+        if df is None or getattr(df, "empty", True):
+            label.config(text="--（无K线数据）", fg=Theme.TEXT_MUTED)
+            return
+        try:
+            closes = [float(x) for x in df["close"].tolist()]
+            volumes = [float(x) for x in df["volume"].tolist()]
+        except Exception as e:
+            logger.warning("[密集区实时] K线字段异常(%s): %s", symbol, e)
+            label.config(text="--（K线字段异常）", fg=Theme.TEXT_MUTED)
+            return
+        if not closes or not volumes:
+            label.config(text="--（无K线数据）", fg=Theme.TEXT_MUTED)
+            return
+        try:
+            from domains.stock.engines.tech_engine import profile_with_snapshot
+            zones, is_rt = profile_with_snapshot(closes, volumes, quote,
+                                                 top_n=3, with_flag=True, window=120)
+        except Exception:
+            label.config(text="--（计算失败）", fg=Theme.TEXT_MUTED)
+            return
+        if not zones:
+            label.config(text="--", fg=Theme.TEXT_MUTED)
+            return
+        from domains.stock.engines.tech_engine import format_zone_label
+        label.config(text=format_zone_label(zones, "实时" if is_rt else "离线"),
+                     fg=Theme.TEXT_SECONDARY if is_rt else Theme.TEXT_MUTED)
 
     # ---------------------------------------------------------------
     # 业务初始化
@@ -692,13 +779,14 @@ class StockAnalysisWindow:
         self._ind_labels["strength"].config(text=f"{strength:.1f}")
 
         # JS-20261215-11：成交密集区（描述历史成交，不是"防守必反弹"预测）
-        zones = indicators.get("volume_profile") or []
+        # JS-20261215-13：密集区只看近120日（长历史会稀释近期筹码结构）
+        zones = indicators.get("volume_profile_recent") or indicators.get("volume_profile") or []
         if zones:
             # 只显示最密的2个区，避免一行太长；占比%让人知道密度
-            parts = ["%.2f~%.2f(%.0f%%)" % (z["low"], z["high"], z["volume_share"] * 100)
-                     for z in zones[:2]]
-            self._ind_labels["volume_zone"].config(text=" / ".join(parts),
-                                                   fg=Theme.TEXT_SECONDARY)
+            # JS-20261215-13：标"日K"以区别于定时器的"实时"快照版
+            from domains.stock.engines.tech_engine import format_zone_label
+            self._ind_labels["volume_zone"].config(
+                text=format_zone_label(zones, "日K"), fg=Theme.TEXT_SECONDARY)
         else:
             self._ind_labels["volume_zone"].config(text="--", fg=Theme.TEXT_MUTED)
 

@@ -10,11 +10,15 @@ import math
 logger = logging.getLogger(__name__)
 
 
-def calc_volume_profile(closes, volumes, top_n=3, bins=20):
+def calc_volume_profile(closes, volumes, top_n=3, bins=20, window=None):
     """成交密集区（描述层）—— JS-20261215-11。
 
     把收盘价按价格区间分桶，累计每桶成交量，返回成交最密的 top_n 个价位区间。
     这是**对已发生事实的描述**：给定同样K线，任何人算出的结果都一样，可独立复核。
+
+    window: 只用最近 N 条K线（JS-20261215-13）。默认 None=全部。
+      长历史(如8771条)会稀释当日快照的影响——密集区本就该看"近期筹码"，
+      实时版必须传 window（界面用120）才能让新快照真正改变结果。
 
     诚实边界（务必遵守）：
     - 日K只有当日总成交量，无法区分大单/被套成本 → 这是"成交密集区近似"，
@@ -25,6 +29,9 @@ def calc_volume_profile(closes, volumes, top_n=3, bins=20):
     """
     if not closes or not volumes or len(closes) != len(volumes):
         return []
+    if window and window > 0 and len(closes) > window:
+        closes = closes[-window:]
+        volumes = volumes[-window:]
     pairs = [(float(c), float(v)) for c, v in zip(closes, volumes)
              if c is not None and v is not None]
     if not pairs:
@@ -55,6 +62,60 @@ def calc_volume_profile(closes, volumes, top_n=3, bins=20):
         })
     result.sort(key=lambda x: x["volume_share"], reverse=True)
     return result[:top_n]
+
+
+def profile_with_snapshot(closes, volumes, quote, top_n=3, bins=20,
+                          with_flag=False, window=None):
+    """实时版：把当日行情快照作为一根临时K线并入历史，再算密集区。
+
+    JS-20261215-13：quote 形如 {"price": 最新价, "volume": 当日成交量,
+    "is_realtime": bool}。诚实边界：
+    - quote=None（源失败/离线）→ 保持原密集区，不伪造、不更新时间戳；
+    - 快照只是"历史日K + 当日近似"，不是逐笔筹码分布、不是预测；
+    - 不改传入的 closes/volumes（复制后合并）。
+
+    with_flag=True 时返回 (zones, is_realtime)，供界面如实标注来源。
+    """
+    # JS-20261215-13：先裁近期窗口，再合并快照——保证快照不被窗口裁掉
+    if window and window > 0 and len(closes) > window:
+        base_closes, base_vols = list(closes[-window:]), list(volumes[-window:])
+    else:
+        base_closes, base_vols = list(closes), list(volumes)
+    base = calc_volume_profile(base_closes, base_vols, top_n=top_n, bins=bins)
+    rt = bool(quote and quote.get("is_realtime"))
+    if not quote:
+        return (base, False) if with_flag else base
+    price = quote.get("price")
+    vol = quote.get("volume")
+    # 快照字段不全时按离线处理，不硬造
+    if price is None or vol is None or float(vol) <= 0:
+        return (base, False) if with_flag else base
+    try:
+        merged_closes = base_closes + [float(price)]
+        merged_vols = base_vols + [float(vol)]
+    except (TypeError, ValueError):
+        return (base, False) if with_flag else base
+    zones = calc_volume_profile(merged_closes, merged_vols, top_n=top_n, bins=bins)
+    return (zones, rt) if with_flag else zones
+
+
+def format_zone_label(zones, source="日K"):
+    """把密集区结果格式化为界面文案（纯函数，JS-20261215-13）。
+
+    source: "日K"(手动分析) / "实时"(拿到快照) / "离线"(源失败)。
+    独立成纯函数是为了能脱离 Tk 单测——GUI 测试里 mock 的 tkinter
+    会污染后续测试，显示逻辑不该和 Tk 绑在一起。
+    """
+    if not zones:
+        return "--"
+    parts = ["%.2f~%.2f(%.0f%%)" % (z["low"], z["high"], z["volume_share"] * 100)
+             for z in zones[:2]]
+    return "%s·%s" % (source, " / ".join(parts))
+
+
+def should_apply_snapshot(snapshot_symbol, current_symbol):
+    """快照是否还有效（纯函数）——用户已切换标的则丢弃过期快照。"""
+    return snapshot_symbol == current_symbol and bool(current_symbol)
 
 
 class TechnicalEngine:
@@ -112,6 +173,10 @@ class TechnicalEngine:
         # JS-20261215-11：成交密集区（描述层，非预测信号）
         # 用已有 closes/volumes，不新增数据源；纯描述可复核。
         result["volume_profile"] = calc_volume_profile(closes, volumes, top_n=3)
+        # JS-20261215-13：近期(120日)密集区——长历史会稀释近期筹码结构，
+        # 实时版用它做基准，快照才能真实影响结果。
+        result["volume_profile_recent"] = calc_volume_profile(
+            closes, volumes, top_n=3, window=120)
 
         # 综合评价
         result["composite"] = self._composite_score(result)
