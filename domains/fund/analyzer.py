@@ -402,8 +402,10 @@ class FundAnalyzer:
         if risk:
             max_dd = risk.get("最大回撤", 0)
             if isinstance(max_dd, (int, float)):
-                # 最大回撤越小分越高，0回撤=100分，-30%回撤=0分
-                risk_score = min(100, max(0, 100 + max_dd * (100 / 30)))
+                # JS-20261216-01：字段符号在两条链不统一（analyze_nav 产正数28.33、
+                # 老测试数据用负数-10）。统一取绝对值：回撤幅度越小分越高。
+                # 原 `100 + max_dd*3.33` 对正数恒 clamp 到100。0回撤=100分，30%≈0分。
+                risk_score = min(100, max(0, 100 - abs(max_dd) * (100 / 30)))
             vol = risk.get("波动率(年化)", 0)
             if isinstance(vol, (int, float)):
                 # 波动率也纳入考虑
@@ -605,17 +607,21 @@ class FundAnalyzer:
             ret_score = 50
 
         # 风险得分（30%权重）
+        # JS-20261216-01：字段是正数百分比(28.33=28.33%)，原逻辑全按负数
+        # 分档(max_dd>=0恒真)→风险分恒100。改为正数语义：
+        # 0回撤=100分，15%回撤≈70分，30%回撤≈40分，50%回撤≈10分。
         max_dd = risk.get("最大回撤", 0)
         if isinstance(max_dd, (int, float)):
-            # 0回撤=100分，-15%回撤=70分，-30%回撤=40分，-50%回撤=10分
-            if max_dd >= 0:
+            # JS-20261216-01：统一取绝对值（符号在两条链不统一）
+            dd = abs(max_dd)
+            if dd <= 0:
                 risk_score = 100
-            elif max_dd >= -15:
-                risk_score = 100 + max_dd * 2
-            elif max_dd >= -30:
-                risk_score = 70 + (max_dd + 15) * 2
+            elif dd <= 15:
+                risk_score = 100 - dd * 2
+            elif dd <= 30:
+                risk_score = 70 - (dd - 15) * 2
             else:
-                risk_score = max(0, 40 + (max_dd + 30) * 1.5)
+                risk_score = max(0, 40 - (dd - 30) * 1.5)
         else:
             risk_score = 50
 
@@ -667,8 +673,16 @@ class FundAnalyzer:
     # ------------------------------------------------------------------
 
     def _calc_max_drawdown(self, navs):
-        """计算最大回撤及持续期数"""
-        _, max_dd, _, _, period = self._calc_max_drawdown_detail(navs)
+        """计算最大回撤及持续期数。
+
+        JS-20261216-01：修复解包错位。_calc_max_drawdown_detail 返回
+        (max_dd, ratio, peak_idx, trough_idx, recovery_idx)，原来写成
+        `_, max_dd, _, _, period` —— 把真回撤丢掉、取到被 peak_idx 稀释的
+        ratio，period 还取到 recovery(常为None)。实测 28.33% 回撤被报成 9.44%。
+        """
+        max_dd, _, peak_idx, trough_idx, _ = self._calc_max_drawdown_detail(navs)
+        # 持续期数：用峰值到谷底的跨度（有效数字），而非 recovery 索引（常为None）
+        period = max(0, trough_idx - peak_idx) if peak_idx is not None and trough_idx is not None else None
         return max_dd, period
 
     def _calc_max_drawdown_detail(self, navs):

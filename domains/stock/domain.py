@@ -32,6 +32,24 @@ def _as_float(v, default=0.0):
         return default
 
 
+def get_ma(indicators, key):
+    """取 MA 值，兼容两条数据路径——JS-20261216-03。
+
+    TechnicalEngine 把 MA 放在 indicators["ma"]["ma5"]（嵌套）；
+    降级路径 _calc_basic_indicators 放在 indicators["ma5"]（顶层）。
+    原来只读顶层 → 引擎路径下恒 None → 多头/空头排列信号永不生成、
+    GUI 的 MA 面板恒显示 '--'。这里统一兼容两种层级。
+    """
+    if not isinstance(indicators, dict):
+        return None
+    val = indicators.get(key)
+    if val is None:
+        ma = indicators.get("ma")
+        if isinstance(ma, dict):
+            val = ma.get(key)
+    return val
+
+
 class StockDomain(DomainBase):
     """A股预测子系统
 
@@ -510,9 +528,10 @@ class StockDomain(DomainBase):
 
     def _judge_basic_trend(self, df, indicators):
         """基础趋势判断"""
-        ma5 = indicators.get("ma5")
-        ma20 = indicators.get("ma20")
-        ma60 = indicators.get("ma60")
+        # JS-20261216-03：用 get_ma 兼容引擎的嵌套 ma 层级
+        ma5 = get_ma(indicators, "ma5")
+        ma20 = get_ma(indicators, "ma20")
+        ma60 = get_ma(indicators, "ma60")
         latest = indicators.get("latest_price")
 
         if None in (ma5, ma20, ma60, latest):
@@ -537,8 +556,9 @@ class StockDomain(DomainBase):
         indicators = result.get("indicators", {})
         trend = result.get("trend", {})
 
-        ma5 = indicators.get("ma5")
-        ma20 = indicators.get("ma20")
+        # JS-20261216-03：用 get_ma 兼容引擎的嵌套 ma 层级
+        ma5 = get_ma(indicators, "ma5")
+        ma20 = get_ma(indicators, "ma20")
         latest = indicators.get("latest_price")
 
         if ma5 and ma20 and latest:

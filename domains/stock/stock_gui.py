@@ -650,9 +650,11 @@ class StockAnalysisWindow:
         if latest is not None:
             self._price_main.config(text=f"{latest:.2f}")
 
-        # 涨跌（简化：和前一天比较）
-        ma5 = indicators.get("ma5")
+        # JS-20261216-03：MA 用 get_ma 兼容引擎的嵌套层级（原来只读顶层恒 None）
+        from domains.stock.domain import get_ma
+        ma5 = get_ma(indicators, "ma5")
         if latest and ma5:
+            # 注：这是"距MA5的偏离"不是当日涨跌幅（语义问题另记，此处不改口径）
             change = (latest - ma5) / ma5 * 100
             color = Theme.COLOR_GREEN if change >= 0 else Theme.COLOR_RED
             self._price_change.config(text=f"{'+' if change >= 0 else ''}{change:.2f}%",
@@ -660,7 +662,7 @@ class StockAnalysisWindow:
 
         # MA指标
         for key, fmt in [("ma5", "{:.2f}"), ("ma20", "{:.2f}"), ("ma60", "{:.2f}")]:
-            val = indicators.get(key)
+            val = get_ma(indicators, key)
             if val is not None:
                 self._ind_labels[key].config(text=fmt.format(val))
             else:

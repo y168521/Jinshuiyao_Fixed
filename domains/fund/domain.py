@@ -770,7 +770,10 @@ class FundDomain(DomainBase):
         max_dd = item["max_drawdown"]
 
         # A+ / A 级且最大回撤可控 → 买入
-        if grade in ("A+", "A") and (isinstance(max_dd, (int, float)) and max_dd > -25):
+        # JS-20261216-01：max_dd 符号在两条链不统一——analyze_nav 产正数百分比
+        # (28.33)，老测试数据用负数(-10)。统一取绝对值判断：回撤幅度<25% 才算可控。
+        dd = abs(max_dd) if isinstance(max_dd, (int, float)) else None
+        if grade in ("A+", "A") and dd is not None and dd < 25:
             return "buy"
 
         # B 级 → 持有

@@ -772,10 +772,12 @@ class FundAnalysisWindow:
             self._ind_labels["sharpe"].config(text="--", fg=Theme.TEXT_MUTED)
 
         # 最大回撤
+        # JS-20261216-01：字段是正数百分比(28.33=28.33%)，原 `> -15` 恒真恒绿。
         max_dd = risk.get("最大回撤")
         if isinstance(max_dd, (int, float)):
-            color = Theme.COLOR_GREEN if max_dd > -15 else (
-                Theme.COLOR_SECONDARY if max_dd > -25 else Theme.COLOR_RED)
+            dd = abs(max_dd)  # JS-20261216-01：符号不统一，统一取幅度
+            color = Theme.COLOR_GREEN if dd < 15 else (
+                Theme.COLOR_SECONDARY if dd < 25 else Theme.COLOR_RED)
             self._ind_labels["max_dd"].config(text=f"{max_dd:.2f}%", fg=color)
         else:
             self._ind_labels["max_dd"].config(text="--", fg=Theme.TEXT_MUTED)
@@ -819,14 +821,15 @@ class FundAnalysisWindow:
         if not isinstance(max_dd, (int, float)) and not isinstance(volatility, (int, float)):
             return "未知", Theme.TEXT_MUTED
 
-        dd = max_dd if isinstance(max_dd, (int, float)) else 0
+        # JS-20261216-01：符号在两条链不统一，统一取回撤幅度
+        dd = abs(max_dd) if isinstance(max_dd, (int, float)) else 0
         vol = volatility if isinstance(volatility, (int, float)) else 0
 
         # 低风险：回撤<10% 且 波动率<15%
-        if dd > -10 and vol < 15:
+        if dd < 10 and vol < 15:
             return "低风险", Theme.COLOR_GREEN
         # 高风险：回撤>25% 或 波动率>30%
-        if dd < -25 or vol > 30:
+        if dd > 25 or vol > 30:
             return "高风险", Theme.COLOR_RED
         # 其余为中风险
         return "中风险", Theme.COLOR_SECONDARY
