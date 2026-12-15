@@ -69,6 +69,15 @@ NOISE_PATTERNS = [
     "金水谣数据/log/留痕缺口.md",
     "金水谣数据/log/待蒸馏队列.md",
     "金水谣数据/log/system_alerts.md",
+    # ── JS-20261215-22：自动任务/巡检的生成物（非人改源码，不该被留痕新鲜度闸
+    # 当成"旧登记冒充新留痕"而挡住自动同步 → 堆积在未提交列表里）。12-15 实测：
+    # 知识网关索引.md(自动同步11:23生成)被留痕新鲜度闸拦、strategy_ledger/attribution(调度器09:07)、
+    # pattern_library/agenda(ops --close 12:32) 一直躺着没入库。
+    "knowledge/pattern_library.json",
+    "tools/agenda.md",
+    "知识网关索引.md",
+    "strategy_ledger.json",
+    "金水谣数据/attribution/",
 ]
 
 # 三个留痕文件（相对项目根）

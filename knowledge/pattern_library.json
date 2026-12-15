@@ -155,7 +155,7 @@
       ],
       "source": "编码规范",
       "evidence": {
-        "source_count": 4,
+        "source_count": 5,
         "source_js": [
           "JS-20260723-29",
           "JS-20260723-34",
@@ -188,7 +188,7 @@
       ],
       "source": "编码规范",
       "evidence": {
-        "source_count": 4,
+        "source_count": 5,
         "source_js": [
           "JS-20260723-29",
           "JS-20260723-34",
@@ -224,7 +224,7 @@
       ],
       "source": "编码规范",
       "evidence": {
-        "source_count": 4,
+        "source_count": 5,
         "source_js": [
           "JS-20260723-29",
           "JS-20260723-34",
@@ -366,7 +366,7 @@
       ],
       "source": "编码规范",
       "evidence": {
-        "source_count": 11,
+        "source_count": 12,
         "source_js": [
           "JS-20260723-37",
           "JS-20260723-42",
@@ -402,7 +402,7 @@
       ],
       "source": "Python 最佳实践",
       "evidence": {
-        "source_count": 11,
+        "source_count": 12,
         "source_js": [
           "JS-20260723-37",
           "JS-20260723-42",
@@ -784,7 +784,7 @@
   ],
   "metadata": {
     "updated_at": "2026-12-06T13:07:23",
-    "evidence_extracted_at": "2026-12-09T10:28:21",
-    "evidence_source_cards": 170
+    "evidence_extracted_at": "2026-12-15T12:32:30",
+    "evidence_source_cards": 193
   }
 }

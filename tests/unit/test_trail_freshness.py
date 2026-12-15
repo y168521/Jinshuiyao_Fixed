@@ -229,3 +229,12 @@ class TestRuntimeArtifactsExcluded:
                                      "金水谣数据/log/archive_baseline.json"])
         monkeypatch.setattr(ctc, "today_commit_js_ids", lambda day=None: [])
         assert ctc.main() == 0, "运行时状态文件重写后仍被当成改动基准，假警未除"
+
+
+def test_generated_artifacts_do_not_need_fresh_trail():
+    """JS-20261215-22：自动任务/巡检生成物不受留痕新鲜度闸约束（否则自动同步永远被拦→堆积）。"""
+    for rel in ("knowledge/pattern_library.json", "tools/agenda.md", "知识网关索引.md",
+                "strategy_ledger.json", "金水谣数据/attribution/crowd_cost_大乐透.json",
+                "金水谣数据/attribution/attribution_20261215_090705.json",
+                "金水谣数据/log/file_knowledge_index.json"):
+        assert ctc.is_trail_required(rel) is False, rel
