@@ -47,36 +47,89 @@ class TestStockDomainLifecycle(unittest.TestCase):
         self.assertTrue(domain.setup())  # 再次setup不应失败
 
 
+class _StubFetcher:
+    """假数据源：只用来验证 fetch() 的**管道契约**（要了哪些代码、怎么归类）。
+
+    2026-12-15（JS-20261215-07）：测试环境默认断网（conftest 拦所有外网），
+    真实行情要么靠网络、要么靠本机 `金水谣数据` 缓存；而 fetch._read_cache
+    的 TTL 只有 1 天 —— 于是「必须抓到 3 个指数」这类断言，实际是在赌
+    「这台机器 24 小时内跑过行情」，换台机器或隔天早上必红。
+    真实行情是否新鲜由 `core/infra/data_truth_guard.py` 每日体检负责，
+    测试只负责「管道接对了没有」。
+    """
+
+    def __init__(self, rows=80):
+        self.requested = []
+        self._rows = rows
+
+    def get_history(self, symbol, period="daily", **kwargs):
+        import pandas as pd
+
+        self.requested.append(symbol)
+        closes = [10.0 + 0.1 * i for i in range(self._rows)]
+        return pd.DataFrame({
+            "date": pd.date_range("2026-01-01", periods=self._rows, freq="D"),
+            "open": closes,
+            "close": closes,
+            "high": [c + 0.2 for c in closes],
+            "low": [c - 0.2 for c in closes],
+            "volume": [100000] * self._rows,
+        })
+
+    def _normalize_symbol(self, symbol):
+        return str(symbol).strip().lower()
+
+
 class TestStockDomainFetch(unittest.TestCase):
-    """测试数据抓取"""
+    """测试数据抓取管道（假数据源，不赌本机缓存/网络）"""
 
     def setUp(self):
         self.domain = StockDomain()
         self.domain.setup()
+        self.stub = _StubFetcher()
+        self.domain._fetcher = self.stub
 
     def tearDown(self):
         self.domain.teardown()
 
     def test_fetch_default_indexes(self):
-        """fetch默认返回3个指数数据"""
+        """不指定代码时，必须去要默认的三个指数，并把结果按代码归类"""
         result = self.domain.fetch()
         self.assertTrue(result["success"])
+        self.assertEqual(sorted(self.stub.requested), sorted(self.domain.DEFAULT_INDEXES))
         self.assertEqual(len(result["data"]), 3)
         self.assertIn("sh000001", result["data"])
         self.assertIn("sz399001", result["data"])
         self.assertIn("sh000300", result["data"])
+        self.assertEqual(result["mode"], "real")
 
-    def test_fetch_mock_mode(self):
-        """fetch应返回数据（real或mock模式取决于akshare是否可用）"""
+    def test_fetch_returns_enough_rows(self):
+        """抓回来的每只都必须有足够行数（少于 60 行算不出像样的技术指标）"""
         result = self.domain.fetch()
+        # 先断言非空，否则「for ... in 空字典」会空转通过，等于假绿
+        self.assertEqual(len(result["data"]), 3)
         for sym, df in result["data"].items():
-            self.assertGreater(len(df), 60)  # 无论real/mock都应有足够数据
+            self.assertGreater(len(df), 60)
 
     def test_fetch_custom_symbols(self):
         """fetch支持自定义股票代码"""
         result = self.domain.fetch(symbols=["sh000001"])
         self.assertTrue(result["success"])
+        self.assertEqual(self.stub.requested, ["sh000001"])
         self.assertEqual(len(result["data"]), 1)
+
+    def test_fetch_empty_when_source_returns_nothing(self):
+        """数据源一个都没给时，如实返回空集合 + success=True（不许编造数据顶上）"""
+        class _DeadStub(_StubFetcher):
+            def get_history(self, symbol, period="daily", **kwargs):
+                self.requested.append(symbol)
+                return None
+
+        self.domain._fetcher = _DeadStub()
+        result = self.domain.fetch()
+        self.assertTrue(result["success"])
+        self.assertEqual(result["data"], {})
+        self.assertIn("0/3", result["message"])
 
 
 class TestStockDomainAnalyze(unittest.TestCase):

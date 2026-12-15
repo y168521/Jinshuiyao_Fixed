@@ -282,6 +282,15 @@ class TestGetHistoryWithMock(unittest.TestCase):
 
     def setUp(self):
         from domains.stock.fetcher import StockFetcher
+        # JS-20261215-07：`get_breaker("stock_akshare")` 是**全局同名单例**。
+        # 前面别的测试（例如集成用例真的去联网）一旦把熔断器打开，这里的
+        # mock 用例也会被"熔断"跳过，出现"单独跑绿、按目录跑红"的假故障。
+        # 每例重置，保证测试之间互不污染。
+        try:
+            from core.infra.circuit_breaker import get_breaker
+            get_breaker("stock_akshare").reset()
+        except Exception as e:  # pragma: no cover - 只有接口变更才走这里
+            print("重置熔断器失败（不影响断言）: %s" % e)
         self.tmpdir = tempfile.mkdtemp()
         self.fetcher = StockFetcher(cache_dir=self.tmpdir)
         self.fetcher._has_akshare = False  # 确保不使用真实akshare
