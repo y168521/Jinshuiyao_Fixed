@@ -105,3 +105,16 @@ def test_all_missing_reports_all_four(tmp_path):
     assert not ok
     assert missing["JS-20261215-06"] == [
         "交接中心bullet", "总索引汇总行", "总索引明细段", "经验箱"]
+
+
+def test_duplicate_bullet_flags_collision(tmp_path):
+    """JS-20261215-22：同一编号出现 2 条交接中心 bullet = 两个会话撞号，必须报出来。"""
+    base = _mk(
+        tmp_path,
+        center="- **JS-20261215-99（甲会话）**\n- **JS-20261215-99（乙会话）**\n",
+        idx="| JS-20261215-99 | t |\n\n## JS-20261215-99 x\n",
+        exp="JS-20261215-99\n",
+    )
+    ok, msg, missing = ctc.check_js_matrix(ids=["JS-20261215-99"], base_dir=base)
+    assert not ok
+    assert any("重复" in x and "撞号" in x for x in missing["JS-20261215-99"]), missing

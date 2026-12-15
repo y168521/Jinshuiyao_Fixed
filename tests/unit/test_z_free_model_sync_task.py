@@ -17,6 +17,15 @@ def test_daily_sync_task_registered():
     assert '"--auto"' in src
 
 
+def test_free_model_sync_not_duplicated_in_scheduler():
+    """JS-20261215-21：同一脚本两套调度各跑一遍=重复；调度器侧必须关掉（0），只留 mirror 04:10。"""
+    import json
+    src = _src(os.path.join("core", "infra", "scheduler.py"))
+    assert '"free_model_sync": 0' in src
+    cfg = json.loads(_src(os.path.join("config", "scheduler.json")))
+    assert cfg.get("free_model_sync") == 0
+
+
 def test_auto_mode_has_safety_gate():
     src = _src(os.path.join("tools", "sync_free_models.py"))
     assert "--auto" in src

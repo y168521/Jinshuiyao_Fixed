@@ -32,8 +32,10 @@ INDEX_FILE = REPO_ROOT / "工作留痕总索引.md"
 HANDOFF_FILE = REPO_ROOT / "AI协作交接中心.md"
 LOCK_DIR = REPO_ROOT / "tools" / ".js_locks"
 
-# 锁文件有效期（秒），超过后自动失效
-LOCK_TTL_SECONDS = 600
+# 锁文件有效期（秒），超过后自动失效。
+# JS-20261215-22：10 分钟→60 分钟。实测撞号诱因之一就是"取号 → 写完留痕"常超过 10 分钟，
+# 锁过期后另一个 AI 会再取到同号；长任务中途可用 `--renew JS-xxxx` 续租。
+LOCK_TTL_SECONDS = 3600
 
 # 匹配 JS-YYYYMMDD-NN（NN 为 1-3 位数字，兼容历史不规范写法）
 JS_PATTERN = re.compile(r"JS-(\d{8})-(\d{1,3})")
@@ -73,14 +75,36 @@ def collect_used_numbers(target_date: str) -> set[int]:
 
 
 def acquire_lock(js_id: str) -> bool:
-    """为编号创建占位锁文件，成功返回 True。"""
+    """为编号创建占位锁文件（原子独占：open 'x'）。成功返回 True，已被占用返回 False。
+
+    JS-20261215-22：原来用 write_text 直接覆盖——两个 AI 同一毫秒都算出同一个 next_n 时，
+    都能"成功"写入同号锁（后写覆盖前写），撞号照旧。改 'x' 独占创建：后到者拿到 FileExistsError。
+    """
     try:
         LOCK_DIR.mkdir(parents=True, exist_ok=True)
         lock_file = LOCK_DIR / f"{js_id}.lock"
-        lock_file.write_text(str(time.time()), encoding="utf-8")
+        with open(lock_file, "x", encoding="utf-8") as f:
+            f.write(str(time.time()))
         return True
+    except FileExistsError:
+        return False
     except OSError as e:
         print(f"[next_js_number] 创建锁文件失败: {e}", file=sys.stderr)
+        return False
+
+
+def renew_lock(js_id: str) -> bool:
+    """JS-20261215-22：长任务取号后超过 1 小时可续租（刷新锁时间戳）。"""
+    lock_file = LOCK_DIR / f"{js_id}.lock"
+    try:
+        if not lock_file.exists():
+            print(f"[next_js_number] 未找到锁 {js_id}（可能已过期或未取号）", file=sys.stderr)
+            return False
+        lock_file.write_text(str(time.time()), encoding="utf-8")
+        print(f"[next_js_number] 已续租 {js_id}")
+        return True
+    except OSError as e:
+        print(f"[next_js_number] 续租失败: {e}", file=sys.stderr)
         return False
 
 
@@ -111,13 +135,14 @@ def next_number(target_date: str | None = None, dry_run: bool = False) -> str:
         return ""
 
     next_n = 1 if not used else max(used) + 1
-    js_id = f"JS-{target_date}-{next_n:02d}"
-
-    # 创建占位锁，防止其他 AI 取到同号
-    if not acquire_lock(js_id):
-        print(f"[next_js_number] 警告：无法为 {js_id} 创建锁，编号可能被并发抢占", file=sys.stderr)
-
-    return js_id
+    # 原子抢号：两人同时算到同一个 next_n 时，只有一个能 open('x') 成功；后到者自动顺延。
+    for _ in range(500):
+        js_id = f"JS-{target_date}-{next_n:02d}"
+        if acquire_lock(js_id):
+            return js_id
+        next_n += 1
+    print("[next_js_number] 连续 500 次抢号失败，请检查 tools/.js_locks 权限", file=sys.stderr)
+    return ""
 
 
 def main() -> int:
@@ -125,6 +150,7 @@ def main() -> int:
     target_date = None
     dry_run = False
     release_id = None
+    renew_id = None
 
     i = 0
     while i < len(args):
@@ -137,13 +163,19 @@ def main() -> int:
         elif args[i] == "--release" and i + 1 < len(args):
             release_id = args[i + 1]
             i += 2
+        elif args[i] == "--renew" and i + 1 < len(args):
+            renew_id = args[i + 1]
+            i += 2
         else:
             print(f"未知参数: {args[i]}", file=sys.stderr)
-            print("用法: next_js_number.py [--date YYYY-MM-DD] [--dry-run] [--release JS-YYYYMMDD-NN]", file=sys.stderr)
+            print("用法: next_js_number.py [--date YYYY-MM-DD] [--dry-run] "
+                  "[--release JS-YYYYMMDD-NN] [--renew JS-YYYYMMDD-NN]", file=sys.stderr)
             return 1
 
     if release_id:
         return 0 if release_lock(release_id) else 1
+    if renew_id:
+        return 0 if renew_lock(renew_id) else 1
 
     result = next_number(target_date, dry_run)
     if result:

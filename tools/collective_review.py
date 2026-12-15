@@ -440,7 +440,12 @@ def model_scoreboard():
 
 
 def closed_reviews_by_js():
-    """{JS编号: [CR编号, ...]}：已闭环的集思广益记录（供覆盖度提示用）。"""
+    """{JS编号: [CR编号, ...]}：只收**经 check_review 校验合规**的已闭环记录。
+
+    JS-20261215-21 采纳 CR-20261215-04 意见①：原来只看 status=="closed"，
+    手写一份 {"status":"closed","js":"JS-..."} 的假 JSON 就能骗过覆盖率检查；
+    现在必须真合规（≥2 个不同模型有效意见 + 每条有核实结论 + 真实证据行号）。
+    """
     out = {}
     try:
         names = [f for f in os.listdir(store_dir()) if f.endswith(".json")]
@@ -453,6 +458,9 @@ def closed_reviews_by_js():
         except Exception:
             continue
         if d.get("status") == "closed" and d.get("js"):
+            ok, _problems = check_review(d)
+            if not ok:
+                continue
             out.setdefault(str(d["js"]), []).append(str(d.get("id")))
     return out
 

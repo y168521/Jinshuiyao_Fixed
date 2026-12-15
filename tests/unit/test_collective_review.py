@@ -213,3 +213,10 @@ def test_model_scoreboard_and_closed_map(cr):
     assert sc["m2"]["证伪"] == 1
     cmap = cr.closed_reviews_by_js()
     assert d["id"] in cmap.get("JS-20261215-97", [])
+
+
+def test_closed_reviews_by_js_ignores_invalid_record(cr):
+    """JS-20261215-21：手写假 JSON（status=closed+js，但没 views/verdicts）不能骗过覆盖率。"""
+    cr.save({"id": "CR-20261215-98", "topic": "伪造", "status": "closed",
+             "js": "JS-20261215-98", "views": [], "verdicts": []})
+    assert "JS-20261215-98" not in cr.closed_reviews_by_js()

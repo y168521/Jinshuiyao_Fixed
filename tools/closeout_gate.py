@@ -596,6 +596,18 @@ def _log_gate_result(all_ok, override):
         pass
 
 
+# JS-20261215-22：集思广益覆盖率从"只 WARN"收紧为硬门槛（自本编号起；之前的历史编号不追溯）。
+CR_MANDATORY_SINCE = "JS-20261215-22"
+
+
+def _split_cr_mandate(ids, covered, since=CR_MANDATORY_SINCE):
+    """把今日 JS 编号分成 (必须有关联闭环 CR 而缺失的, 历史编号只提示的)。"""
+    missing = [j for j in ids if j not in covered]
+    must = [j for j in missing if j >= since]
+    old = [j for j in missing if j < since]
+    return must, old
+
+
 def main():
     override = "--override" in sys.argv
 
@@ -733,14 +745,22 @@ def main():
         _ids = _ctc.today_commit_js_ids()
         if _ids:
             _covered = _crv.closed_reviews_by_js()
-            _uncov = [j for j in _ids if j not in _covered]
-            if _uncov:
-                print("  [WARN] 集思广益覆盖: 今日 %d 个 JS 编号里 %d 个无闭环 CR 台账"
-                      "（动手前没走集思广益）: %s" % (len(_ids), len(_uncov), "、".join(_uncov[:12])))
-            else:
+            _must, _old = _split_cr_mandate(_ids, _covered)
+            if _must:
+                print("  [FAIL] 集思广益覆盖: %d 个编号自 %s 起必须有关联的闭环 CR 台账，缺失: %s"
+                      % (len(_must), CR_MANDATORY_SINCE, "、".join(_must[:12])))
+                print("         修复：先 tools/collective_review.py start/ask/verdict/close（CR 的 js 填对应编号），"
+                      "逐条核实后再收工")
+                all_ok = False
+            if _old:
+                print("  [WARN] 集思广益覆盖: 今日另有 %d 个历史编号（< %s）无 CR 台账，不追溯: %s"
+                      % (len(_old), CR_MANDATORY_SINCE, "、".join(_old[:12])))
+            if not _must and not _old:
                 print("  [OK] 集思广益覆盖: 今日 %d 个 JS 编号都有闭环 CR 台账" % len(_ids))
     except Exception as e:
-        print("  [WARN] 集思广益覆盖: 检查不可用 (%s)" % e)
+        # 不可用 ≠ 通过：覆盖率检查坏了也要报红（否则又成不会响的警报器）
+        print("  [FAIL] 集思广益覆盖: 检查不可用 (%s: %s) → 禁止收工" % (type(e).__name__, e))
+        all_ok = False
 
     _log_gate_result(all_ok, override)
 

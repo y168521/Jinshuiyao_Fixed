@@ -1,0 +1,81 @@
+{
+  "id": "CR-20261215-04",
+  "topic": "把「先集思广益再验证」的覆盖率从 WARN 收紧为硬门槛：自 JS-20261215-22 起，收工时今日提交里每个 JS 编号必须关联一条已闭环的 CR 台账，否则 closeout_gate FAIL（之前 24 个历史编号不追溯）。同时关掉 scheduler 侧重复的 free_model_sync（只留 automation_mirror 04:10 的 --auto 那遍）。请评估：①这种一刀切门槛会不会逼人为了过闸造假/走形式，怎么防；②还有哪一处该同时做、哪处不该做；③关掉调度器那遍同步有没有风险（比如服务重启/机器关机错过 04:10）？请具体可落地，300字内。",
+  "kind": "general",
+  "context_files": [
+    "tools/closeout_gate.py",
+    "tools/collective_review.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-15T11:41:56",
+  "views": [
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-15T11:41:59",
+      "opinion": "{",
+      "error": null,
+      "chars": 1
+    },
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T11:42:44",
+      "opinion": "① **存在造假风险**：若仅强制关联CR编号，未验证CR内容有效性（如不同模型意见、证据链完整性），可能导致伪造CR台账。建议在closeout_gate.py中新增对CR的检查（如调用check_evidence_chain.py验证CR是否闭环），并限制未闭环CR的编辑权限。\n\n② **需同步调整**：\n- 关闭 scheduler 的free_model_sync后，需在自动化镜像脚本中增加对04:10时点的容错机制（如记录上次同步时间，超时自动重试）。\n- 在collective_review.py的check_evidence_chain.py中，需新增对CR的闭环验证逻辑（如检查verdict字段是否完整、evidence是否可追溯）。\n\n③ **调度同步风险**：\n原free_model_sync在04:10执行自动化镜像同步（见tools/closeout_gate.py的自动化镜像配置）。若机器关机/服务重启错过此时间点：\n- 需在automation_mirror脚本中增加心跳检测（如每30分钟检查一次状态），超时自动触发重同步。\n- 在closeout_gate.py的check_file_updated函数中，需增加对同步日志的校验（如检查最近一次同步时间是否在24小时内）。\n\n（依据：closeout_gate.py第5-7行检查三件套文件，但未关联CR验证；collective_review.py第51行未强制要求evidence有效性；scheduler的free_model_sync在04:10执行，但无容错机制。）",
+      "error": null,
+      "chars": 686
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-15T11:43:02",
+      "opinion": "{\n\"判断\": [\n    \"①一刀切门槛可能逼人造假，需增加验证环节防形式主义；\\n依据：参考文件中未提及验证环节。\",\n    \"②需同步更新自动化镜像同步，删除 scheduler 侧重复同步；\\n依据：参考文件 tools/closeout_gate.py 中提到关闭 scheduler 侧重复的 free_model_sync。\",\n    \"③关掉调度器那遍同步有风险，需确保服务重启/机器关机不漏同步；\\n依据：参考文件中未提及服务重启或机器关机时的处理方案。\"\n],\n\"字数\": \"300字内\"\n}",
+      "error": null,
+      "chars": 258
+    },
+    {
+      "perspective": "反方与认知偏差视角",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-15T11:43:06",
+      "opinion": "{ \"判断\": \"一刀切门槛可能会导致形式主义和数据造假，需要谨慎设计。\"\n  , \"依据\": \n    \"1. 根据文件中的描述，'先集思广益再验证'的覆盖率从 WARN 收紧为硬门槛，可能会逼迫开发者为了通过检查而走形式，而不是真正进行集思广益。\"\n    , \"2. 从工具 `collective_review.py` 的设计来看，集思广益需要多个视角的独立意见，如果硬门槛导致开发者为了通过检查而简化流程，可能会导致意见不够全面。\"\n    : \"3. 文件中提到的 `check` 门禁会阻断不合格的提交，这可能会导致开发者为了通过检查而进行数据造假，例如伪造意见或证据。\"\n  , \"风险\": \n    \"1. 形式主义：开发者可能会简化集思广益的过程，只关注通过检查，而不是真正进行深入讨论。\"\n    , \"2. 数据造假：为了通过检查，开发者可能会伪造集思广益的意见或证据。\"\n    : \"3. 意见不全面：硬门槛可能导致意见不够全面，因为开发者可能会选择最简单的方案来通过检查。\"\n  , \"建议\": \n    \"1. 考虑引入更多的灵活性，例如允许一定比例的意见缺失，但需要提供合理的解释。\"\n    , \"2. 引入人工审核机制，确保集思广益的过程是真实的。\"\n    : \"3. 定期审查和更新集思广益的流程，确保其有效性和实用性。\"\n  , \"不确定的地方\": \"不知道具体的实施细节和如何平衡硬门槛和灵活性。\"\n}",
+      "error": null,
+      "chars": 624
+    }
+  ],
+  "verdicts": [
+    {
+      "idx": 1,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:442; tools/collective_review.py:318",
+      "verify": "对读 tools/collective_review.py::closed_reviews_by_js/check_review；新增用例 test_closed_reviews_by_js_ignores_invalid_record 实跑；对读 check_review 里 evidence 校验（ok,msg = check_evidence_ref(ref)）",
+      "result": "采纳①：属实且已修——原来 closed_reviews_by_js 只看 status=='closed'，手写假 JSON 可骗覆盖率；现只收 check_review 通过的 CR（≥2 不同模型 + 每条核实 + 真实证据行号），加测试。②③ 部分已在：automation_mirror 的 _guard_open 对 daily 窗口是「到点后当天都可补跑」+ _note_failure 失败重试≤3 次，关机错过 04:10 服务后起第一轮即补；其称 'collective_review 未强制要求 evidence 有效' 与当前代码不符（check_review 已验）。'限制未闭环 CR 编辑权限'不适用本地单仓库，不采纳。",
+      "note": "1 采纳(已修1处真口子) / 余已在或臆测",
+      "at": "2026-12-15T11:43:49"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:442; core/infra/automation_mirror.py:201",
+      "verify": "对读 closed_reviews_by_js（新校验）与 automation_mirror._guard_open（daily 窗口到点后当天放行）",
+      "result": "①防造假风险属实，已用'覆盖率只认合规 CR'缓解；②与既定方案一致（已关 scheduler 侧、留 mirror）；③关机/重启漏同步风险不成立（guard 当天可补跑 + 失败重试），无需再加心跳。",
+      "note": "泛泛风险提醒，1 条已采纳",
+      "at": "2026-12-15T11:43:49"
+    },
+    {
+      "idx": 3,
+      "verdict": "部分采纳",
+      "evidence": "tools/collective_review.py:442",
+      "verify": "对读 closed_reviews_by_js 新校验与 test_closed_reviews_by_js_ignores_invalid_record 实跑",
+      "result": "形式主义/造假风险属实，已用'合规 CR 才计数'缓解；其余建议不采纳：放宽'允许一定比例意见缺失'会削弱硬门槛；人工审核已由逐条 verdict+真实证据行号承担；定期审查后续按需。",
+      "note": "风险对、方案不采",
+      "at": "2026-12-15T11:43:49"
+    }
+  ],
+  "js": "JS-20261215-22",
+  "asked_at": "2026-12-15T11:43:27",
+  "closed_at": "2026-12-15T11:43:49"
+}

@@ -185,7 +185,10 @@ class JinshuiyaoScheduler(TaskScheduler):
             # JS-20261205-27：留痕缺口审计，每日一次（只告警不阻断）
             "trail_gap_audit": 24 * 60,
             # 免费模型自动化（W63补38）：配置自动更新+健康自动探活，零手动
-            "free_model_sync": 24 * 60,   # 免费模型清单自动同步：每日拉取→探活→质量排序写回配置，0=禁用
+            # JS-20261215-21：调度器侧关掉 free_model_sync——同一脚本已由
+            # automation_mirror.mirror_free_model_sync（daily@04:10 --auto）每日跑；
+            # 两套调度同一天各跑一遍是纯重复浪费（今天实测 07:05 与 09:17 各跑一次）。
+            "free_model_sync": 0,         # 0=禁用（由 automation_mirror 04:10 统一负责）
             "free_model_health": 120,     # 免费模型健康探活：每2小时，0=禁用
         }
         try:

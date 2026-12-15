@@ -302,10 +302,18 @@ def check_js_matrix(ids=None, base_dir=None):
     for js in ids:
         esc = re.escape(js)
         lack = []
-        if not re.search(r"^- \*\*" + esc + r"[（(]", texts["交接中心"], re.M):
+        # JS-20261215-22：撞号检测——同一编号在交接中心出现 ≥2 条 bullet（或汇总行重复）
+        # 说明两个会话各自登记了同一个号（本次 JS-21 撞号若早有此检查，当场就能看见）。
+        center_bullets = re.findall(r"^- \*\*" + esc + r"[（(]", texts["交接中心"], re.M)
+        if not center_bullets:
             lack.append("交接中心bullet")
-        if not re.search(r"^\| " + esc + r" \|", texts["总索引"], re.M):
+        elif len(center_bullets) > 1:
+            lack.append("交接中心bullet重复%d条(疑撞号)" % len(center_bullets))
+        rows = re.findall(r"^\| " + esc + r" \|", texts["总索引"], re.M)
+        if not rows:
             lack.append("总索引汇总行")
+        elif len(rows) > 1:
+            lack.append("总索引汇总行重复%d条(疑撞号)" % len(rows))
         if not re.search(r"^## " + esc + r"[ \u3000]", texts["总索引"], re.M):
             lack.append("总索引明细段")
         if js not in texts["经验箱"]:
