@@ -189,6 +189,12 @@ def verify_checksum(data: Any) -> bool:
 # 自动备份
 # ---------------------------------------------------------------------------
 
+# JS-20261215-20：大 JSON 只留 1 份备份（防同步树被 .bak 轮转刷流量/占空间）。
+# 实测（2026-12-15）：knowledge_graph 7MB×(主+3 bak)=28MB，每重建一次 4 份全变→整批上传；
+# predictions 2.9MB×4、大乐透 1.9MB×4 同理；24h 内 .bak 变动 48.6MB / 总 .bak 82.9MB。
+LARGE_BACKUP_BYTES = 1_500_000
+
+
 def auto_backup(filepath: str, max_backups: int = 3) -> None:
     """
     自动备份文件，采用滚动策略保留最近若干个版本。
@@ -199,6 +205,7 @@ def auto_backup(filepath: str, max_backups: int = 3) -> None:
     参数:
         filepath:     要备份的文件路径
         max_backups:  最多保留的备份数量，默认为3
+                      （≥LARGE_BACKUP_BYTES 的大文件自动降为 1 份，JS-20261215-20）
 
     异常:
         如果原文件不存在或备份过程出错，记录日志但不抛出异常
@@ -206,6 +213,11 @@ def auto_backup(filepath: str, max_backups: int = 3) -> None:
     if not os.path.isfile(filepath):
         logger.debug("跳过备份: 文件不存在 (%s)", filepath)
         return
+    try:
+        if os.path.getsize(filepath) >= LARGE_BACKUP_BYTES:
+            max_backups = min(max_backups, 1)
+    except OSError as e:
+        logger.debug("读取文件大小失败，按原份数备份: %s (%s)", filepath, e)
 
     parent = os.path.dirname(filepath)
     basename = os.path.basename(filepath)

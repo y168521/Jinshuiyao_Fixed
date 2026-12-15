@@ -39,6 +39,10 @@ import numpy as np
 import pandas as pd
 
 from utils.safe_json import safe_write_json
+# JS-20261215-20：外部调用必须带硬超时（utils.bounded_call 走线程兜底）。
+# 今天 09:17 的 mirror_fund_daily 跑满 900s 被 kill：脚本里 akshare 直调（全量基金表/8只历史/10个指数）
+# 没有任何超时，源一慢就整段挂死，连带被无界拖长，超过镜像任务 900s 上限。
+from utils import bounded_call
 
 # 基金外围风险（基金经理变更 / 规模变化·清盘预警）——JS-20260920-04 新增
 # 依赖 requests（可选）：缺失时自动降级，报告该板块显示"暂缺"而非编造数据
@@ -251,7 +255,9 @@ class FundDataFetcher:
         for attempt in range(1, 4):
             try:
                 import akshare as ak
-                self.daily_df = ak.fund_open_fund_daily_em()
+                self.daily_df = bounded_call.call(
+                    ak.fund_open_fund_daily_em, timeout=150, default=None,
+                    label="akshare.fund_open_fund_daily_em")
                 if self.daily_df is not None and len(self.daily_df) > 0:
                     logger.info("已加载当日基金数据，共 %d 行", len(self.daily_df))
                     return
@@ -325,7 +331,9 @@ class FundDataFetcher:
         """获取基金历史净值走势（默认90天）"""
         try:
             import akshare as ak
-            df = ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势")
+            df = bounded_call.call(
+                ak.fund_open_fund_info_em, symbol=code, indicator="单位净值走势",
+                timeout=60, default=None, label="akshare.fund_open_fund_info_em:%s" % code)
             if df is None or df.empty:
                 return None
             df["净值日期"] = pd.to_datetime(df["净值日期"])
@@ -410,7 +418,9 @@ class FundDataFetcher:
         for name, fetchers in sources.items():
             for fetch in fetchers:
                 try:
-                    result = fetch()
+                    # JS-20261215-20：单个指数源硬超时 30s，防止一个慢源拖死整份日报
+                    result = bounded_call.call(fetch, timeout=30, default=None,
+                                               label="index:%s" % name)
                 except Exception as e:
                     logger.warning("获取%s失败(尝试备用源): %s", name, str(e)[:100])
                     continue
@@ -1659,7 +1669,11 @@ class DailyFundMonitor:
             return {}
         try:
             logger.info("正在采集外围风险（基金经理变更 / 规模变动 / 限购额度）...")
-            profiles = build_profiles(FUND_CONFIG)
+            profiles = bounded_call.call(build_profiles, FUND_CONFIG, timeout=240, default=None,
+                                         label="fund_profile_risk.build_profiles")
+            if not profiles:
+                logger.warning("外围风险采集超时或无数据，本板块按暂缺处理")
+                return {}
             mgr_warn = sum(1 for p in profiles.values()
                            if p.get("manager", {}).get("level") == "warn")
             mgr_notice = sum(1 for p in profiles.values()
@@ -1691,7 +1705,8 @@ class DailyFundMonitor:
         try:
             logger.info("正在采集同类排名（真实数据优先）...")
             rk_fetcher = FundFetcher()
-            df = rk_fetcher.get_rank(real_only=True, use_cache=False)
+            df = bounded_call.call(rk_fetcher.get_rank, real_only=True, use_cache=False,
+                                   timeout=120, default=None, label="fund.get_rank")
             if df is None or df.empty or "基金代码" not in df.columns:
                 logger.warning("同类排名真实数据不可用，跳过该栏（显示暂缺）")
                 return {}

@@ -68,7 +68,10 @@ MIRROR_TASKS = [
     {"name": "mirror_fund_nav", "script": "scripts/fund_nav_daily_refresh.py",
      "guard": "daily@08:40", "desc": "基金净值每日刷新(持仓池,重试3次)"},
     {"name": "mirror_fund_daily", "script": "scripts/daily_fund_monitor.py",
-     "guard": "daily@09:00", "desc": "基金监控日报"},
+     "guard": "daily@09:00", "desc": "基金监控日报",
+     # JS-20261215-20：脚本已加硬超时（单次全量表150s + 8历史×60s + 10指数×30s + 外围风险240s + 排名120s），
+     # 但最坏情况仍可能接近/超过 900s；给该任务单独放宽到 1800s，并配合失败重试（最多3次/天）。
+     "timeout": 1800},
     {"name": "mirror_ai_fund_daily", "script": "scripts/ai_fund_daily_report.py",
      "guard": "daily@09:20", "desc": "AI深度版基金日报(付费DeepSeek+免费兜底)"},
     # ── Batch 2：纯文件脚本 + 免费模型（接硅基流动，0 积分）──
@@ -124,10 +127,46 @@ def _prune_state(data):
     today = datetime.now().strftime("%Y-%m-%d")
     keep = {}
     for k, v in data.items():
+        if k.endswith("#tries"):
+            if str(v).startswith(today + "|"):
+                keep[k] = v
+            continue
         if re.match(r"^\d{4}-\d{2}-\d{2}$", v) and v != today:
             continue  # 昨天/更早的 daily 标记，过期无用
         keep[k] = v
     return keep
+
+
+MAX_DAILY_TRIES = 3   # 一个 daily 任务当天最多尝试次数（JS-20261215-20）
+
+
+def _note_failure(name, pk):
+    """任务失败记账：当天还没到上限就清掉"已跑"标记，下个巡检周期重试。
+
+    JS-20261215-20：今天 mirror_fund_daily 在 09:17 跑超 900s 被杀（rc=-1），
+    而原实现"先标记已跑"从不回滚 → 当天不会再试，基金日报就整天没了。
+    现在：失败 → 重试（最多 MAX_DAILY_TRIES 次），到上限才放弃（避免每 15 分钟无限重试）。
+    """
+    if len(pk) != 10 or "-" not in pk:
+        return
+    try:
+        with _state_lock:
+            tk = name + "#tries"
+            cur = str(_state.get(tk) or "")
+            n = 0
+            if cur.startswith(pk + "|"):
+                try:
+                    n = int(cur.split("|", 1)[1])
+                except ValueError:
+                    n = 0
+            n += 1
+            _state[tk] = "%s|%d" % (pk, n)
+            if n < MAX_DAILY_TRIES:
+                _state.pop(name, None)   # 允许下个巡检周期重试
+            _save_state()
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning("[automation_mirror] 失败记账出错: %s", e)
 
 
 def _save_state():
@@ -241,11 +280,14 @@ def _make_func(task):
             r = _run_hidden(
                 cmd,
                 cwd=_proj, capture_output=True, text=True,
-                encoding='utf-8', errors='replace', timeout=900, env=env,
+                encoding='utf-8', errors='replace', timeout=task.get("timeout", 900), env=env,
             )
             _write_log(name, desc, r.returncode, r.stdout, r.stderr)
+            if r.returncode != 0:
+                _note_failure(name, pk)   # 失败回滚"已跑"标记，后续周期重试（最多3次/天）
         except Exception as e:
             _write_log(name, desc, -1, "", "EXC:%s" % e)
+            _note_failure(name, pk)
 
     return _run
 

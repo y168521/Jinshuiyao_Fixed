@@ -96,6 +96,7 @@ def test_git_exe_used_for_audit(monkeypatch):
 
     def fake_run(cmd, **kw):
         calls["cmd"] = cmd
+
         class R:
             stdout = "ok\n"
         return R()
@@ -105,3 +106,19 @@ def test_git_exe_used_for_audit(monkeypatch):
     out = crt._git(["log", "-1"])
     assert out.strip() == "ok"
     assert calls["cmd"][0] == r"E:\下载\Git\bin\git.exe"
+
+
+def test_no_research_one_is_rejected(monkeypatch):
+    """JS-20261215-20：NO_RESEARCH=1 一句话绕过去的日子结束——必须写理由。"""
+    _patch_staged(monkeypatch, ["tools/foo.py"], ["tools/foo.py"], [])
+    monkeypatch.setenv("NO_RESEARCH", "1")
+    ok, why = crt.check_staged()
+    assert ok is False
+    assert "不算理由" in why
+
+
+def test_no_research_with_real_reason_passes(monkeypatch):
+    _patch_staged(monkeypatch, ["tools/foo.py"], ["tools/foo.py"], [])
+    monkeypatch.setenv("NO_RESEARCH", "内部检查脚本，无需外部资料")
+    ok, why = crt.check_staged()
+    assert ok is True, why

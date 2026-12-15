@@ -107,6 +107,52 @@ class TestMirrorStatePersistence(unittest.TestCase):
         self.assertIn("weekly_task", out)
         self.assertIn("monthly_task", out)
 
+    def test_failed_run_retries_then_caps_at_three(self):
+        """JS-20261215-20：失败回滚已跑标记→下一周期重试；最多 3 次/天（防每15分钟无限重试）。"""
+        calls = []
+
+        class _Fail(object):
+            returncode = 1
+            stdout = ""
+            stderr = "boom"
+
+        def runner(*a, **k):
+            calls.append(1)
+            return _Fail()
+
+        func = am._make_func(self._task("flaky_task"))
+        with patch.object(am, "_run_hidden", side_effect=runner):
+            func()
+            self.assertEqual(len(calls), 1)
+            self.assertNotIn("flaky_task", am._state, "第 1 次失败后必须允许下个周期重试")
+            func()
+            self.assertEqual(len(calls), 2)
+            func()
+            self.assertEqual(len(calls), 3)
+            func()
+            self.assertEqual(len(calls), 3, "到当天上限 3 次后不再无限重试")
+        self.assertEqual(am._state.get("flaky_task#tries", "").split("|")[-1], "3")
+
+    def test_failed_run_state_survives_restart(self):
+        """失败重试次数也必须落盘：重启后不会把 3 次上限清零又无限重试。"""
+        class _Fail(object):
+            returncode = 2
+            stdout = ""
+            stderr = "e"
+
+        func = am._make_func(self._task("flaky2"))
+        with patch.object(am, "_run_hidden", side_effect=lambda *a, **k: _Fail()):
+            func()
+            func()
+            func()
+        am._state.clear()
+        am._state.update(am._load_state())
+        calls = []
+        func2 = am._make_func(self._task("flaky2"))
+        with patch.object(am, "_run_hidden", side_effect=lambda *a, **k: calls.append(1) or _Fail()):
+            func2()
+        self.assertEqual(calls, [], "重启后仍记得已试 3 次，不该再试")
+
 
 class _fake_proc(object):
     returncode = 0

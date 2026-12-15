@@ -164,6 +164,8 @@ def test_hook_hints_match_real_staged_check():
     seg = hook[pos:] if pos >= 0 else ""
     assert seg, "找不到第 9 步（集思广益检查）"
     assert "RES_ID=" in seg, "没给出 RES_ID 环境变量的正确做法"
-    assert "NO_RESEARCH=1" in seg, "没给出 NO_RESEARCH 环境变量的正确做法"
+    # JS-20261215-20：NO_RESEARCH=1 不再放行（必须写理由），提示文案已改成带理由的形式
+    assert "NO_RESEARCH=" in seg, "没给出 NO_RESEARCH 环境变量的正确做法"
+    assert "NO_RESEARCH=1" not in seg, "提示还在教人写 NO_RESEARCH=1（现在会被拒：必须写理由）"
     assert "提交信息带 RES-YYYYMMDD-NN" not in seg, "提示让人写进提交信息，钩子读不到"
     assert "提交信息写 no-research" not in seg, "提示让人写进提交信息，钩子读不到"

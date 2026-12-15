@@ -261,8 +261,14 @@ def check_staged():
             return True, "已提供 RES_ID=%s（台账行有据）" % res_id
         return False, ("RES_ID=%s 不在调研台账里，或台账行缺实质内容（来源/结论）——"
                        "写个编号不等于做了调研" % res_id)
-    if os.environ.get("NO_RESEARCH", "").strip():
-        return True, "已声明不需要调研：%s" % os.environ["NO_RESEARCH"].strip()
+    no_research = os.environ.get("NO_RESEARCH", "").strip()
+    if no_research:
+        # JS-20261215-20：旧行为 NO_RESEARCH=1 一句话就绕过去了（等于表态闸）；
+        # 现在必须写清理由（≥4 字，"1" 不算），否则不放行。
+        if no_research == "1" or len(no_research) < 4:
+            return False, ("NO_RESEARCH=%r 不算理由——必须写清楚为什么不需要调研（≥4字），"
+                           "例如 NO_RESEARCH=\"内部校验脚本，无需外部资料\"" % no_research[:20])
+        return True, "已声明不需要调研：%s" % no_research
     return False, "；".join("%s（%s）" % (f, w) for f, w in need)
 
 

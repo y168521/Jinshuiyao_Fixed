@@ -193,9 +193,9 @@ if [ $rc -ne 0 ]; then
   echo "[pre-commit] FAIL 引入了新方案但没给调研证据、也没给理由，已阻止提交。"
   echo "[pre-commit] 注意：钩子在 commit 之前跑，读不到本次提交信息，别写进 -m！"
   echo "[pre-commit] 修复三选一："
-  echo "[pre-commit]   A. 本次一并 git add docs/调研台账.md（登记调研）"
-  echo "[pre-commit]   B. RES_ID=RES-20261205-03 git commit -m \"...\""
-  echo "[pre-commit]   C. NO_RESEARCH=1 git commit -m \"...\"（本就不需要调研时）"
+  echo "[pre-commit]   A. 本次一并 git add docs/调研台账.md（须真的新增一条 | RES-... | 行，来源/结论要有实质内容）"
+  echo "[pre-commit]   B. RES_ID=RES-20261205-03 git commit -m \"...\"（该编号须已在台账里且来源/结论非空）"
+  echo "[pre-commit]   C. NO_RESEARCH=\"内部校验脚本，无需外部资料\" git commit -m \"...\"（须写明理由，只写 1 不算）"
   exit 1
 fi
 echo "[pre-commit] OK 集思广益已表态"

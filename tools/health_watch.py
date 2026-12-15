@@ -415,11 +415,51 @@ CHECK_SCOPE = {
     "check_autosync_freshness": "ops",
     "check_forward_ledger": "ops",
     "check_paper_daily_runs": "ops",
+    "check_sync_bloat": "ops",
 }
 
 KNOWLEDGE_CHECKS = ("check_assets", "check_scheduler", "check_decisions", "check_archives")
 OPS_CHECKS = ("check_gate_flag", "check_gate_task_freshness", "check_autosync_freshness",
-              "check_forward_ledger", "check_paper_daily_runs")
+              "check_forward_ledger", "check_paper_daily_runs", "check_sync_bloat")
+
+
+def check_sync_bloat():
+    """同步树膨胀（坚果云流量）：JS-20261215-20。
+
+    背景：用户问「坚果云上行流量为什么大」。8-02 就定了边界——
+    源码/文档走 GitHub，坚果云只兜底同步小文档+留痕核心资产；
+    但 `tools/check_sync_bloat.py` 建成后**从没接进任何巡检/门禁**（也不在孤儿检查器
+    的命名名单里：名单只认 `_check/_watch/...`，`check_` 前缀反而不认）→
+    今天它 rc=1 报 6 项真问题（knowledge_graph 7MB×4、graph_triples 5.7MB、
+    change_audit.logl 11.2MB）没人看见。这里把它接进每日健康看门狗。
+    """
+    import subprocess
+    script = os.path.join(_TOOLS, "check_sync_bloat.py")
+    if not os.path.isfile(script):
+        return [{"item": "同步树流量", "name": "体检脚本缺失",
+                 "detail": "tools/check_sync_bloat.py 不存在", "how": "恢复该脚本"}]
+    try:
+        r = subprocess.run([sys.executable, script, "--json"], cwd=BASE_DIR,
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=180)
+        report = json.loads(r.stdout)
+    except Exception as e:
+        return [{"item": "同步树流量", "name": "体检失败",
+                 "detail": "%s: %s" % (type(e).__name__, e),
+                 "how": "手动跑 python tools/check_sync_bloat.py 看原因"}]
+    issues = int(report.get("total_issues") or 0)
+    if issues <= 0:
+        return []
+    big = report.get("big_files") or []
+    names = "、".join("%s(%.1fMB)" % (os.path.basename(str(x.get("path", ""))), float(x.get("mb", 0)))
+                     for x in big[:5])
+    return [{
+        "item": "同步树流量",
+        "name": "同步树超阈 %d 项（大文件≥5MB/缓存/.pyc/巨型日志）" % issues,
+        "detail": "大文件: %s（其余见脚本输出）" % (names or "-"),
+        "how": "跑 `python tools/check_sync_bloat.py` 看全表：大 JSON 的 .bak.0/.1/.2 移到本机 runtime 或减份；"
+               "日志接轮转；根因见 08-02 结论（源码走 GitHub，坚果云只兜底小文档）",
+    }]
 
 
 def check_forward_ledger():

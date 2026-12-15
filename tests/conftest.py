@@ -19,9 +19,14 @@
 """
 import os
 import socket
+import sys
 import warnings
 
 import pytest
+
+# JS-20261215-20：手动跑 pytest 也会在同步树里写 __pycache__（今天 1.9MB/125 个 .pyc 被坚果云上传）。
+# launch.bat 的 PYTHONDONTWRITEBYTECODE=1 管不到手动命令，这里由测试进程自己关掉。
+sys.dont_write_bytecode = True
 
 # 允许的地址：本机回环 + 未指定地址（bind 场景）
 _ALLOWED_HOSTS = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::", ""}

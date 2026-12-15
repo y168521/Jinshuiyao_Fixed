@@ -448,7 +448,10 @@ def _check_untracked_sources():
 
 # 扫描范围：只有这三类目录下、名字含这些关键字的 .py 才算"检查器"
 ORPHAN_SCAN_DIRS = ("tools", "scripts")
-ORPHAN_NAME_KEYS = ("_check", "_guard", "_watch", "_gate", "_probe", "_monitor", "_lint")
+ORPHAN_NAME_KEYS = ("_check", "_guard", "_watch", "_gate", "_probe", "_monitor", "_lint",
+                    # JS-20261215-20：check_sync_bloat.py 用 check_ 前缀（不是 _check 子串），
+                    # 旧名单漏掉它 → 它建成后没接任何巡检/门禁也没人管。补上前缀名。
+                    "check_")
 # 引用来源的文件类型（md/txt 里的散文提及不算执行，但要先收集再逐行判定）
 ORPHAN_REF_EXTS = (".py", ".ps1", ".bat", ".sh", ".md", ".txt", ".json", ".yaml", ".yml")
 ORPHAN_SKIP_DIRS = (".git", "__pycache__", "node_modules", "venv", ".venv",
