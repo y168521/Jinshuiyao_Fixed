@@ -186,7 +186,7 @@ if [ $rc -ne 0 ]; then
 fi
 echo "[pre-commit] OK 坑匹配通过"
 
-echo "[pre-commit] 9/9 集思广益固化检查..."
+echo "[pre-commit] 9/10 集思广益固化检查..."
 "$PY" "$ROOT/tools/check_research_trail.py" --staged
 rc=$?
 if [ $rc -ne 0 ]; then
@@ -199,6 +199,21 @@ if [ $rc -ne 0 ]; then
   exit 1
 fi
 echo "[pre-commit] OK 集思广益已表态"
+
+# 10/10 证据链强制闸门（JS-20261215-15）：
+# 用户铁律——任何结论/提炼/优化都要先集思广益、再实际验证，不能空口白牙。
+# 第9步只是"表态闸"（写个 RES_ID 就过）；这一步检查新增分析类文档
+# 是否真带证据链（视角数/行号/验证脚本/自检/真实数据/多口径），缺一阻断。
+echo "[pre-commit] 10/10 证据链检查..."
+"$PY" "$ROOT/tools/check_evidence_chain.py" --staged
+rc=$?
+if [ $rc -ne 0 ]; then
+  echo "[pre-commit] FAIL 分析类文档证据链不全，已阻止提交。"
+  echo "[pre-commit] 修复：在文档补 <!-- EVIDENCE_CHAIN ... --> 块，"
+  echo "[pre-commit]   必填：视角数>=2/视角来源/证据行号/验证脚本/自检记录/真实数据/多口径统计(均值+中位+胜率)。"
+  exit 1
+fi
+echo "[pre-commit] OK 证据链通过"
 
 echo "[pre-commit] ========================================"
 echo "[pre-commit] 全部检查通过，可以提交！"

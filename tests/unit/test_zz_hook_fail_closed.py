@@ -156,8 +156,13 @@ def test_hook_hints_match_real_staged_check():
     """
     hook_path = os.path.join(ROOT, "tools", "pre-commit-hook-wrapper.sh")
     hook = open(hook_path, encoding="utf-8").read()
-    seg = hook[hook.find("9/9 集思广益"):]
-    assert seg, "找不到第 9 步"
+    # JS-20261215-15：第9步文案从 "9/9" 改为 "9/10"（新增证据链闸），
+    # 兼容两种写法，避免测试因文案调整而脆断。
+    pos = hook.find("9/10 集思广益")
+    if pos < 0:
+        pos = hook.find("9/9 集思广益")
+    seg = hook[pos:] if pos >= 0 else ""
+    assert seg, "找不到第 9 步（集思广益检查）"
     assert "RES_ID=" in seg, "没给出 RES_ID 环境变量的正确做法"
     assert "NO_RESEARCH=1" in seg, "没给出 NO_RESEARCH 环境变量的正确做法"
     assert "提交信息带 RES-YYYYMMDD-NN" not in seg, "提示让人写进提交信息，钩子读不到"
