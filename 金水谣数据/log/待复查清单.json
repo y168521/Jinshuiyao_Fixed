@@ -43,6 +43,17 @@
       "created": "2026-12-15 13:30",
       "result": "",
       "checked_at": ""
+    },
+    {
+      "id": "PC-20261216-01",
+      "what": "19:30-21:00观察今日预测自动补点真实触发：重启GUI后看金水谣数据/log/auto_today_20261217.json与auto_today.log/界面日志；若当天点过应为skipped或无缺失",
+      "due": "2026-12-17 21:05",
+      "how": "读 auto_today_20261217.json 的 status/missing 与 auto_today.log 行；对照 predictions.json 当日记录",
+      "js": "JS-20261216-02",
+      "status": "pending",
+      "created": "2026-12-16 22:29",
+      "result": "",
+      "checked_at": ""
     }
   ]
 }

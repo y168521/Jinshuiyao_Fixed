@@ -2544,3 +2544,17 @@
 - 关联总索引：JS-20261211-09
 - 反事实对照：不展开就会低估复式奖金，D/E 永远“亏”；共用矩阵会让不同彩种互相污染。
 - 置信度：高（组合数可断言，测试覆盖）。
+
+
+### 2026-12-16 今日预测19:30自动补点（JS-20261216-02）
+
+- 属主：opencode（会话 2026-12-16）
+- 做了什么：新增 utils/auto_today.py（纯判定+按日状态：19:30~21:00 窗口、只补今日缺失彩种、O_EXCL 占位+60秒陈旧锁清理、最多重试3次、已齐全写 skipped）；gui/main_window.py 启动后5s首次+每30s tick，经 _start_today(only_lots) 复用 _today_job/_generate_for_lot，结束 finish_run；状态文件入 .gitignore 与留痕 NOISE。
+- 为什么根因：用户晚上可能忘记点「今日预测」→ 当天预测数据缺失、后续复盘/学习断档；需在 GUI 内定时自动补点而不另起一套出号逻辑。
+- 验证：tests/unit/test_auto_today.py 15 passed（两套 Python 均过）；相关 86 passed；全量 pytest 3092 passed/4 skipped；CR-20261216-01 check 合规（3有效2通过1剔除）。
+- 坑：占位锁文件若进程崩溃会永久残留导致当天无法重试（已加60秒陈旧锁清理+坏样本测试）；状态文件若不进 .gitignore/NOISE 会被留痕新鲜度闸误当源码改动。
+- 有效方法：纯判定/状态与 GUI 解耦可单测；GUI 接线用源码断言钉住；真触发复用现有 _today_job；GUI 未启动/未重启不生效且21:00后不补，边界写清。
+- 关联文件：utils/auto_today.py、gui/main_window.py、.gitignore、tools/check_trail_compliance.py、tests/unit/test_auto_today.py
+- 关联总索引：JS-20261216-02
+- 反事实对照：若只靠用户手动点，漏点当天就缺预测；若另写服务端出号，会与 GUI 两套链路产生口径分叉。
+- 置信度：高（逻辑/单测/全量测试均过；真实定时触发待明晚 PC-20261216-01 复查）。

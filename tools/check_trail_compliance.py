@@ -80,6 +80,15 @@ NOISE_PATTERNS = [
     "金水谣数据/attribution/",
     # JS-20261215-24：事后复查清单（运行时状态，像本轮事项清单一样不入留痕新鲜度闸）
     "金水谣数据/log/待复查清单.json",
+    # JS-20261216-02：今日预测 19:30 自动补点的当日状态/日志（运行时产物，非人改源码）
+    "金水谣数据/log/auto_today_",
+    # JS-20261216-02：运行期反复重写的生成物（此前只写了 correlation_matrix.json 漏了带彩种后缀的，
+    # 导致闭环遗留归零闸一直把定时/运行时产物当人改源码）。只影响留痕/归零闸，不影响 git 跟踪。
+    "金水谣数据/correlation_matrix",
+    "金水谣数据/crowd_tickets.json",
+    "金水谣数据/scheme_compare.json",
+    "金水谣数据/log/gui_boot.json",
+    "config/free_models.json",
 ]
 
 # 三个留痕文件（相对项目根）

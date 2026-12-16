@@ -797,6 +797,7 @@ from engines.prediction_service import (
 from engines.format_gen import FormatGen
 from utils.safe_json import safe_load_json, safe_write_json
 from utils.locks import json_lock, preds_lock
+from utils import auto_today as _auto_today
 from utils.number_utils import clean_nums, parse_reds, fmt_period, format_display, get_today_lots
 from importers.lottery_data_importer import LotteryDataImporter
 
@@ -1179,6 +1180,8 @@ class App:
         # ----- 线程安全 -----
         self._lock = threading.Lock()
         self.log_queue = queue.Queue()
+        # JS-20261216-02：自动补点只对每个（日期, 动作）提示一次，避免每30秒刷日志
+        self._auto_today_logged = set()
 
         # ----- 引擎开关变量 (tc) -----
         self.tc = {}
@@ -2250,6 +2253,8 @@ class App:
         # 之后每 60 秒检查数据指纹，变了才重绘主表格/开奖速览/避撞面板。
         self._last_data_fingerprint = self._data_fingerprint()
         self.root.after(60000, self._auto_refresh_all)
+        # JS-20261216-02：每晚 19:30 仍未见今日预测 → 自动补点（规则在 utils/auto_today.py）
+        self.root.after(5000, self._auto_today_tick)
 
     def _check_lottery_staleness_on_start(self):
         """启动自检：开奖数据是否停更（JS-20261205-19）。
@@ -4717,9 +4722,66 @@ class App:
         if self._lock.locked():
             self.log("已有任务在运行，请稍后再试", "WARNING")
             return
+        self._start_today()
+
+    def _start_today(self, only_lots=None, auto_date=None):
+        """启动今日预测线程——手点与自动补点共用同一条链路（JS-20261216-02）。"""
         per_value = self.per_var.get().strip()
         vote_value = self.vote_var.get()
-        threading.Thread(target=self._today_job, args=(per_value, None, vote_value), daemon=True).start()
+        threading.Thread(
+            target=self._today_job,
+            args=(per_value, None, vote_value, only_lots, auto_date),
+            daemon=True,
+        ).start()
+
+    def _auto_today_tick(self, now=None):
+        """JS-20261216-02：19:30~21:00 检查今日预测；缺则自动补点（只补缺彩种）。
+
+        判定/状态全在 utils/auto_today.py（纯函数可单测）；这里只负责按判定
+        调 _start_today（等价于用户手点「今日预测」，同一 _today_job 链路）。
+        """
+        try:
+            now = now or datetime.datetime.now()
+            today = now.strftime("%Y-%m-%d")
+            decision = _auto_today.decide(
+                now, get_today_lots(), _load_preds_data,
+                pid_alive_fn=_auto_today.pid_alive)
+            action = decision.get("action")
+            key = (today, action)
+            if action == "trigger":
+                if self._lock.locked():
+                    if key not in self._auto_today_logged:
+                        self._auto_today_logged.add(key)
+                        self.log("⏰ 今日预测待自动补点，但当前有任务在运行，稍后重试", "WARNING")
+                else:
+                    claim = _auto_today.claim_run(
+                        decision["date"], decision["missing"],
+                        attempt=decision.get("attempt", 1), now=now)
+                    if claim:
+                        self._auto_today_logged.discard(key)
+                        self.log("⏰ 已到 %s 仍未见今日预测（缺：%s），自动帮您点「今日预测」"
+                                 % (now.strftime("%H:%M"), "、".join(decision["missing"])))
+                        try:
+                            self._start_today(only_lots=decision["missing"],
+                                              auto_date=decision["date"])
+                        except Exception as se:
+                            _auto_today.finish_run(decision["date"], status="failed",
+                                                   note="start_failed: %s" % str(se)[:100])
+                            self.log("⏰ 自动补点启动失败：%s" % se, "ERROR")
+            elif action == "covered" and key not in self._auto_today_logged:
+                self._auto_today_logged.add(key)
+                self.log("⏰ 已到 %s：今日预测已齐全，无需自动补点" % now.strftime("%H:%M"))
+            elif action == "give_up" and key not in self._auto_today_logged:
+                self._auto_today_logged.add(key)
+                self.log("⏰ 今日预测自动补点已失败 %d 次，停止重试，请手动点「今日预测」"
+                         % _auto_today.MAX_ATTEMPTS, "WARNING")
+        except Exception as e:
+            logger.warning("[自动今日预测] 检查异常（30秒后重试）: %s", e)
+        finally:
+            try:
+                self.root.after(30000, self._auto_today_tick)
+            except Exception as e:
+                logger.debug("[自动今日预测] 重排下一次检查失败（窗口可能已关闭）: %s", e)
 
     def _crowd_check_text(self, lot, nums):
         """从独立避撞单注库取该注的开奖核对结果（中不中）。
@@ -5624,16 +5686,30 @@ class App:
     # 各彩种默认玩法方案（从 gui/play_plans 导入）
     _PLAY_PLANS = _PLAY_PLANS
 
-    def _today_job(self, per_value, play_value, vote_value):
-        """今日预测工作线程：预测当天所有开奖彩种（3单注+1复式+1胆拖）"""
+    def _today_job(self, per_value, play_value, vote_value, only_lots=None, auto_date=None):
+        """今日预测工作线程：预测当天所有开奖彩种（3单注+1复式+1胆拖）
+
+        JS-20261216-02：only_lots/auto_date 供自动补点使用（只补缺失彩种并回报状态）。
+        """
         if not self._lock.acquire(blocking=False):
             self.log("已有任务在运行，请稍后再试", "WARNING")
+            if auto_date:
+                _auto_today.finish_run(auto_date, status="failed",
+                                       note="busy: 已有任务在运行")
             return
+        auto_done = False
         try:
             self.set_btns_state('disabled')
-            today_lots = get_today_lots()
+            if only_lots is not None:
+                today_lots = list(only_lots)
+                self.log("⏰ 自动补点彩种(%d个)：%s" % (len(today_lots), "、".join(today_lots)))
+            else:
+                today_lots = get_today_lots()
             if not today_lots:
                 self.log("今日无开奖彩种", "INFO")
+                if auto_date:
+                    _auto_today.finish_run(auto_date, status="skipped", note="今日无开奖彩种")
+                    auto_done = True
                 return
             self.log(f"今日开奖彩种({len(today_lots)}个)：{'、'.join(today_lots)}")
             # JS-20261203-13：方案逐彩种解析——选「自动」时按大脑权重匹配，
@@ -5674,6 +5750,12 @@ class App:
                     self.log(f"{lot} 预测异常: {e}", "ERROR")
                 time.sleep(0.1)
             self.log(f"今日预测完成：成功{success_count}个，跳过{skip_count}个，失败{fail_count}个")
+            if auto_date:
+                status = "done" if fail_count == 0 else "partial"
+                _auto_today.finish_run(auto_date, status=status,
+                                       success=success_count, skip=skip_count,
+                                       fail=fail_count)
+                auto_done = True
             try:
                 st = scheme_recent_stats(self.preds, days=30)
                 parts = ["%s %.1f%%(%d期/高档%.1f%%)"
@@ -5703,6 +5785,8 @@ class App:
             self.log(f"今日预测异常: {e}", "ERROR")
             import traceback
             self.log(traceback.format_exc(), "ERROR")
+            if auto_date and not auto_done:
+                _auto_today.finish_run(auto_date, status="failed", note=str(e)[:120])
         finally:
             self.set_btns_state('normal')
             self._lock.release()

@@ -1,0 +1,214 @@
+{
+  "id": "CR-20261216-01",
+  "topic": "彩票系统「今日预测」19:30 自动补点方案评审（JS-20261216-02）：需求=用户晚上19:30前没点过今日预测就自动帮点，避免当天预测缺失。实现=utils/auto_today.py 纯判定+状态落盘：19:30~21:00窗口、缺哪些今日开奖彩种只补哪些、O_EXCL原子占位、同日最多3次重试(cooldown 5min)、运行中45min/PID死可回收、已齐全写skipped；GUI main_window.py 每30s tick（启动后5s首次）→ claim_run → _start_today(only_lots) 复用 _today_job/_generate_for_lot，结束 finish_run；状态写 金水谣数据/log/auto_today_YYYYMMDD.json 与 auto_today.log。请从：①边界与竞态（GUI多进程/重启/锁忙/线程失败/状态写失败）②时间窗口与跨日/开奖数据已更新导致的期号错位风险 ③用户手点与自动补点冲突/重复生成/日志可见性 ④测试与防漂移缺口 四方面挑刺，指出具体漏洞与改进建议，中文300字内，引用实际代码。",
+  "kind": "code",
+  "schema": 4,
+  "context_files": [
+    "utils/auto_today.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-16T22:25:32",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-16T22:25:36",
+      "opinion": "{\"判断\": \"代码存在竞态条件、时间窗口判断不严谨、用户交互冲突未处理、漂移风险未防。\"}",
+      "error": null,
+      "chars": 46
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-16T22:25:56",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-16T22:27:27",
+      "opinion": "{\n    \"边界与竞态问题\": {\n        \"问题\": \"GUI多进程/重启/锁忙/线程失败/状态写失败可能导致重复执行或状态不一致\",\n        \"依据\": \"utils/auto_today.py 中 `decide` 函数依赖 `load_state` 读取状态，若状态读取或写入失败未做充分异常处理，可能导致状态不一致。同时，GUI主进程每30秒调用 `claim_run`，若此函数在多进程环境下未正确处理锁或状态更新，可能引发竞态条件。\",\n        \"建议\": \"增加对 `load_state` 和 `save_state` 函数异常处理的检查点，确保状态文件读写失败时能记录日志并安全退出。`claim_run` 函数需增加锁机制，防止并发执行。\"\n    },\n    \"时间窗口与跨日/开奖数据已更新导致的期号错位风险\": {\n        \"问题\": \"时间窗口判断基于当前时间，未考虑时区或夏令时变化，可能导致错位\",\n        \"依据\": \"utils/auto_today.py 中 `decide` 函数使用 `now.strftime` 判断时间窗口，未明确时区处理逻辑。\",\n        \"建议\": \"在代码中明确时区处理，使用 `datetime.timezone` 确保时间判断准确。\"\n    },\n    \"用户手点与自动补点冲突/重复生成/日志可见性\": {\n        \"问题\": \"未明确用户手点与自动补点的冲突处理机制，可能导致重复生成\",\n        \"依据\": \"utils/auto_today.py 中未提及用户手点时的处理逻辑，仅通过状态文件避免重复生成。\",\n        \"建议\": \"增加用户手点时的状态标记，确保自动补点与手点不冲突。\"\n    },\n    \"测试与防漂移缺口\": {\n        \"问题\": \"缺乏对跨日和重试机制的全面测试\",\n        \"依据\": \"utils/auto_today.py 中重试逻辑较为简单，未考虑跨日测试场景。\",\n        \"建议\": \"增加跨日测试用例，确保重试机制在跨日时能正确触发。\"\n    }\n}",
+      "error": null,
+      "chars": 941
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-16T22:27:37",
+      "opinion": "{\n   \"//边界与竞态\": [\n    \"问题：在多进程环境下，如果多个进程同时启动并尝试获取锁，可能会导致竞争条件。具体来说，如果一个进程在获取锁后因某些原因未能在45分钟内完成任务，其他进程可能会再次尝试获取锁并重复执行任务。\",\n    \"依据：`_running_blocking` 函数中，仅通过 `pid_alive_fn` 检查进程存活状态，但未明确说明如何处理进程间的竞争。\",\n    \"改进建议：增加对锁的检查和释放机制，确保同一时间只有一个进程执行任务。可以考虑使用更高级的锁机制，如分布式锁。\",\n  {\n   \"//时间窗口与跨日/开奖数据已更新导致的期号错位风险\": [\n    \"问题：在 `decide` 函数中，如果 `now` 的时间点恰好在 `cutoff` 和 `latest` 之间，但此时 `today_lots` 或 `preds` 的数据已更新，可能会导致期号错位。\",\n    \"依据：`decide` 函数中，仅通过 `now` 的时间点来判断是否需要生成今日预测，而未考虑数据更新的影响。\",\n    \"改进建议：在生成预测之前，增加对 `today_lots` 和 `preds` 数据的验证，确保数据的时效性。可以在 `decide` 函数中添加对 `today_lots` 和 `preds` 的检查逻辑。\",\n  {\n   \"//用户手点与自动补点冲突/重复生成/日志可见性\": [\n    \"问题：在 `decide` 函数中，如果用户手动点了今日预测，但自动补点机制仍然会尝试生成，可能会导致重复生成。\",\n    \"依据：`decide` 函数中，未明确区分手动点和自动补点的逻辑。\",\n    \"改进建议：在 `decide` 函数中增加对手动点的判断逻辑，确保自动补点机制不会与手动点冲突。可以在 `decide` 函数中增加对 `preds` 中手动点的检查。\",\n  {\n   \"//测试与防漂移缺口\": [\n    \"问题：在 `decide` 函数中，未提供足够的测试点来验证所有边界条件，可能会存在测试覆盖不足的问题。\",\n    \"依据：`decide` 函数中，未提供足够的测试用例来覆盖所有可能的输入情况。\",\n    \"改进建议：增加单元测试用例，覆盖所有可能的输入情况，确保测试的全面性。可以在 `decide` 函数中增加测试用例，覆盖 `cutoff` 和 `latest` 的各种边界情况。\"\n  ]}]}]}",
+      "error": null,
+      "chars": 1056
+    }
+  ],
+  "screening": {
+    "0": {
+      "result": "剔除",
+      "reason": "仅46字空泛判断，无任何代码标识/行号/具体场景，疑点自动甄别建议剔除",
+      "metrics": {
+        "chars": 46,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.037,
+        "sim_with": 2,
+        "topic_overlap": 0.027,
+        "has_anchor": false,
+        "flags": [
+          "空话套话/无具体依据（无数字、无代码标识、无文件引用）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "空话套话",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-16T22:29:11"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "逐项对应四视角，引用load_state/claim_run/decide函数名，具体可核实",
+      "metrics": {
+        "chars": 941,
+        "refs": [
+          "utils/auto_today.py",
+          "utils/auto_today.py",
+          "utils/auto_today.py",
+          "utils/auto_today.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.199,
+        "sim_with": 3,
+        "topic_overlap": 0.312,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-16T22:29:11"
+    },
+    "3": {
+      "result": "通过",
+      "reason": "引用_running_blocking/decide并给出具体竞态与跨日测试建议，独立于idx2",
+      "metrics": {
+        "chars": 1056,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.199,
+        "sim_with": 2,
+        "topic_overlap": 0.264,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-16T22:29:11"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "utils/auto_today.py:262#lock_fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)",
+      "verify": "python -m pytest tests/unit/test_auto_today.py -q",
+      "result": "已核实：claim_run本就有O_EXCL原子占位(228行)，但_can_reclaim占位锁崩溃残留会永久阻塞重试——已加60秒陈旧锁清理并新增test_reclaim_lock_stale_cleared_fresh_blocks；load_state已捕获异常返回None(已补损坏状态测试)；手点与自动冲突实际由preds去重+self._lock挡住；时区为本地单机同一时钟不采纳；跨日测试已补test_cross_day_resets_and_corrupt_state_falls_back",
+      "note": "采纳陈旧锁清理+跨日/损坏状态测试；时区与手点冲突说法证伪",
+      "at": "2026-12-16T22:29:19"
+    },
+    {
+      "idx": 3,
+      "verdict": "部分采纳",
+      "evidence": "utils/auto_today.py:163#def decide(now, today_lots, load_preds_fn, cutoff=None, latest=None,",
+      "verify": "python -m pytest tests/unit/test_auto_today.py -q",
+      "result": "已核实：多进程已用O_EXCL占位+陈旧锁清理，无需分布式锁；preds每次tick经_load_preds_data重新读取且_generate_for_lot对已开奖期跳过、21:00截止防开奖后错位(证伪'不检查数据')；手点后当日已生成→missing为空→只记skipped不重复(已有test_gui_tick_skips_when_covered_and_logs_once)；测试缺口承认并补跨日/损坏状态/陈旧锁3用例，13→15项全绿",
+      "note": "",
+      "at": "2026-12-16T22:29:12"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "parse_hm非法值抛ValueError；missing_today_lots容忍空列表/None/非字典/空lot，单测test_parse_hm_and_env_override与test_missing_today_lots_counts_date_or_time_and_ignores_old覆盖",
+      "at": "2026-12-16T22:29:56"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "load_state损坏返回None；finish_run写失败只告警不抛；_auto_today_tick整体try捕获并30秒重排；_start_today异常记failed并写日志（已补测试损坏状态）",
+      "at": "2026-12-16T22:29:56"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "O_EXCL原子占位+_can_reclaim独占锁+60秒陈旧锁清理；同日done/skipped不重复；锁忙只提示不占位；测试覆盖exclusive/reclaim/stale lock/GUI锁忙",
+      "at": "2026-12-16T22:29:56"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "predictions.json旧记录date或time任一命中今日即算已覆盖；状态按日独立auto_today_YYYYMMDD.json旧日不阻塞次日；损坏状态按无状态并已测",
+      "at": "2026-12-16T22:29:56"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "失败/部分失败最多重试3次冷却300秒，超限give_up在GUI日志WARNING提示手点；每次占位/结果写auto_today.log与界面日志带⏰前缀",
+      "at": "2026-12-16T22:29:57"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "tests/unit/test_auto_today.py 15项覆盖未到点/过窗/已齐全/缺失只补缺/并行占位/失败退避/放弃/陈旧锁/跨日/损坏状态/GUI锁忙与只触发一次+接线源码断言，实测15 passed",
+      "at": "2026-12-16T22:29:57"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "实测predictions.json共5520条，2026-12-16当日0条、末条为12-15 14:01，今日预测确实会缺",
+      "at": "2026-12-16T22:29:57"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "正向：19:30缺→trigger→claim→_start_today只补缺；反向：19:29不触发、已齐全写skipped、21:00后不触发、同日完成不重复；相关86项测试全绿",
+      "at": "2026-12-16T22:29:57"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "gui/main_window.py build_ui after(5000,_auto_today_tick)每30秒轮询；手点today()与自动共用_start_today/_today_job；日志带⏰前缀+auto_today.log，give_up与锁忙WARNING",
+      "at": "2026-12-16T22:29:57"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "test_gui_wiring_source钉住导入/首启定时tick/only_lots与finish_run接线；状态文件入.gitignore与留痕NOISE防误报；陈旧锁清理有坏样本测试",
+      "at": "2026-12-16T22:29:57"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "本轮改动仅utils/auto_today.py、gui/main_window.py、.gitignore、tools/check_trail_compliance.py、tests/unit/test_auto_today.py、CR-20261216-01.json与三件套/镜像；GUI需重启加载新代码",
+      "at": "2026-12-16T22:29:57"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "已登记PC-20261216-01：明日12-17 21:05前检查auto_today_20261217.json/auto_today.log真实触发；今晚窗口已过(现22:2x)不会误触发",
+      "at": "2026-12-16T22:29:57"
+    }
+  },
+  "js": "JS-20261216-02",
+  "asked_at": "2026-12-16T22:27:59",
+  "closed_at": "2026-12-16T22:30:01"
+}
