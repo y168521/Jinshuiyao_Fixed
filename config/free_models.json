@@ -31,20 +31,20 @@
           "note": "✅真免费(账单free-text-model计费项, 单价0, 实测2026-08-05): 原默认, 质量中等检出3条, 稳定可用"
         },
         {
-          "id": "Qwen/Qwen3.5-4B",
-          "priority": 5,
-          "quality": 70,
-          "json_mode": true,
-          "enabled": true,
-          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=262144.0, json=True)"
-        },
-        {
           "id": "Qwen/Qwen2.5-7B-Instruct",
           "priority": 5,
           "quality": 60,
           "json_mode": true,
           "enabled": true,
           "note": "✅真免费(账单free-text-model计费项, 单价0, 实测2026-08-05): 检出能力弱, 最后兜底"
+        },
+        {
+          "id": "Qwen/Qwen3.5-4B",
+          "priority": 5,
+          "quality": 70,
+          "json_mode": true,
+          "enabled": true,
+          "note": "✅官方免费(价格表入¥0.0/出¥None/M, ctx=262144.0, json=True)"
         },
         {
           "id": "tencent/Hunyuan-MT-7B",
