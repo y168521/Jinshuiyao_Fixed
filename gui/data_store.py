@@ -46,13 +46,26 @@ def save_preds_data(preds):
                     return (str(p.get("lot") or ""), str(p.get("period") or ""),
                             str(p.get("nums") or ""), str(p.get("scheme") or ""),
                             str(p.get("type") or ""))
-                seen = {_key(p) for p in mem if isinstance(p, dict)}
+                pos = {}
+                for i, p in enumerate(merged):
+                    if isinstance(p, dict) and _key(p) not in pos:
+                        pos[_key(p)] = i
                 for p in disk:
-                    if isinstance(p, dict):
-                        k = _key(p)
-                        if k not in seen:
-                            seen.add(k)
-                            merged.append(p)
+                    if not isinstance(p, dict):
+                        continue
+                    k = _key(p)
+                    if k not in pos:
+                        pos[k] = len(merged)
+                        merged.append(p)
+                    else:
+                        # JS-20261219-03：同键冲突时，服务端刚写回的「已复盘」
+                        # 记录绝不能被 GUI 旧内存里的「未复盘」覆盖（实测会把
+                        # 奖级/命中清空，永久丢一次复盘）。两边都复盘/未复盘
+                        # 时仍以内存为准（用户刚操作的状态优先）。
+                        i = pos[k]
+                        cur = merged[i]
+                        if p.get("reviewed") and not cur.get("reviewed"):
+                            merged[i] = p
             safe_write_json(PRED_CACHE, merged)
             if isinstance(preds, list):
                 preds[:] = merged

@@ -18,7 +18,9 @@ def detect_3d_type(nums, base_type):
     Returns:
         str: 细化后的类型（组六/组三/豹子/组六复式/直选等）
     """
-    if base_type == "直选推荐":
+    # JS-20261219-03：base_type="直选"也要认直选；否则会落到下方「3 位数字」
+    # 分支被误标成组六/组三/豹子 → 判成组选奖 ¥173 而不是直选 ¥1040。
+    if base_type in ("直选推荐", "直选"):
         return "直选"
     if base_type == "胆拖":
         return "胆拖"

@@ -316,6 +316,21 @@ def _is_prize_win(record: Dict[str, Any]) -> bool:
     return str(record.get("judge_status") or "").strip().lower() == "win"
 
 
+def is_prize_not_applicable(record: Dict[str, Any]) -> bool:
+    """官方判不了（not_applicable）口径 —— 与 `_is_prize_win` 同优先级。
+
+    JS-20261219-03：统计面板原来按历史 `judge_status` 筛「判不了」，与官方
+    新字段打架：① 46 条复式已判出 win/lose 却被旧字段挡掉（含 3 条真中奖）；
+    ② 31 条胆拖 prize_status=not_applicable 却因 judge_status 为空被当成
+    「未中」塞进分母。现统一：prize_status 有值（含 not_applicable）以它为准，
+    缺字段时才退回历史 judge_status。
+    """
+    prize_status = str(record.get("prize_status") or "").strip().lower()
+    if prize_status:
+        return prize_status == "not_applicable"
+    return str(record.get("judge_status") or "").strip().lower() == "not_applicable"
+
+
 def _is_miss(record: Dict[str, Any]) -> bool:
     """结果维度：是否未中。
 

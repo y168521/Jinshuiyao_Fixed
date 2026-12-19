@@ -58,11 +58,18 @@ def _evaluate(r):
 
 
 def _prize_changed(r, ev):
+    """奖级/状态/金额任何一项与当前官方判奖结果不一致都要修（JS-20261219-03）。
+
+    旧实现只修「中奖判错」，漏了 lose→not_applicable（136 条复式/胆拖历史
+    记录被标未中，实际现行规则判不了）——不修会被算进中奖率分母稀释真实率。
+    """
     old_st = r.get("prize_status")
-    if old_st == "win" and (ev["status"] != "win" or r.get("prize_tier") != ev["tier"]
-                            or r.get("prize_amount") != ev["amount"]):
+    new_st = ev["status"]
+    if old_st != new_st:
         return True
-    if old_st in ("lose", None) and ev["status"] == "win":
+    if r.get("prize_tier") != ev["tier"]:
+        return True
+    if r.get("prize_amount") != ev["amount"]:
         return True
     return False
 

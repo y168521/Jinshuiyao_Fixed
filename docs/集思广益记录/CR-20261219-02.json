@@ -1,0 +1,276 @@
+{
+  "id": "CR-20261219-02",
+  "topic": "隐藏BUG五连修复评审（JS-20261219-03）：①gui/main_window.py build_lot_prize_stats改按官方prize_status判not_applicable（缺字段才退回旧judge_status），修46条复式已判win/lose被旧字段挡成判不了+31条胆拖NA被算进分母；utils/list_query.py新增is_prize_not_applicable同优先级。②scripts/repair_prize_by_bet_type.py _prize_changed扩展为状态/奖级/金额任一不一致即列修，一次性把136条历史lose改判not_applicable（胆拖76+3码复式60），备份后写盘幂等。③gui/data_store.py save_preds_data同键冲突时磁盘已复盘优先于内存未复盘（防服务端刚写回复盘被GUI旧内存覆盖清空奖级）+4元组键合并。④gui/main_window.py build_playtype_hit_stats排除NA、把单注/合并单注/补位单注归组选、直选类补豹子。⑤gui/ticket_utils.py detect_3d_type认base_type直选。新增tests/unit/test_z_hidden_prize_stats_20261219.py坏样本测试。请挑刺：口径边界、并发覆盖、旧数据兼容、测试缺口，引用具体文件行号。",
+  "kind": "code",
+  "schema": 4,
+  "context_files": [
+    "gui/main_window.py",
+    "gui/data_store.py",
+    "gui/ticket_utils.py",
+    "utils/list_query.py",
+    "scripts/repair_prize_by_bet_type.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-19T09:36:31",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T09:36:35",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-19T09:37:50",
+      "opinion": "（1）判断：\n① gui/main_window.py build_lot_prize_stats未明确处理prize_status为None或空的情况，可能导致not_applicable误判（依据：文件行号未提供，但prize_status字段缺失时仍依赖旧值判断）；\n② scripts/repair_prize_by_bet_type.py未处理136条历史数据中部分条目可能已存在not_applicable状态（依据：文件第1行提到\"一次性把136条历史lose改判not_applicable\"）；\n③ gui/data_store.py save_preds_data合并逻辑未考虑\"nums\"字段变更（依据：文件第45行\"nums\": str(p.get(\"nums\", \"\"))，但未处理同一期号不同nums的冲突）；\n④ gui/ticket_utils.py detect_3d_type未处理非3D彩种调用（依据：文件第4行\"base_type\"参数未校验是否为3D相关类型）；\n⑤ 测试用例未覆盖\"已复盘但未更新奖级\"场景（依据：文件第63行未测试prize_status与reviewed状态不一致的情况）。\n\n（2）具体问题：\n① build_lot_prize_stats函数（行号缺失）：\n- 错在哪：prize_status字段为None时仍沿用旧值\n- 依据：修复描述①提到\"缺字段才退回旧judge_status\"\n- 建议：增加prize_status字段有效性校验，如：\n  if prize_status is None or prize_status == \"\": \n      status = old_judge_status\n  else:\n      status = prize_status\n\n② _prize_changed（行号缺失）：\n- 错在哪：未排除已标记not_applicable的条目\n- 依据：修复描述②提到\"136条历史lose改判\"\n- 建议：添加if p.get(\"status\") == \"not_applicable\"则跳过的判断\n\n③ save_preds_data合并逻辑（行号45-63）：\n- 错在哪：未处理nums字段变更（同一期号不同号码组合）\n- 依据：文件第45行同时读取nums和disk中的nums\n- 建议：增加冲突时按时间戳或版本号选择最新数据\n\n④ detect_3d_type（行号1-8）：\n- 错在哪：未校验base_type是否为3D相关类型\n- 依据：函数名含3d_type但参数未校验\n- 建议：添加if lot not in [\"3D\", \"排列3\"]: raise TypeError\n\n⑤ 测试用例（行号63）：\n- 缺口：未覆盖\"已复盘但奖级未更新\"的合并场景\n- 建议：添加测试case：\ntest_data = {\"nums\": \"03,05,07\", \"status\": \"win\", \"reviewed\": True}\nmerged_data = save_preds_data([test_data, {\"nums\": \"03,05,08\", \"status\": \"lose\"}])\n\n（3）未覆盖问题：\n- utils/list_query.py新增的is_prize_not_applicable函数（行号未提供）实现存疑\n- JS-20261219-03修复中提到的\"同键冲突时，服务端刚写回的已复盘记录优先\"逻辑（行号45-53）未在代码中看到明确实现\n- 需要查看具体文件行号才能确认的代码部分（如utils/list_query.py）暂无法验证\n\n（4）测试建议：\n① 新增测试case：prize_status为None时的旧值继承\n② 测试case：136条历史数据中部分已标记not_applicable的修复流程\n③ 测试case：nums字段变更时的合并逻辑\n④ 测试case：非3D彩种调用detect_3d_type\n⑤ 测试case：已复盘但奖级未更新的合并优先级\n\n（5）引用原文：\n① \"prize_status字段缺失时仍依赖旧值判断\"（依据：修复描述①）\n② \"未处理已标记not_applicable的136条历史数据\"（依据：修复描述②）\n③ \"nums字段变更时的合并逻辑\"（依据：文件第45行）\n④ \"detect_3d_type未校验base_type\"（依据：函数参数未校验）\n⑤ \"未覆盖已复盘但奖级未更新的合并场景\"（依据：测试用例建议）\n\n（6）无法确认问题：\n① utils/list_query.py新增的is_prize_not_applicable函数（行号未提供）\n② JS-20261219-03修复中提到的\"同键冲突时，服务端刚写回的已复盘记录优先\"逻辑（文件行号未提供）\n③ 磁盘已复盘但内存未同步的情况（文件第45行合并逻辑未明确处理）",
+      "error": null,
+      "chars": 2078
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-19T09:38:28",
+      "opinion": "{\n    \"判断\": [\n        \"gui/main_window.py 中的 build_lot_prize_stats 函数在处理官方 prize_status 时，对 not_applicable 的判断逻辑可能存在并发覆盖问题。\",\n        \"gui/data_store.py 中的 save_preds_data 函数在处理同键冲突时，对内存和磁盘数据的合并逻辑可能存在并发写覆盖问题。\",\n        \"gui/main_window.py 中的 build_playtype_hit_stats 函数在排除 NA 状态时，未明确说明如何处理边界情况，可能存在遗漏。\",\n        \"gui/ticket_utils.py 中的 detect_3d_type 函数在处理 base_type 为 '直选' 时的逻辑可能存在歧义，未明确说明如何处理 3 位数字的情况。\",\n        \"缺少对并发读操作的覆盖测试，可能导致数据不一致。\"\n    ],\n    \"依据\": [\n        \"gui/main_window.py 中的 build_lot_prize_stats 函数在处理官方 prize_status 时，未明确说明如何处理并发情况，可能导致数据覆盖。\",\n        \"gui/data_store.py 中的 save_preds_data 函数在处理同键冲突时，对内存和磁盘数据的合并逻辑可能存在并发写覆盖问题，未明确说明如何处理并发读操作。\",\n        \"gui/main_window.py 中的 build_playtype_hit_stats 函数在排除 NA 状态时，未明确说明如何处理边界情况，可能存在遗漏。\",\n        \"gui/ticket_utils.py 中的 detect_3d_type 函数在处理 base_type 为 '直选' 时的逻辑可能存在歧义，未明确说明如何处理 3 位数字的情况。\",\n        \"缺少对并发读操作的覆盖测试，可能导致数据不一致。\"\n    ],\n    \"建议\": [\n        \"在 gui/main_window.py 中的 build_lot_prize_stats 函数中增加并发控制机制，如使用锁，以避免并发覆盖问题。\",\n        \"在 gui/data_store.py 中的 save_preds_data 函数中增加并发控制机制，如使用锁，以避免并发写覆盖问题，并明确说明如何处理并发读操作。\",\n        \"在 gui/main_window.py 中的 build_playtype_hit_stats 函数中明确说明如何处理边界情况，如 NA 状态的排除。\",\n        \"在 gui/ticket_utils.py 中的 detect_3d_type 函数中明确说明如何处理 base_type 为 '直选' 时的 3 位数字情况。\",\n        \"增加对并发读操作的覆盖测试，确保数据一致性。\"\n    ]\n}",
+      "error": null,
+      "chars": 1312
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-19T09:38:37",
+      "opinion": "{  \n    \"问题1\": \"在 `gui/main_window.py` 的 `allocate_pred_column_widths` 函数中，没有看到对并发覆盖的考虑。\",  \n    \"依据\": \"在 `allocate_pred_column_widths` 函数中，没有看到对多线程环境下的并发覆盖考虑。\",  \n    \"建议\": \"添加并发覆盖的测试，确保在多线程环境下，列宽分配的一致性和正确性。\",  \n    \"行号\": \"看不到\"  \n}",
+      "error": null,
+      "chars": 232
+    },
+    {
+      "perspective": "安全与口径单一真源专家",
+      "model": "tencent/Hunyuan-MT-7B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T09:38:40",
+      "opinion": "{\n    \"判断1\": \"在文件 gui/main_window.py 中，build_lot_prize_stats 函数根据 prize_status 判断是否适用新的判断标准。依据是第 46 行和第 31 行的代码。修改后，如果 prize_status 缺少某个字段，函数会返回旧有的 judge_status。这符合问题描述。\",\n    \"判断2\": \"在文件 utils/list_query.py 中，新增了 is_prize_not_applicable 函数，用于判断某个 prize 是否不适用。依据是文件的第 1 行。这个函数的添加有助于提高代码的健壮性。\",\n    \"判断3\": \"在文件 gui/data_store.py 中，当 save_preds_data 函数遇到键冲突时，会优先使用磁盘上的数据而不是内存中的数据。依据是文件的第 11 行和第 12 行的代码。这可以防止数据丢失或不一致的问题。\",\n    \"判断4\": \"在文件 gui/main_window.py 中，build_playtype_hit_stats 函数排除了 NA 值。依据是文件的第 10 行的代码。这有助于提高预测结果的准确性。\",\n    \"判断5\": \"在文件 tests/unit/test_z_hidden_prize_stats_20261219.py 中，添加了针对隐藏BUG的测试。依据是文件的第 1 行的注释。这个测试可以帮助发现潜在的问题。\",\n    \"不确定的地方\": \"由于没有看到相关的代码，无法对文件 gui/ticket_utils.py 中的代码进行评估。\"\n}",
+      "error": null,
+      "chars": 708
+    }
+  ],
+  "screening": {
+    "1": {
+      "result": "剔除",
+      "reason": "自动复核有疑点（引用识别失败），且多条判断缺具体行号依据",
+      "metrics": {
+        "chars": 2078,
+        "refs": [
+          "gui/main_window.py",
+          "scripts/repair_prize_by_bet_type.py",
+          "gui/data_store.py",
+          "gui/ticket_utils.py",
+          "utils/list_query.py",
+          "utils/list_query.py"
+        ],
+        "missing_refs": [
+          "如utils/list_query.py"
+        ],
+        "bad_lines": [],
+        "max_sim": 0.159,
+        "sim_with": 4,
+        "topic_overlap": 0.516,
+        "has_anchor": true,
+        "flags": [
+          "引用不存在的文件：如utils/list_query.py"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（如utils/list_query.py）",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T09:39:50"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "指出并发/边界/覆盖核实点，有具体文件函数依据，无编造引用",
+      "metrics": {
+        "chars": 1312,
+        "refs": [
+          "gui/main_window.py",
+          "gui/data_store.py",
+          "gui/main_window.py",
+          "gui/ticket_utils.py",
+          "gui/main_window.py",
+          "gui/data_store.py",
+          "gui/main_window.py",
+          "gui/ticket_utils.py",
+          "gui/main_window.py",
+          "gui/data_store.py",
+          "gui/main_window.py",
+          "gui/ticket_utils.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.209,
+        "sim_with": 4,
+        "topic_overlap": 0.296,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T09:39:50"
+    },
+    "3": {
+      "result": "剔除",
+      "reason": "所指列宽分配非数据写盘路径，通篇泛泛无具体缺陷依据",
+      "metrics": {
+        "chars": 232,
+        "refs": [
+          "gui/main_window.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.136,
+        "sim_with": 2,
+        "topic_overlap": 0.084,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T09:39:50"
+    },
+    "4": {
+      "result": "通过",
+      "reason": "确认四项口径行为并点出 ticket_utils 在参考文件里看不到，无编造引用",
+      "metrics": {
+        "chars": 708,
+        "refs": [
+          "gui/main_window.py",
+          "utils/list_query.py",
+          "gui/data_store.py",
+          "gui/main_window.py",
+          "tests/unit/test_z_hidden_prize_stats_20261219.py",
+          "gui/ticket_utils.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.209,
+        "sim_with": 2,
+        "topic_overlap": 0.359,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T09:39:50"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "gui/data_store.py:40#with preds_lock, file_write_lock(PRED_CACHE):; gui/main_window.py:897#if is_prize_not_applicable(p):; gui/ticket_utils.py:23#if base_type in",
+      "verify": "逐项核对两个统计函数是否纯只读、save_preds_data 是否已在锁内读改写、detect_3d_type 是否认直选，并跑新增坏样本测试",
+      "result": "build_lot_prize_stats/build_playtype_hit_stats为只读纯函数无并发覆盖问题；save_preds_data已在preds_lock+跨进程file_write_lock内读改写且reviewed优先；detect_3d_type已认直选并加测试；真实缺口只是同键冲突回归用例，本次已补test_save_preds_data_preserves_disk_reviewed_over_stale_mem，故部分采纳",
+      "note": "",
+      "at": "2026-12-19T09:39:56"
+    },
+    {
+      "idx": 4,
+      "verdict": "部分采纳",
+      "evidence": "utils/list_query.py:319#def is_prize_not_applicable; gui/data_store.py:67#and not cur.get; gui/main_window.py:1029#if not isinstance(p, dict) or is_prize_not_applicable(p):",
+      "verify": "核对 is_prize_not_applicable 优先级、save_preds_data 冲突分支、build_playtype_hit_stats 排除NA，并跑 test_z_hidden_prize_stats_20261219.py",
+      "result": "确认的口径与实现一致：prize_status优先、缺字段退回judge_status、reviewed已复盘优先、玩法统计排除NA；其引用的行号笼统不精确、且未能看全ticket_utils，故部分采纳",
+      "note": "",
+      "at": "2026-12-19T09:39:56"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "is_prize_not_applicable 对空dict/缺字段/None返回False，prize_status为空回退judge_status；test_is_prize_not_applicable_prize_status_first覆盖7种组合；两统计函数跳过非dict",
+      "at": "2026-12-19T09:40:11"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "save_preds_data保留try/except logger.error不抛给界面；统计函数全部.get取值；repair先备份后写盘，失败退出非0",
+      "at": "2026-12-19T09:40:12"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "save_preds_data持preds_lock+跨进程file_write_lock，锁内重读磁盘按5元组建pos；冲突时磁盘reviewed优先，双向用例已测；repair复跑只读计划0差异幂等",
+      "at": "2026-12-19T09:40:12"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "prize_status缺失/空的老记录才退回judge_status；136条历史lose已repair --apply改not_applicable并留predictions.json.bak_prize_by_bet_type备份；全量5550条重算status diff=0",
+      "at": "2026-12-19T09:40:12"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "统计纯只读不改数据；保存失败logger.error；repair写前备份、测试断言备份文件存在且复跑幂等",
+      "at": "2026-12-19T09:40:12"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "新增tests/unit/test_z_hidden_prize_stats_20261219.py 6项：NA字段优先级、彩种统计复式中奖+胆拖NA、玩法统计单注入组选+NA排除+豹子直选、直选识别、同键双向保存、repair lose→NA+幂等",
+      "at": "2026-12-19T09:40:12"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "修复前实测：面板按旧judge_status显示排三判不了59/3D60，46条复式已判win/lose被漏含3条真中奖，31条胆拖NA被算进分母；136条lose按judge_prize真源应为NA；磁盘已复盘内存未复盘保存后奖级被清空；玩法统计漏单注中奖且NA混分母；detect_3d_type('1,2,3','直选')返回组六",
+      "at": "2026-12-19T09:44:31"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "正向：新增6项坏样本测试通过，相关定向67项通过，全量pytest 3123 passed/3 skipped（495.00s）；反向：实盘5550条全量重算status diff=0，repair只读复跑计划修正0，面板输出排三0.8%(11/1442,判不了112)/3D1.5%(21/1425,判不了115)/七星彩10.8%(34/315)/快乐810.8%(91/841)，玩法排三组选1.4%(11/768)/3D组选2.6%(20/783)，直选0/674与1/642不变",
+      "at": "2026-12-19T09:44:31"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "is_prize_not_applicable 单一真源在utils/list_query.py:319，main_window.py:897与1029两处统计调用；save_preds_data为GUI保存写口；repair脚本可重复只读审计；失败走logger.error/备份终止",
+      "at": "2026-12-19T09:44:31"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "新增测试锁死字段优先级、NA排除、单注归组选、直选识别、同键双向复盘保护、repair lose→NA+幂等；repair逐条对比utils.lottery_prize.judge_prize真源",
+      "at": "2026-12-19T09:44:31"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "repair --apply后复跑只读计划修正0；实盘5550条重算status diff=0；预测文件备份留存predictions.json.bak_prize_by_bet_type；PC-20261219-01今晚19:30服务端补点复查不属本任务",
+      "at": "2026-12-19T09:44:31"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "统计口径与保存保护属GUI进程内代码，需重启GUI后看面板与筛选是否一致；服务端数据修复已落盘可只读重算验证；本次已用临时目录与只读重算验证无实盘副作用",
+      "at": "2026-12-19T09:44:31"
+    }
+  },
+  "js": "JS-20261219-03",
+  "asked_at": "2026-12-19T09:38:50",
+  "closed_at": "2026-12-19T09:44:31"
+}

@@ -759,6 +759,7 @@ from importers.lottery_data_importer import LotteryDataImporter
 
 # Phase1 拆出模块导入
 from gui.ticket_utils import detect_3d_type as _detect_3d_type, is_valid_period as _is_valid_period_ext, validate_ticket as _validate_ticket_ext
+from utils.list_query import is_prize_not_applicable
 from gui.play_plans import PLAY_PLANS as _PLAY_PLANS, DEFAULT_PLAY_PLAN as _DEFAULT_PLAY_PLAN, make_play_plan as _make_play_plan_ext, LOTTERY_PROBS as _LOTTERY_PROBS
 from gui.data_store import (load_preds_data as _load_preds_data, save_preds_data as _save_preds_data,
                              load_settings_data as _load_settings_data, save_settings_data as _save_settings_data)
@@ -891,8 +892,9 @@ def build_lot_prize_stats(reviewed):
         if not lot:
             continue
         # JS-20261203-12：判不了（复式/胆拖套不上官方规则）≠ 没中，绝不进分母，
-        # 否则真实中奖率被稀释——实测 3D/排三各 188 条、快乐8 244 条判不了。
-        if p.get("judge_status") == "not_applicable":
+        # 否则真实中奖率被稀释。JS-20261219-03：改用官方 prize_status 口径
+        # （缺字段才退回旧 judge_status），不再让旧字段把已判 win/lose 的挡掉。
+        if is_prize_not_applicable(p):
             na[lot] = na.get(lot, 0) + 1
             continue
         b = buckets.setdefault(lot, [0, 0])
@@ -963,7 +965,7 @@ def build_hit_stats_text(reviewed):
         lot = p.get("lot", "")
         if lot not in ("福彩3D", "排列三"):
             continue
-        if p.get("type") not in ("直选", "直选推荐"):
+        if p.get("type") not in ("直选", "直选推荐", "豹子"):
             continue  # 只有直选类预测才计入直选命中率分母
         ht = p.get("hit_type")
         if ht is None:
@@ -1013,14 +1015,19 @@ def build_playtype_hit_stats(reviewed):
         lot, typ = p.get("lot", ""), str(p.get("type", ""))
         if lot not in ("福彩3D", "排列三"):
             return None
-        if typ in ("直选", "直选推荐"):
+        if typ in ("直选", "直选推荐", "豹子"):
             return (lot, "直选")
-        if typ in ("组六", "组三", "组六复式", "组六复式(5码)", "胆拖", "复式") \
+        # JS-20261219-03：补「单注」（老组选防守票，官方按组选奖判），并纳入
+        # 合并/补位单注；判不了（not_applicable）在下方循环排除，不混进分母。
+        if typ in ("组六", "组三", "组六复式", "组六复式(5码)", "复式",
+                   "单注", "合并单注", "补位单注") \
                 or "组六" in typ or "组三" in typ:
             return (lot, "组选")
         return None
 
     for p in reviewed or []:
+        if not isinstance(p, dict) or is_prize_not_applicable(p):
+            continue
         k = key_of(p)
         if k is None:
             continue
