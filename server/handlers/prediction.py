@@ -551,10 +551,11 @@ def handle_lottery_prize_judge(handler):
             return (v[0] or "").strip()
 
         lot, my, draw = _g("lot"), _g("my"), _g("draw")
+        bet_type = _g("type") or None
         if not lot or not my or not draw:
             handler._send_json({"ok": False, "error": "缺少 lot / my / draw 参数"}, 400)
             return
-        res = judge_prize(lot, my, draw)
+        res = judge_prize(lot, my, draw, pred_type=bet_type)
         handler._send_json({"ok": True, "lot": lot, "result": res})
     except Exception as e:
         handler._send_json({"ok": False, "error": f"官方奖级判定失败: {e}"}, 500)

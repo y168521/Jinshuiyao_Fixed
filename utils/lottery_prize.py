@@ -281,29 +281,50 @@ def judge_prize(lot, pred_str, actual_str, rules=None, pred_type=None):
                 return _ret(None, STATUS_NOT_APPLICABLE)
             p = _digits3(pred_str)
             _ptype = str(pred_type or "").strip()
-            if p is not None and _ptype == "复式":
-                # 只有 3 个号的「复式」区分不出单注/组三复式，判不了，绝不猜
-                # （JS-20261209-01）
-                return _ret(None, STATUS_NOT_APPLICABLE)
-            if p is None:
-                # JS-20261203-14：组六复式（N 码，N≥4）——从 N 个号里选 3 个不重复组合，
-                # 开奖为组六（3 位全不同）且 3 个数字都在集合内 → 中 1 注组六（173 元）；
-                # 开奖为组三/豹子或含集合外的号 → 不中（这是可判的，不该标"判不了"）。
-                # JS-20261209-01：老记录只写「复式」也按产品同一口径判（见 _is_group6_pool）；
-                # 直选复式（分位写法）与胆拖仍判不了，保持 not_applicable。
+            # JS-20261219-01：按投注方式严格判奖。
+            #   直选/直选推荐/豹子/缺失或未知类型 → 只有逐位全中才是「直选」；
+            #     顺序不同一律未中（旧逻辑不看类型，把 841 对 148 误判成组六 ¥173）。
+            #   组三/组六/单注（老数据是组选防守票）→ 只看无序多重集且形态匹配，
+            #     即使顺序相同也只中「组六/组三」而非直选。
+            #   组六复式/老复式码池 → 沿用 _is_group6_pool 口径。
+            is_pool_type = ("组六复式" in _ptype) or (_ptype == "复式")
+            if is_pool_type:
+                if p is not None:
+                    # 只有 3 个号的「组六复式/复式」区分不出单注/组三复式，判不了，绝不猜
+                    return _ret(None, STATUS_NOT_APPLICABLE)
                 if _is_group6_pool(_ptype, pred_str):
                     nums = {int(x) for x in _split(pred_str) if str(x).isdigit()}
                     if len(set(a)) == 3 and set(a) <= nums:
                         return _ret("组六", STATUS_WIN, _prize_of(spec, "组六"))
                     return _ret(None, STATUS_LOSE)
                 return _ret(None, STATUS_NOT_APPLICABLE)
+            if p is None:
+                # 胆拖/分位复式等非 3 位单注写法：套不上官方三位奖级 → 不猜
+                return _ret(None, STATUS_NOT_APPLICABLE)
+            from collections import Counter
+            shape_a = len(set(a))
+            if _ptype in ("组三", "组六", "单注", "合并单注", "补位单注"):
+                if not (p == a or Counter(p) == Counter(a)):
+                    return _ret(None, STATUS_LOSE)
+                shape_p = len(set(p))
+                if _ptype == "组三":
+                    if shape_a == 2 and shape_p == 2:
+                        return _ret("组三", STATUS_WIN, _prize_of(spec, "组三"))
+                    return _ret(None, STATUS_LOSE)
+                if _ptype == "组六":
+                    if shape_a == 3 and shape_p == 3:
+                        return _ret("组六", STATUS_WIN, _prize_of(spec, "组六"))
+                    return _ret(None, STATUS_LOSE)
+                # 老「单注」/合并单注/补位单注：按开奖形态给组选奖（组三/组六），
+                # 豹子形态不属于组选，按未中处理。
+                if shape_a == 2 and shape_p == 2:
+                    return _ret("组三", STATUS_WIN, _prize_of(spec, "组三"))
+                if shape_a == 3 and shape_p == 3:
+                    return _ret("组六", STATUS_WIN, _prize_of(spec, "组六"))
+                return _ret(None, STATUS_LOSE)
+            # 直选/直选推荐/豹子/缺失或未知类型：位置精确匹配才中直选
             if p == a:
                 return _ret("直选", STATUS_WIN, _prize_of(spec, "直选"))
-            from collections import Counter
-            if Counter(p) == Counter(a):
-                # 组三/组六由**开奖号形态**决定（官方口径），不是由投注方式决定
-                name = "组三" if len(set(a)) == 2 else "组六"
-                return _ret(name, STATUS_WIN, _prize_of(spec, name))
             return _ret(None, STATUS_LOSE)
 
         if mode == "positional_consecutive":

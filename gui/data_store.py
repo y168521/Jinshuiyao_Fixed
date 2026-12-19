@@ -8,7 +8,7 @@
 import logging
 from config import PRED_CACHE, ENGINE_SET, REFERENCE_CACHE
 from utils.safe_json import safe_load_json, safe_write_json
-from utils.locks import preds_lock
+from utils.locks import preds_lock, file_write_lock
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +31,31 @@ def load_preds_data():
 def save_preds_data(preds):
     """保存预测数据到 PRED_CACHE（纯数据函数）
 
-    Args:
-        preds: 预测列表
+    JS-20261219-01：写盘前在锁内重读磁盘，合并「磁盘已有但本进程内存里没有」
+    的记录（例如服务端自动补点新生成的条目），避免 GUI 旧内存把服务端新预测
+    覆盖掉；再把合并结果同步回传入列表。用 preds_lock + 跨进程 file_write_lock
+    串行化读改写，防止两个进程同时写。
     """
     try:
-        with preds_lock:
-            safe_write_json(PRED_CACHE, preds)
+        with preds_lock, file_write_lock(PRED_CACHE):
+            mem = list(preds or [])
+            disk = safe_load_json(PRED_CACHE, default=[])
+            merged = list(mem)
+            if isinstance(disk, list):
+                def _key(p):
+                    return (str(p.get("lot") or ""), str(p.get("period") or ""),
+                            str(p.get("nums") or ""), str(p.get("scheme") or ""),
+                            str(p.get("type") or ""))
+                seen = {_key(p) for p in mem if isinstance(p, dict)}
+                for p in disk:
+                    if isinstance(p, dict):
+                        k = _key(p)
+                        if k not in seen:
+                            seen.add(k)
+                            merged.append(p)
+            safe_write_json(PRED_CACHE, merged)
+            if isinstance(preds, list):
+                preds[:] = merged
     except Exception as e:
         logger.error("保存预测失败: %s", e)
 

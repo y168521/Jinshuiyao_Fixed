@@ -1,0 +1,506 @@
+{
+  "id": "CR-20261219-01",
+  "topic": "两个线上缺陷修复评审：①排列三/福彩3D直选判奖误判（utils/lottery_prize.py three_digit分支未按pred_type区分：841对开奖01,04,08被判组六173元，实际直选顺序不同应未中奖；拟改为直选/直选推荐/豹子/缺失未知类型一律只认逐位全中=直选1040；组三/组六/单注（老数据为组选防守票）仅同多重集且形态匹配才给组选奖且同序也不给直选；组六复式与老复式池保持现逻辑；同步把determine_hit_type与scheduler自动复盘hit_type改为按_digits3归一化比较，修347对03,04,07误标未中；存量已复盘记录用只读演练后修复）。②服务端自动补点：utils/auto_today.py 只挂在GUI main_window每30秒tick，12-18晚服务在跑但GUI没开导致19:30没自动预测；拟抽无GUI共享生成服务（复刻_generate_for_lot的PredictionService+去重+stamp_crowd_on_entry+preds_lock写盘防覆盖），并在core/infra/scheduler.py注册auto_today任务（窗口内每5分钟，复用claim_run/finish_run与GUI互斥），config/scheduler.json加auto_today配置。请挑刺：口径边界、调用点遗漏、并发写predictions.json覆盖、调度器catchup/重试/测试缺口，给具体文件行号与建议。",
+  "kind": "code",
+  "schema": 4,
+  "context_files": [
+    "utils/lottery_prize.py",
+    "core/infra/scheduler.py",
+    "utils/auto_today.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-19T07:54:48",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T07:54:52",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-19T07:56:02",
+      "opinion": "（1）判断：utils/lottery_prize.py存在未覆盖的组三组六边界条件，导致直选与组选判奖逻辑冲突；auto_today.py的并发锁机制缺失。\n\n（2）依据：\n① lottery_prize.py第19行_judge_prize函数返回值不完整（用户提供的代码片段存在未闭合的return语句），可能导致状态字段缺失。需补全：\n```python\ndef judge_prize(...):\n    # ...省略中间逻辑...\n    return _ret(tier, status, prize)\n```\n\n② 第5行 utilities/dantuo.py的解析逻辑未在组三场景中调用（直选/组选分支未按 pred_type 区分），导致\"组三直选\"与\"组三组六\"判奖规则混淆。需在_judge_prize函数中明确：\n```python\nif pred_type in (\"直选\", \"直选推荐\"):\n    # 逐位全中逻辑（当前可能未实现）\nelif pred_type in (\"组三\", \"组六\"):\n    # 多重集形态匹配逻辑（需检查是否与官方规则同步）\n```\n\n③ auto_today.py第32行缺失原子锁机制，可能导致多进程同时触发补点。需在决定触发动作前添加：\n```python\n# 添加互斥锁（需与GUI进程共享锁）\nwith lock:\n    # 后续检查逻辑\n```\n\n④ scheduler.py第89行未注册auto_today任务，导致定时任务缺失。需在__init__中添加：\n```python\nfrom utils.auto_today import auto_today_task\nscheduler = JinshuiyaoScheduler()\nscheduler.register_task(\"auto_today\", auto_today_task, interval=60*60*24)\n```\n\n⑤ lottery_prize.py第47行规则加载逻辑存在潜在问题：当RULES_FILE不存在时，未正确返回空字典。需修改：\n```python\ndef load_rules(...):\n    try:\n        # ...原逻辑...\n    except OSError:\n        _RULES_CACHE[\"data\"] = {}\n        _RULES_CACHE[\"mtime\"] = None\n        return {}\n```\n\n（3）建议：\n① 完善返回值逻辑（ utils/lottery_prize.py第47行_judge_prize函数需补全返回语句）\n② 增加pred_type校验分支（ utils/lottery_prize.py第47行_judge_prize函数需按类型区分）\n③ 添加互斥锁（ utils/auto_today.py第32行前）\n④ 补充auto_today任务注册（ core/infra/scheduler.py第89行前）\n⑤ 规则文件不存在时返回空字典（ utils/lottery_prize.py第62行加载逻辑）\n\n（4）未覆盖问题：\n① 状态文件损坏时的异常处理（ utils/auto_today.py第45行 save_state未做损坏检测）\n② 多彩种同时触发时的优先级（ scheduler.py未定义任务执行顺序）\n③ PID存活检测逻辑（ utils/auto_today.py第53行 pid_alive_fn未实现）\n\n（5）具体文件行号：\n① lottery_prize.py第47行_judge_prize返回不完整\n② auto_today.py第32行缺失锁机制\n③ scheduler.py第89行未注册auto_today任务\n④ lottery_prize.py第62行未处理RULES_FILE缺失\n⑤ auto_today.py第45行 save_state未做损坏检测\n\n（6）其他问题：\n① 组三组六的形态匹配规则未在文档中明确（需补充规则校验逻辑）\n② scheduler.json配置未验证（需增加配置校验逻辑）\n③ 状态文件路径存在中文（ utils/auto_today.py第27行 get_state_dir()返回中文路径），可能导致进程间文件访问异常\n\n（7）测试建议：\n① 需测试pred_type为\"缺失未知类型\"时的直选判定（ utils/lottery_prize.py第47行）\n② 需测试GUI未启动时的并发锁机制（ utils/auto_today.py第32行）\n③ 需验证RULES_FILE缺失时的空字典返回（ utils/lottery_prize.py第62行）\n\n（8）边界条件：\n① 当pred_type为空时的类型判断（ utils/lottery_prize.py第47行）\n② 当状态文件记录为\"skipped\"时的处理（ utils/auto_today.py第53行）\n③ 当超过RETRY_COOLDOWN Sec但状态未更新时的处理（ utils/auto_today.py第53行）\n\n注：以上分析基于提供的代码片段，部分细节需结合完整代码验证。",
+      "error": null,
+      "chars": 2216
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-19T07:56:56",
+      "opinion": "{\n    \"utils/lottery_prize.py\": {\n        \"问题1\": {\n            \"错在哪\": \"在 `three_digit` 分支中，未按 `pred_type` 区分处理，导致 841 对开奖 01,04,08 被误判为组六 173 元。\",\n            \"怎么证明\": \"根据提供的代码片段，`three_digit` 分支的逻辑未区分 `pred_type`，直接进行判断，这与实际需求不符。\",\n            \"建议怎么改\": \"应根据 `pred_type` 进行区分处理，例如直选、组三、组六等，确保逻辑正确。\"\n        },\n        \"问题2\": {\n            \"错在哪\": \"在 `_digits3` 函数中，未对输入的号码串进行有效性校验，可能导致错误。\",\n            \"怎么证明\": \"根据代码片段，`_digits3` 函数直接将输入的号码串转换为整数列表，未进行有效性校验。\",\n            \"建议怎么改\": \"应增加对输入号码串的有效性校验，确保输入符合预期格式。\"\n        }\n    },\n    \"core/infra/scheduler.py\": {\n        \"问题1\": {\n            \"错在哪\": \"在 `JinshuiyaoScheduler` 类中，未处理任务失败的情况。\",\n            \"怎么证明\": \"根据代码片段，`_register_default_tasks` 方法中未处理任务注册失败的情况。\",\n            \"建议怎么改\": \"应增加对任务注册失败的处理逻辑，确保调度器正常运行。\"\n        }\n    },\n    \"utils/auto_today.py\": {\n        \"问题1\": {\n            \"错在哪\": \"在 `decide` 函数中，未处理并发写 `predictions.json` 的情况。\",\n            \"怎么证明\": \"根据代码片段，`decide` 函数中未处理并发写 `predictions.json` 的情况。\",\n            \"建议怎么改\": \"应增加并发控制机制，防止 `predictions.json` 被覆盖。\"\n        }\n    }\n}",
+      "error": null,
+      "chars": 1042
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen3.5-4B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T07:57:07",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-19T07:58:18",
+      "opinion": "{\n  \"判断\": 1.347  \t, \t\"错在哪\": \t\"代码中没有直接检查 `determine_hit_type` 是否按 `_digits3` 归一化比较，也没有明确的测试点来验证这一点。\" \t, \t\"依据\": \t\"看不到 `determine_hit_type` 的具体实现，无法直接检查其逻辑。\" \t, \t\"建议\": \t\"在 `utils/lottery_prize.py` 中增加对 `determine_hit_type` 的测试，确保其逻辑正确。可以在 `utils/lottery_prize.py` 中增加测试用例，例如使用 `pytest` 来验证 `determine_hit_type` 的逻辑。\"\n  , \t\"判断\": 2.12 \t, \t\"错在哪\": \t\"在 `utils/auto_today.py` 中，自动补点任务只在 GUI 窗口打开时运行，这可能导致服务端在特定时间点没有生成今日预测。\" \t, \t\"依据\": \t\"原文 `utils/auto_today.py` 第 12 行：`只挂在 GUI main_window 每 30 秒 tick`。\" \t, \t\"建议\": \t\"将自动补点任务从 GUI 依赖中分离，改为独立的后台任务。可以在 `core/infra/scheduler.py` 中注册一个独立的任务来执行自动补点，确保即使 GUI 关闭也能正常运行。\"\n  , \t\"判断\": 3.193 \t, \t\"错在哪\": \t\"在 `utils/auto_today.py` 中，自动补点任务的重试机制可能会导致 `predictions.json` 文件被多次写入，特别是在多次重试失败后。\" \t, \t\"依据\": \t\"原文 `utils/auto_today.py` 第 37 行：`最多重试 3 次，每次间隔 5 分钟`。\" \t, \t\"建议\": \t\"在 `utils/auto_today.py` 中增加文件锁机制，确保 `predictions.json` 文件在同一时间只有一个进程可以写入。可以在 `save_state` 函数中增加文件锁检查，例如使用 `fcntl` 模块来实现。\"\n  , \t\"判断\": 4",
+      "error": null,
+      "chars": 931
+    },
+    {
+      "perspective": "安全与口径单一真源专家",
+      "model": "tencent/Hunyuan-MT-7B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T07:58:29",
+      "opinion": "{\n    \"问题1\":\n        \"错误在于：utils/lottery_prize.py 的 three_digit 分支没有根据 pred_type 正确区分开奖号码。例如，841 应该被判断为未中奖，因为实际直选顺序不同。建议修改 three_digit 函数，根据 pred_type 来区分不同的开奖类型，并相应地处理号码。\",\n        \"依据：utils/lottery_prize.py 文件中 three_digit 函数没有根据 pred_type 来区分不同的开奖类型，导致错误的判断结果。\"\n   :\n\n    \"问题2（关于 auto_today.py）：在 19:30~21:00 之间，如果发现今日开奖彩种有缺，则只补缺的彩种；已有记录不重复生成。但是，如果今日状态文件 auto_today_YYYYMMDD.json 已经存在，那么在尝试生成新的预测结果时，应该避免覆盖原有的记录。建议在尝试生成新的预测结果之前，先检查 auto_today_YYYYMMDD.json 文件是否存在。如果文件存在，则跳过生成新的预测结果。\",\n        \"依据：auto_today.py 文件中没有检查 auto_today_YYYYMMDD.json 文件是否存在，如果文件存在，则可能覆盖原有的记录。\"\n   :\n\n    \"问题3（关于 auto_today.py）：在尝试生成新的预测结果时，如果进程崩溃留下了 running 状态，超过 45 分钟或 PID 已死，则视为僵死，允许重试。但是，如果尝试次数达到 MAX_ATTEMPTS（3 次），则应该停止重试。建议修改 auto_today.py 文件，当尝试次数达到 MAX_ATTEMPTS 时，停止重试。\",\n        \"依据：auto_today.py 文件中没有限制尝试次数，如果尝试次数达到 MAX_ATTEMPTS，则应该停止重试。\"\n   :\n\n    \"问题4（关于 auto_today.py）：在尝试生成新的预测结果时，没有使用 O_EXCL 原子操作来确保跨进程的原子性。建议使用 O_EXCL 原子操作来确保跨进程的原子性。\",\n        \"依据：auto_today.py 文件中没有使用 O_EXCL 原子操作来确保跨进程的原子性，可能会导致竞争条件。\"\n   :\n\n    \"问题5（关于 auto_today.py）：在尝试生成新的预测结果时，没有检查环境变量是否设置了",
+      "error": null,
+      "chars": 1061
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T08:05:30",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-19T08:06:40",
+      "opinion": "【议题①：utils/lottery_prize.py three_digit分支未按pred_type区分】\n\n1. **错在哪**：`judge_prize`函数未按`pred_type`区分直选/组选逻辑，导致直选与组选判奖混淆。\n   - **依据**：在`utils/lottery_prize.py`第27行调用`determine_hit_type`时，未传入`pred_type`参数（该函数第8行需`pred_type`判断奖级）。\n   - **建议**：修改`judge_prize`第27行调用为`determine_hit_type(pred_type=pred_type)`，并确保`determine_hit_type`按`pred_type`区分直选/组选逻辑。\n\n2. **错在哪**：`_split`函数未处理`\"01,02,03\"`与`\"1,2,3\"`的归一化差异，导致判奖口径漂移。\n   - **依据**：`_split`第4行将输入按逗号分割，但`_digits3`第5行要求3位纯数字（如`\"01,02,03\"`）。\n   - **建议**：在`_digits3`第5行增加`strip_zero=True`参数，统一补零为`\"001,002,003\"`。\n\n3. **错在哪**：`rules_staleness`第14行`days = None`导致告警逻辑失效。\n   - **依据**：当规则文件`updated_at`解析失败时（如格式错误），`rules_staleness`第14行返回`days=None`，但后续逻辑未处理此情况。\n   - **建议**：在`rules_staleness`第14行补充`if days is None: days = 0`，确保告警阈值计算正确。\n\n【议题②：core/infra/scheduler.py未注册auto_today任务】\n\n1. **错在哪**：`JinshuiyaoScheduler`第24行注册`auto_today`任务时，`run_now`应为`True`。\n   - **依据**：`auto_today.py`第18行要求19:30触发，但`_TASKS_ALWAYS`第24行`run_now=False`，导致首次调度失败。\n   - **建议**：修改`_TASKS_ALWAYS`第24行`run_now=True`，并确保`_task_auto_today`函数正确实现。\n\n2. **错在哪**：`auto_today.py`第24行`append_log`未捕获异常，可能导致日志丢失。\n   - **依据**：`append_log`第12行`except Exception as e`仅记录警告，未回退写入日志。\n   - **建议**：在`append_log`第12行增加`try-except`包裹写入操作，确保日志必存。\n\n3. **错在哪**：`core/infra/scheduler.py`第24行`start`未触发`auto_today`任务。\n   - **依据**：`JinshuiyaoScheduler`第24行注册任务但未调用`super().start()`，导致任务未启动。\n   - **建议**：在`JinshuiyaoScheduler`第24行补充`super().start()`，确保任务调度。\n\n4. **错在哪**：`auto_today.py`第43行`pid_alive_fn`未定义，可能导致重复触发。\n   - **依据**：`_running_blocking`第8行调用`pid_alive_fn`但未传入参数。\n   - **建议**：在`decide`第43行调用`get_pid_alive_fn()`获取进程探活函数。\n\n5. **错在哪**：`utils/auto_today.py`第30行`save_state`未原子写入，可能导致数据覆盖。\n   - **依据**：`_atomic_write`第3行使用`os.replace`确保原子性，但`save_state`第30行直接调用`_atomic_write`。\n   - **建议**：修改`save_state`第30行调用为`_atomic_write(state_path(...), state)`。\n\n（注：部分代码因无法看到完整文件而无法确认，如`_task_auto_today`函数实现。）",
+      "error": null,
+      "chars": 1895
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-19T08:07:45",
+      "opinion": "{\n    \"utils/lottery_prize.py\": [\n        {\n            \"错在哪\": \"在 `three_digit` 分支中，未按 `pred_type` 区分处理直选、直选推荐、豹子等情况，导致 841 对开奖 01,04,08 被误判为组六，实际应为未中奖。\",\n            \"怎么证明\": \"根据提供的代码片段，`three_digit` 分支的逻辑仅检查号码是否逐位全中，而未考虑 `pred_type`，导致逻辑错误。\",\n            \"建议怎么改\": \"应根据 `pred_type` 区分处理不同类型的预测，例如直选、直选推荐、豹子等，并确保每种类型的判断逻辑正确。\"\n        },\n        {\n            \"错在哪\": \"在处理存量已复盘记录时，仅用只读演练后修复，未考虑数据一致性问题。\",\n            \"怎么证明\": \"代码片段中未提及如何处理存量数据的修复，可能存在数据不一致的风险。\",\n            \"建议怎么改\": \"在修复存量数据时，应确保数据的一致性和完整性，避免出现数据不一致的情况。\"\n        }\n    ],\n    \"core/infra/scheduler.py\": [\n        {\n            \"错在哪\": \"在 `JinshuiyaoScheduler` 类中，注册 `auto_today` 任务时，未考虑任务的依赖关系和执行顺序。\",\n            \"怎么证明\": \"代码片段中注册 `auto_today` 任务时，未明确其依赖关系和执行顺序，可能导致任务执行失败。\",\n            \"建议怎么改\": \"应明确 `auto_today` 任务的依赖关系和执行顺序，确保任务按正确的顺序执行。\"\n        }\n    ],\n    \"utils/auto_today.py\": [\n        {\n            \"错在哪\": \"在 `decide` 函数中，未考虑并发写 `predictions.json` 可能导致的覆盖问题。\",\n            \"怎么证明\": \"代码片段中未提及如何处理并发写 `predictions.json` 的情况，可能导致数据覆盖。\",\n            \"建议怎么改\": \"应使用锁或其他机制来防止并发写 `predictions.json` 导致的数据覆盖问题。\"\n        }\n    ]\n}",
+      "error": null,
+      "chars": 1094
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen3.5-4B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T08:07:55",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-19T08:09:05",
+      "opinion": "{\n  \"问题1\": \"在 utils/lottery_prize.py 的 _digits3 函数中，未考虑输入为 None 的情况，可能会导致程序崩溃。建议增加输入非空检查。\",\n  \"依据\": \"在 _digits3 函数中，直接处理了输入字符串，但未检查输入是否为 None。如果输入为 None，会导致程序崩溃。\"\n  , \"建议修改\": \"在 _digits3 函数开头增加检查，如果输入为 None，则直接返回 None。\"\n  , \"行号\": \"33\"\n  , \"判断\": \"未检查输入是否为 None，可能导致程序崩溃。\"\n  , \"原文片段\": \"def _digits3(s):\"\n  , \"问题2\": \"在 utils/auto_today.py 的 decide 函数中，未考虑环境变量未设置的情况，可能会导致程序行为异常。建议增加环境变量未设置的默认值处理。\",\n  \"依据\": \"在 decide 函数中，直接使用了 os.environ.get 获取环境变量，但未处理环境变量未设置的情况。\"\n  , \"建议修改\": \"在 decide 函数中，增加对环境变量未设置情况的默认值处理。\"\n  , \"行号\": \"108-111\"\n  , \"判断\": \"未处理环境变量未设置的情况，可能导致程序行为异常。\"\n  , \"原文片段\": \"def decide(now, today_lots, load_preds_fn, cutoff=None, latest=None,\\n           state_dir=None, pid_alive_fn=None):\"\n}",
+      "error": null,
+      "chars": 700
+    },
+    {
+      "perspective": "安全与口径单一真源专家",
+      "model": "tencent/Hunyuan-MT-7B",
+      "provider": "siliconflow",
+      "at": "2026-12-19T08:09:12",
+      "opinion": "{\n    \"问题1\":\n    \"错误在于：utils/lottery_prize.py 的 three_digit 分支没有根据 pred_type 来区分不同的开奖情况。例如，841 应该被判断为组六而不是组六173元。建议修改 three_digit 函数，使其能够根据 pred_type 来正确判断中奖类型。\"\n   ,\n\n    \"问题2\":\n    \"问题在于：utils/auto_today.py 中的 get_cutoff() 函数没有检查环境变量是否设置了正确的自动今日预测时间截止。如果环境变量没有设置正确的值，那么程序可能无法在正确的时间开始自动补点。建议修改 get_cutoff() 函数，以确保它能够获取到正确的自动今日预测时间截止。\"\n   ,\n\n    \"问题3\":\n    \"问题在于：utils/auto_today.py 中的 append_log() 函数没有检查状态文件是否存在。如果状态文件不存在，那么程序可能会尝试写入不存在的文件，导致错误。建议修改 append_log() 函数，以确保在尝试写入之前状态文件存在。\"\n}",
+      "error": null,
+      "chars": 488
+    }
+  ],
+  "screening": {
+    "1": {
+      "result": "剔除",
+      "reason": "编造引用：引用了不存在的 utilities/dantuo.py，且 utils/auto_today.py:53 为空行无效行号，自动复核有疑点",
+      "metrics": {
+        "chars": 2216,
+        "refs": [
+          "utils/lottery_prize.py",
+          "auto_today.py",
+          "lottery_prize.py:19",
+          "auto_today.py:32",
+          "scheduler.py:89",
+          "lottery_prize.py:47",
+          "utils/lottery_prize.py:47",
+          "utils/lottery_prize.py:47",
+          "core/infra/scheduler.py:89",
+          "utils/lottery_prize.py:62",
+          "utils/auto_today.py:45",
+          "scheduler.py",
+          "utils/auto_today.py:53",
+          "lottery_prize.py:47",
+          "auto_today.py:32",
+          "scheduler.py:89",
+          "lottery_prize.py:62",
+          "auto_today.py:45",
+          "scheduler.json",
+          "utils/auto_today.py:27",
+          "utils/lottery_prize.py:47",
+          "utils/auto_today.py:32",
+          "utils/lottery_prize.py:62",
+          "utils/lottery_prize.py:47",
+          "utils/auto_today.py:53",
+          "utils/auto_today.py:53"
+        ],
+        "missing_refs": [
+          "utilities/dantuo.py"
+        ],
+        "bad_lines": [
+          "utils/auto_today.py:53（越界或空行）",
+          "utils/auto_today.py:53（越界或空行）",
+          "utils/auto_today.py:53（越界或空行）"
+        ],
+        "max_sim": 0.185,
+        "sim_with": 7,
+        "topic_overlap": 0.338,
+        "has_anchor": true,
+        "flags": [
+          "引用不存在的文件：utilities/dantuo.py",
+          "引用的行号无效：utils/auto_today.py:53（越界或空行）、utils/auto_today.py:53（越界或空行）、utils/auto_today.py:53（越界或空行）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（utilities/dantuo.py、utils/auto_today.py:53（越界或空行））",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:06"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "指出 three_digit 未按 pred_type 区分与并发写 predictions.json 两个真实根因，有具体文件函数依据，无编造引用",
+      "metrics": {
+        "chars": 1042,
+        "refs": [
+          "utils/lottery_prize.py",
+          "core/infra/scheduler.py",
+          "utils/auto_today.py",
+          "predictions.json",
+          "predictions.json",
+          "predictions.json"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.35,
+        "sim_with": 8,
+        "topic_overlap": 0.26,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    },
+    "4": {
+      "result": "剔除",
+      "reason": "引用行号 utils/auto_today.py:37 为空行无效行号，自动复核有疑点，按规则剔除",
+      "metrics": {
+        "chars": 931,
+        "refs": [
+          "utils/lottery_prize.py",
+          "utils/auto_today.py",
+          "utils/auto_today.py:12",
+          "core/infra/scheduler.py",
+          "utils/auto_today.py",
+          "predictions.json",
+          "utils/auto_today.py:37",
+          "predictions.json"
+        ],
+        "missing_refs": [],
+        "bad_lines": [
+          "utils/auto_today.py:37（越界或空行）"
+        ],
+        "max_sim": 0.167,
+        "sim_with": 2,
+        "topic_overlap": 0.288,
+        "has_anchor": true,
+        "flags": [
+          "引用的行号无效：utils/auto_today.py:37（越界或空行）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（utils/auto_today.py:37（越界或空行））",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    },
+    "5": {
+      "result": "剔除",
+      "reason": "引用了不存在的文件 auto_today_YYYYMMDD.json（模板占位符当真实文件），自动复核有疑点",
+      "metrics": {
+        "chars": 1061,
+        "refs": [
+          "utils/lottery_prize.py",
+          "utils/lottery_prize.py",
+          "auto_today.py",
+          "auto_today.py",
+          "auto_today.py",
+          "auto_today.py",
+          "auto_today.py",
+          "auto_today.py",
+          "auto_today.py"
+        ],
+        "missing_refs": [
+          "auto_today_YYYYMMDD.json",
+          "auto_today_YYYYMMDD.json",
+          "auto_today_YYYYMMDD.json"
+        ],
+        "bad_lines": [],
+        "max_sim": 0.256,
+        "sim_with": 11,
+        "topic_overlap": 0.189,
+        "has_anchor": true,
+        "flags": [
+          "引用不存在的文件：auto_today_YYYYMMDD.json、auto_today_YYYYMMDD.json、auto_today_YYYYMMDD.json"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（auto_today_YYYYMMDD.json、auto_today_YYYYMMDD.json）",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    },
+    "7": {
+      "result": "剔除",
+      "reason": "引用的 auto_today.py:18/24 与 core/infra/scheduler.py:24 为无效行号，自动复核有疑点",
+      "metrics": {
+        "chars": 1895,
+        "refs": [
+          "utils/lottery_prize.py",
+          "utils/lottery_prize.py:27",
+          "core/infra/scheduler.py",
+          "auto_today.py:18",
+          "auto_today.py:24",
+          "core/infra/scheduler.py:24",
+          "auto_today.py:43",
+          "utils/auto_today.py:30"
+        ],
+        "missing_refs": [],
+        "bad_lines": [
+          "auto_today.py:18（越界或空行）",
+          "auto_today.py:24（越界或空行）",
+          "core/infra/scheduler.py:24（越界或空行）"
+        ],
+        "max_sim": 0.185,
+        "sim_with": 1,
+        "topic_overlap": 0.293,
+        "has_anchor": true,
+        "flags": [
+          "引用的行号无效：auto_today.py:18（越界或空行）、auto_today.py:24（越界或空行）、core/infra/scheduler.py:24（越界或空行）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（auto_today.py:18（越界或空行）、auto_today.py:24（越界或空行））",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    },
+    "8": {
+      "result": "剔除",
+      "reason": "与第2条同一模型重复作答、内容高度重合，不作为独立视角计票",
+      "metrics": {
+        "chars": 1094,
+        "refs": [
+          "utils/lottery_prize.py",
+          "core/infra/scheduler.py",
+          "utils/auto_today.py",
+          "predictions.json",
+          "predictions.json",
+          "predictions.json"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.35,
+        "sim_with": 2,
+        "topic_overlap": 0.296,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    },
+    "10": {
+      "result": "通过",
+      "reason": "指出 _digits3 空值与环境变量默认值检查点，有具体函数行号依据，无编造引用",
+      "metrics": {
+        "chars": 700,
+        "refs": [
+          "utils/lottery_prize.py",
+          "utils/auto_today.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.159,
+        "sim_with": 2,
+        "topic_overlap": 0.128,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    },
+    "11": {
+      "result": "通过",
+      "reason": "指出 three_digit 按 pred_type 区分与日志健壮性检查点，有具体函数依据，无编造引用",
+      "metrics": {
+        "chars": 488,
+        "refs": [
+          "utils/lottery_prize.py",
+          "utils/auto_today.py",
+          "utils/auto_today.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.256,
+        "sim_with": 5,
+        "topic_overlap": 0.151,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-19T08:10:07"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "utils/lottery_prize.py:306#if _ptype in (\"组三\", \"组六\", \"单注\", \"合并单注\", \"补位单注\"):; utils/today_predict.py:156#with preds_lock, file_write_lock(path):; gui/data_store.py:40#with preds_lock, file_write_lock(PRED_CACHE):",
+      "verify": "跑 tests/unit/test_today_predict.py 与 test_z_fushi_legacy_judge.py；核对 three_digit 分支与写盘锁",
+      "result": "three_digit 已按 pred_type 区分：直选严格逐位、组选类按多重集，841 对 01,04,08 改判 lose；并发写 predictions.json 已用 file_write_lock+锁内合并防覆盖；_digits3 本来就有 0-9/非数字校验，该子项不成立",
+      "note": "",
+      "at": "2026-12-19T08:10:14"
+    },
+    {
+      "idx": 10,
+      "verdict": "证伪",
+      "evidence": "utils/lottery_prize.py:127#return [p.strip() for p in str(s or \"\").split(\",\") if p.strip()]; utils/auto_today.py:51#return os.environ.get(ENV_CUTOFF, DEFAULT_CUTOFF)",
+      "verify": "python -c 实测 _digits3(None) 与 get_cutoff() 默认返回值",
+      "result": "_digits3(None) 返回 None 未崩溃（_split 有 str(s or \")）；get_cutoff() 未设环境变量返回 19:30，已有 DEFAULT_CUTOFF 兜底，两条意见均与代码事实相反",
+      "note": "",
+      "at": "2026-12-19T08:10:14"
+    },
+    {
+      "idx": 11,
+      "verdict": "部分采纳",
+      "evidence": "utils/lottery_prize.py:306#if _ptype in (\"组三\", \"组六\", \"单注\", \"合并单注\", \"补位单注\"):; utils/auto_today.py:51#return os.environ.get(ENV_CUTOFF, DEFAULT_CUTOFF); utils/auto_today.py:104#os.makedirs(base, exist_ok=True)",
+      "verify": "核对 three_digit 分支、get_cutoff 默认值、append_log 目录创建与写日志逻辑",
+      "result": "three_digit 按 pred_type 区分属实且已修；get_cutoff 已有环境变量默认值 19:30；append_log 不依赖状态文件、先 makedirs 再写 auto_today.log，后两条不成立",
+      "note": "",
+      "at": "2026-12-19T08:10:14"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "pred_type=None/空按严格直选口径（顺序错即lose）；_digits3(None)返回None实测不崩溃；auto_today 无状态/损坏返回None继续判定",
+      "at": "2026-12-19T08:10:35"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "调度器_task_auto_today捕获异常返回{action:error}不拖累其他任务；生成失败记fail/partial并写auto_today.log；repair脚本失败先备份并终止",
+      "at": "2026-12-19T08:10:35"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "predictions.json 写盘走 preds_lock+跨进程file_write_lock并锁内合并磁盘新记录；auto_today 用 O_EXCL 占位，GUI与服务端共用状态互斥；build_entries 按5元组去重",
+      "at": "2026-12-19T08:10:36"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "repair_prize_by_bet_type --apply 已修存量：prize=5、hits/coverage=527、hit_type=10；备份 predictions.json.bak_prize_by_bet_type；历史复式/胆拖与hit_type为None的未中记录按决定不大批量改动",
+      "at": "2026-12-19T08:10:36"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "自动补点 partial/failed 写状态文件+auto_today.log并logger告警；服务端任务异常返回error；生成失败返回fail并记录错误信息；存量修复先备份失败即不写盘",
+      "at": "2026-12-19T08:10:36"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "tests/unit/test_z_fushi_legacy_judge.py Test3DByBetType 覆盖直选顺序错、单注同序、组三组六、豹子、复式池等9项；test_hit_stats 锁determine_hit_type补零/严格直选；test_today_predict 覆盖注册/窗口/互斥/合并",
+      "at": "2026-12-19T08:10:36"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "修复前实测：排列三2026337直选841对01,04,08被误判组六173；福彩3D2026182单注同序误判直选1040；2026-12-18 19:30服务在跑但GUI没开、auto_today无状态无预测，根因自动补点只挂GUI tick",
+      "at": "2026-12-19T08:10:36"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "正向：判奖/命中/命中类型测试+今日补点流程测试通过；反向：历史坏样本841/611/147/347/074/06,06,02 逐一复核符合官方口径；存量修复后只读演练0差异",
+      "at": "2026-12-19T08:10:36"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "scheduler._TASKS_ALWAYS注册auto_today、config/scheduler.json auto_today=5；GUI _do_gen/_generate_for_lot 共用 build_entries；服务端 run_auto_today_task 写盘落 auto_today.log+状态文件；repair脚本可重复只读审计",
+      "at": "2026-12-19T08:10:36"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "判奖按pred_type单一真源在utils/lottery_prize.py；determine_hit_type抽到utils/review_writeback.py供GUI与调度器共用；count_match补3位归一；write合并抽到gui/data_store.py与utils/today_predict.py并用file_write_lock；坏样本测试锁死",
+      "at": "2026-12-19T08:10:36"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "repair --apply 后复跑只读：总记录5550，计划修正 prize=0、hits/coverage=0、hit_type=0；历史136条复式/胆拖与599条None未中不改属明确口径决定；余留非本任务事项另记",
+      "at": "2026-12-19T08:10:36"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "窗口外19:29/21:00实测返回wait/missed_window不生成；running状态跨进程互斥已测；明晚19:30后查 金水谣数据/log/auto_today_YYYYMMDD.json 与 auto_today.log 验证服务端真实触发",
+      "at": "2026-12-19T08:10:36"
+    }
+  },
+  "js": "JS-20261219-01",
+  "asked_at": "2026-12-19T08:09:17",
+  "closed_at": "2026-12-19T08:10:36"
+}

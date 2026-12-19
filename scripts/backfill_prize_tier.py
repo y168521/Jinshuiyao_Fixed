@@ -59,7 +59,8 @@ def main(apply: bool = False):
         if not actual:
             skipped += 1
             continue
-        res = judge_prize(r.get("lot", ""), r.get("nums", ""), actual)
+        res = judge_prize(r.get("lot", ""), r.get("nums", ""), actual,
+                          pred_type=r.get("type"))
         tier = res.get("tier")
         status = res.get("status")
         tier_counter[tier or "（未中奖）"] += 1

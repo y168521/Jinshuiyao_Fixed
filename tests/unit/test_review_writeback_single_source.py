@@ -86,8 +86,9 @@ class TestAutoReviewPersistsActual(unittest.TestCase):
 
         written = {}
         old_write = sj.safe_write_json
+        old_load = sj.safe_load_json
         old_data = ld.Data
-        old_load = sched._load_pred_cache_cached
+        old_load_cached = sched._load_pred_cache_cached
 
         def _write(path, data):
             # 自动复盘之后 SmartBrain 学习也会落盘（写的是 dict），
@@ -97,15 +98,22 @@ class TestAutoReviewPersistsActual(unittest.TestCase):
                 written["data"] = data
             return True
 
+        def _load(path, default=None):
+            # JS-20261219-01：调度器写回前会在锁内重读磁盘做合并，这里模拟
+            # 磁盘已有同批数据，避免读到真实 predictions.json
+            return list(store)
+
         sj.safe_write_json = _write
+        sj.safe_load_json = _load
         ld.Data = _FakeData
         sched._load_pred_cache_cached = lambda: list(store)
         try:
             sched.JinshuiyaoScheduler._task_auto_review()
         finally:
             sj.safe_write_json = old_write
+            sj.safe_load_json = old_load
             ld.Data = old_data
-            sched._load_pred_cache_cached = old_load
+            sched._load_pred_cache_cached = old_load_cached
         return written.get("data")
 
     def test_auto_review_writes_actual(self):

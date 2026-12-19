@@ -311,7 +311,7 @@ def score_picks(lot, picks, draws, warmup, blue_pool):
             is_hit, tier = eng._evaluate_hit(lot, pred, actual[2], min_hit)
             if is_hit:
                 eh += 1
-            r = judge_prize(lot, pred, actual[2])
+            r = judge_prize(lot, pred, actual[2], pred_type="单注")
             if r.get("status") == "no_rule":
                 # 规则读不到：诚实铁律——记「暂缺」，绝不猜成未中奖
                 tiers["暂缺(规则缺失)"] = tiers.get("暂缺(规则缺失)", 0) + 1

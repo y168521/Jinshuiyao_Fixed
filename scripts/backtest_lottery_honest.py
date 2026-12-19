@@ -155,13 +155,13 @@ def honest_backtest(lot, window=WINDOW):
                 tier_counter[tier] = tier_counter.get(tier, 0) + 1
             # JS-20261203-47：官方奖级判定 + 高档奖统计（含随机对照）
             try:
-                jr = judge_prize(lot, str(p), actual, rules=_rules)
+                jr = judge_prize(lot, str(p), actual, rules=_rules, pred_type="单注")
                 if _is_high_tier(jr.get("tier")):
                     high_hits += 1
                 _rh = 0
                 for _ in range(RAND_REPS_HIGH):
                     rt = _rand_ticket(lot, p, eng)
-                    rj = judge_prize(lot, str(rt), actual, rules=_rules)
+                    rj = judge_prize(lot, str(rt), actual, rules=_rules, pred_type="单注")
                     if _is_high_tier(rj.get("tier")):
                         _rh += 1
                 rand_high_expect += _rh / RAND_REPS_HIGH

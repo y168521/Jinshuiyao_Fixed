@@ -116,6 +116,17 @@ def test_determine_hit_type_group_miss():
     assert determine_hit_type("福彩3D", "组六", "0,5,4", "0,5,9", 2) == "未中"
 
 
+def test_determine_hit_type_padding_and_strict_direct():
+    """JS-20261219-01：347 对 03,04,07 位置全中应判直选；841 对 01,04,08 顺序错应未中。"""
+    assert determine_hit_type("福彩3D", "直选", "347", "03,04,07", 3) == "直选"
+    assert determine_hit_type("排列三", "直选", "841", "01,04,08", 1) == "未中"
+    assert determine_hit_type("福彩3D", "直选推荐", "347", "03,04,07", 3) == "直选"
+    # 未知/缺失类型保守按直选口径
+    assert determine_hit_type("福彩3D", "", "347", "03,04,07", 3) == "直选"
+    assert determine_hit_type("福彩3D", "未知玩法", "347", "03,04,07", 3) == "直选"
+    assert determine_hit_type("福彩3D", "未知玩法", "841", "01,04,08", 3) == "未中"
+
+
 def test_determine_hit_type_other_lottery_by_hits():
     """其他彩种（多球种）：任意奖级命中(hits>0)近似组选，否则未中。"""
     assert determine_hit_type("双色球", "复式", "01,02,03", "01,02,09", 2) == "组选"
@@ -193,6 +204,18 @@ def test_no_prize_key_is_not_counted_denominator():
         {"lot": "双色球", "hits": 3},  # 无 key，不判
     ])
     assert rows[0][2] == 2, "分母只算有奖级判定的 2 条"
+
+
+def test_expected_hits_3d_direct_matches_multiset_baseline():
+    """JS-20261219-01：三位数字票（单注/直选/直选推荐）随机命中期望同为 0.9，
+    原直选 0.3 是旧解析 bug 拟合出来的假基线；同时锁定无逗号三位串命中。"""
+    from config.expected_hits import PLAY_EXPECTED
+    from utils.number_utils import count_match
+    for lot in ("福彩3D", "排列三"):
+        for t in ("单注", "直选", "直选推荐"):
+            assert PLAY_EXPECTED[(lot, t)] == 0.9
+    assert count_match("福彩3D", "347", "03,04,07")[0] == 3
+    assert count_match("排列三", "841", "01,04,08")[0] == 3
 
 
 def test_stats_text_shows_real_rate_not_missing_field():

@@ -118,6 +118,21 @@ def qxc_position_hits(pred_str, actual_str):
     return front, back
 
 
+def _digits3_for_match(s):
+    """3D/排列三命中计数专用解析：支持无逗号三位串（'347'）和补零三位（'03,04,07'）。
+
+    只接受「恰好 3 位 0-9」的写法；胆拖/复式池等其它写法返回 None，
+    调用方退回原 parse_reds 多重集口径。
+    """
+    raw = str(s or "").strip().split("+")[0]
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    if len(parts) == 1 and len(parts[0]) == 3 and parts[0].isdigit():
+        return [int(ch) for ch in parts[0]]
+    if len(parts) == 3 and all(p.isdigit() and 0 <= int(p) <= 9 for p in parts):
+        return [int(p) for p in parts]
+    return None
+
+
 def count_match(lot, pred_str, actual_str):
     """命中计数单一真源 —— 返回 (match_count, is_hit)。
 
@@ -172,6 +187,17 @@ def count_match(lot, pred_str, actual_str):
             hf = best_hits(st, afs, set(), k, 0)[0]
             return hf, hf > 0
         if lot in ("福彩3D", "排列三"):
+            # JS-20261219-01：直选预测常存成无逗号的三位串（如 "347"），
+            # 旧写法走 parse_reds 会把 "347" 拆成 34 和 7 → 命中数算成 1 而不是 3。
+            # 先按三位玩法归一（补零等价、逐位/多重集口径与判奖 _digits3 一致），
+            # 解析不了（如胆拖串）再退回原 parse_reds 多重集口径，保持既有行为。
+            pd3 = _digits3_for_match(pred_str)
+            ad3 = _digits3_for_match(actual_str)
+            if pd3 is not None and ad3 is not None:
+                pc = Counter(pd3)
+                ac = Counter(ad3)
+                n = sum(min(pc[k], ac.get(k, 0)) for k in pc)
+                return n, n >= 3
             pc = Counter(_front(pred_str))
             ac = Counter(_front(actual_str))
             n = sum(min(pc[k], ac.get(k, 0)) for k in pc)

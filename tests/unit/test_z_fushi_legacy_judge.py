@@ -72,9 +72,66 @@ class TestPaddedEquivalence(unittest.TestCase):
         self.assertEqual(r["tier"], "组六")
 
     def test_direct_hit_padding_equivalence(self):
-        r = judge_prize("福彩3D", "01,02,03", "1,2,3", pred_type="单注")
+        r = judge_prize("福彩3D", "01,02,03", "1,2,3", pred_type="直选")
         self.assertEqual(r["status"], STATUS_WIN)
         self.assertEqual(r["tier"], "直选")
+        self.assertEqual(r["prize"], 1040)
+
+
+class Test3DByBetType(unittest.TestCase):
+    """JS-20261219-01：3D/排列三必须按投注方式判奖（坏样本回归）。"""
+
+    def test_pl3_direct_reordered_is_lose_not_group6(self):
+        """现场坏样本：排列三直选 841 对开奖 01,04,08 误判组六 ¥173。"""
+        r = judge_prize("排列三", "841", "01,04,08", pred_type="直选")
+        self.assertEqual(r["status"], STATUS_LOSE)
+        self.assertIsNone(r["tier"])
+        self.assertIsNone(r["prize"])
+
+    def test_3d_direct_recommend_reordered_is_lose(self):
+        r = judge_prize("福彩3D", "611", "01,06,06", pred_type="直选推荐")
+        self.assertEqual(r["status"], STATUS_LOSE)
+
+    def test_direct_exact_position_wins_1040(self):
+        r = judge_prize("排列三", "1,4,8", "01,04,08", pred_type="直选")
+        self.assertEqual(r["status"], STATUS_WIN)
+        self.assertEqual(r["tier"], "直选")
+        self.assertEqual(r["prize"], 1040)
+
+    def test_group6_same_order_still_only_group6(self):
+        """组选票就算顺序与开奖完全一致，也只中组六 173，不能判直选 1040。"""
+        r = judge_prize("福彩3D", "01,05,08", "01,05,08", pred_type="组六")
+        self.assertEqual(r["status"], STATUS_WIN)
+        self.assertEqual(r["tier"], "组六")
+        self.assertEqual(r["prize"], 173)
+
+    def test_group3_reversed_wins_346(self):
+        r = judge_prize("福彩3D", "01,08,08", "08,01,08", pred_type="组三")
+        self.assertEqual(r["status"], STATUS_WIN)
+        self.assertEqual(r["tier"], "组三")
+        self.assertEqual(r["prize"], 346)
+
+    def test_group3_ticket_vs_group6_draw_is_lose(self):
+        r = judge_prize("福彩3D", "01,02,03", "01,02,03", pred_type="组三")
+        self.assertEqual(r["status"], STATUS_LOSE)
+
+    def test_legacy_single_bet_pair_same_order_is_group3_not_direct(self):
+        """老「单注」是组选防守票：06,06,02 对 06,06,02 应中组三 346 而非直选 1040。"""
+        r = judge_prize("福彩3D", "06,06,02", "06,06,02", pred_type="单注")
+        self.assertEqual(r["tier"], "组三")
+        self.assertEqual(r["prize"], 346)
+        r2 = judge_prize("福彩3D", "06,02,06", "06,06,02", pred_type="单注")
+        self.assertEqual(r2["tier"], "组三")
+
+    def test_missing_or_unknown_type_is_strict_direct(self):
+        """缺失/未知投注类型：顺序不同绝不送组选奖。"""
+        for typ in (None, "", "未知玩法"):
+            r = judge_prize("排列三", "841", "01,04,08", pred_type=typ)
+            self.assertEqual(r["status"], STATUS_LOSE)
+            r2 = judge_prize("排列三", "841", "08,04,01", pred_type=typ)
+            self.assertEqual(r2["tier"], "直选")
+            r3 = judge_prize("排列三", "148", "01,04,08", pred_type=typ)
+            self.assertEqual(r3["tier"], "直选")
 
 
 class TestStillNotGuessing(unittest.TestCase):

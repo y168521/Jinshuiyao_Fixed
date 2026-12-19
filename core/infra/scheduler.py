@@ -152,6 +152,9 @@ class JinshuiyaoScheduler(TaskScheduler):
         # pre-commit 只看暂存区、不 commit / SKIP / --no-verify 三条路都绕过。
         # 每天查一次历史，发现"改了代码没写留痕"就告警（只告警，不阻断）。
         ("trail_gap_audit", "_task_trail_gap_audit", "trail_gap_audit", False, None),
+        # JS-20261219-01：服务端也跑自动补点，不再只靠 GUI 窗口开着时每 30 秒 tick
+        # （2026-12-18 19:30 服务在跑但 GUI 没开 → 当天没有任何今日预测）。
+        ("auto_today", "_task_auto_today", "auto_today", False, None),
     ]
     # 条件任务（config/scheduler.json 对应 key >0 才注册）
     _TASKS_CONDITIONAL = ["ai_code_review", "free_model_sync", "free_model_health"]
@@ -184,6 +187,8 @@ class JinshuiyaoScheduler(TaskScheduler):
             "daily_analysis": 24 * 60,
             # JS-20261205-27：留痕缺口审计，每日一次（只告警不阻断）
             "trail_gap_audit": 24 * 60,
+            # JS-20261219-01：服务端自动补点今日预测（19:30~21:00 窗口内检查，每 5 分钟）
+            "auto_today": 5,
             # 免费模型自动化（W63补38）：配置自动更新+健康自动探活，零手动
             # JS-20261215-21：调度器侧关掉 free_model_sync——同一脚本已由
             # automation_mirror.mirror_free_model_sync（daily@04:10 --auto）每日跑；
@@ -314,6 +319,26 @@ class JinshuiyaoScheduler(TaskScheduler):
         logger.info("[数据刷新] 数据刷新完成")
 
     @staticmethod
+    def _task_auto_today():
+        """服务端自动补点今日预测（JS-20261219-01）。
+
+        与 GUI `_auto_today_tick` 共用 utils/auto_today 的当日状态/O_EXCL 占位：
+        19:30~21:00 缺今日彩种时直接生成并写 predictions.json，谁先抢到谁跑，
+        不再依赖 GUI 窗口是否打开。
+        """
+        try:
+            from utils.today_predict import run_auto_today_task
+            res = run_auto_today_task()
+            if res.get("action") == "trigger":
+                logger.info("[自动今日预测] 服务端完成：成功%d 跳过%d 失败%d",
+                            res.get("success", 0), res.get("skip", 0),
+                            res.get("fail", 0))
+            return res
+        except Exception as e:
+            logger.warning("[自动今日预测] 服务端任务异常: %s", e)
+            return {"action": "error", "error": str(e)}
+
+    @staticmethod
     def _task_auto_review():
         """自动复盘任务 - 对已开奖的预测自动复盘并喂给智能大脑
 
@@ -337,11 +362,11 @@ class JinshuiyaoScheduler(TaskScheduler):
 
         try:
             from config import PRED_CACHE
-            from utils.safe_json import safe_write_json
+            from utils.safe_json import safe_write_json, safe_load_json
             from utils.locks import preds_lock
             from models.lottery_data import Data
             from utils.number_utils import clean_nums, count_match, parse_reds
-            from utils.review_writeback import stamp_review
+            from utils.review_writeback import stamp_review, determine_hit_type
 
             preds_data = _load_pred_cache_cached()
             if not isinstance(preds_data, list) or not preds_data:
@@ -401,15 +426,9 @@ class JinshuiyaoScheduler(TaskScheduler):
                 # 双色球蓝球单独命中还会让 hits 超过红球个数。
                 hits, _ = count_match(lot, pn, ac)
 
-                hit_type = "未中"
-                if lot in ("福彩3D", "排列三"):
-                    if pn == ac:
-                        hit_type = "直选"
-                    elif hits >= 3:
-                        hit_type = "组选"
-                else:
-                    if hits > 0:
-                        hit_type = "组选"
+                # JS-20261219-01：与 GUI 复盘共用 determine_hit_type 单一真源，
+                # 按投注类型 + 整数归一比较（修「347 对 03,04,07」误标未中）。
+                hit_type = determine_hit_type(lot, pred.get("type", ""), pn, ac, hits)
                 # 覆盖度按主区（前区）开奖号个数算，与 hits 同口径。
                 act_num_count = len(parse_reds(ac.split("+")[0]))
                 # JS-20260924-32：回写统一走单一真源。此前此处手写 5 个字段却漏了
@@ -421,8 +440,39 @@ class JinshuiyaoScheduler(TaskScheduler):
                 reviewed_now.append(pred)
 
             if reviewed_now:
-                with preds_lock:
-                    safe_write_json(PRED_CACHE, preds_data)
+                from utils.locks import file_write_lock
+                with preds_lock, file_write_lock(PRED_CACHE):
+                    # JS-20261219-01：锁内重读磁盘，按去重键合并：本进程已复盘/修改的
+                    # 记录优先写入，磁盘里其他进程（服务端自动补点/复盘/GUI）新增的
+                    # 记录原样保留，不能用旧内存整体覆盖。
+                    latest = safe_load_json(PRED_CACHE, default=[])
+                    latest = latest if isinstance(latest, list) else []
+
+                    def _pkey(p):
+                        return (str(p.get("lot") or ""), str(p.get("period") or ""),
+                                str(p.get("nums") or ""), str(p.get("scheme") or ""),
+                                str(p.get("type") or ""), str(p.get("date") or ""))
+                    mine = {_pkey(p): p for p in preds_data if isinstance(p, dict)}
+                    merged = []
+                    seen = set()
+                    for p in latest:
+                        if not isinstance(p, dict):
+                            merged.append(p)
+                            continue
+                        k = _pkey(p)
+                        if k in mine:
+                            merged.append(mine[k])
+                            seen.add(k)
+                        else:
+                            merged.append(p)
+                            seen.add(k)
+                    for p in preds_data:
+                        if isinstance(p, dict):
+                            k = _pkey(p)
+                            if k not in seen:
+                                merged.append(p)
+                                seen.add(k)
+                    safe_write_json(PRED_CACHE, merged)
                 _pred_cache_cache["ts"] = 0.0  # 使 TTL 缓存失效
                 logger.info("[自动复盘] 已复盘 %d 条并写回缓存文件", len(reviewed_now))
 

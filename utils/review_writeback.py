@@ -39,6 +39,48 @@ PRIZE_AMOUNT_FIXED = "固定奖-官方规则确定"
 # 官方奖级判定失败时的兜底状态（区别于「未中奖」——规则读不到 ≠ 没中奖）
 PRIZE_STATUS_ERROR = "error"
 
+# 命中类型判定（JS-20261219-01）：从 gui/main_window 抽到此处，GUI 与调度器
+# 自动复盘共用同一份，避免两处手写 pn == ac 字符串比较导致
+# 「347 对 03,04,07」明明位置全中却标成未中。
+_DIRECT_HIT_TYPES = {"直选", "直选推荐", "豹子", ""}
+_GROUP_HIT_TYPES = {"组三", "组六", "单注", "合并单注", "补位单注",
+                    "复式", "胆拖"}
+
+
+def _same_digits3_order(a, b):
+    """3D/排列三号码按整数逐位比较；解析不了时退回字符串比较。"""
+    try:
+        from utils.lottery_prize import _digits3
+        da, db = _digits3(a), _digits3(b)
+        if da is not None and db is not None:
+            return da == db
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(
+            "[determine_hit_type] _digits3 解析失败，退回字符串比较: %s", e)
+    return str(a or "").strip() == str(b or "").strip()
+
+
+def determine_hit_type(lot, ptype, pn, ac, hits):
+    """复盘命中类型判定（直选/组选/未中），GUI 与调度器共用同一口径。
+
+    - 福彩3D/排列三：
+      直选/直选推荐/豹子/缺失或未知类型 → 逐位精确（按整数归一，补零等价）
+      才判「直选」，否则一律「未中」（顺序错绝不标组选）；
+      组选类（组三/组六/单注/复式/胆拖等）→ 号码多重集全中(hits>=3)判「组选」。
+    - 其他彩种：任意奖级命中(hits>0)近似「组选」。
+    """
+    if lot in ("福彩3D", "排列三"):
+        t = str(ptype or "").strip()
+        if t in _DIRECT_HIT_TYPES:
+            return "直选" if _same_digits3_order(pn, ac) else "未中"
+        is_group = (t in _GROUP_HIT_TYPES or "复式" in t or "胆拖" in t)
+        if not is_group:
+            # 未知类型保守按直选严格口径，不白送组选
+            return "直选" if _same_digits3_order(pn, ac) else "未中"
+        return "组选" if hits >= 3 else "未中"
+    return "组选" if hits > 0 else "未中"
+
 
 def stamp_review(pred, actual=None, draw_date=None, hits=None,
                  hit_type=None, coverage=None):

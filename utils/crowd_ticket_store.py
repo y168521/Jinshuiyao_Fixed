@@ -134,7 +134,8 @@ def check_ticket(ticket, draws):
     draw = candidates[0]  # draws 已按期号升序
     try:
         from utils.lottery_prize import judge_prize, STATUS_NOT_APPLICABLE, payout_reference
-        r = judge_prize(lot, normalize_nums(lot, nums), str(draw.get("nums", "")))
+        r = judge_prize(lot, normalize_nums(lot, nums), str(draw.get("nums", "")),
+                        pred_type=(ticket or {}).get("type"))
     except Exception:
         return {"status": "无法判定", "period": str(draw.get("period", "")),
                 "tier": None, "prize": None}

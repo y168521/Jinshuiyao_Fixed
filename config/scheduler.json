@@ -2,6 +2,7 @@
   "_说明": "定时任务间隔配置（单位：分钟）。修改后重启系统生效。删除此文件则恢复默认值。",
   "data_refresh": 60,
   "auto_review": 120,
+  "auto_today": 5,
   "knowledge_extract": 120,
   "data_maintenance": 1440,
   "health_backup": 1440,

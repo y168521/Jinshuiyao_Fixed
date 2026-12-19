@@ -2558,3 +2558,17 @@
 - 关联总索引：JS-20261216-02
 - 反事实对照：若只靠用户手动点，漏点当天就缺预测；若另写服务端出号，会与 GUI 两套链路产生口径分叉。
 - 置信度：高（逻辑/单测/全量测试均过；真实定时触发待明晚 PC-20261216-01 复查）。
+
+
+### 2026-12-19 排列三/福彩3D判奖按投注类型 + 19:30服务端自动补点（JS-20261219-01）
+
+- 属主：opencode（会话 2026-12-19）
+- 做了什么：①utils/lottery_prize.py three_digit 按 pred_type 区分直选逐位/组选多重集/单注，未知与缺失按严格直选；utils/review_writeback.py 新增 determine_hit_type 供 GUI/调度器共用；utils/number_utils.py 补三位无逗号串命中归一；scripts/repair_prize_by_bet_type.py 修复存量 prize=5/hits=527/hit_type=10。②新增 utils/today_predict.py 供服务端与 GUI 共用生成/去重/写盘，core/infra/scheduler.py 注册 auto_today 每5分钟，utils/locks.py 新增 file_write_lock 跨进程锁，gui/data_store.py 与调度器写盘锁内合并磁盘记录。
+- 为什么根因：判奖函数只解析号码串不看玩法，导致直选被套用组选奖级、单注同序被套用直选；自动补点原实现只挂 GUI mainloop tick，服务端调度器没有该任务，窗口不开就整天不触发；predictions.json 多写入方（GUI/调度器/脚本）无跨进程锁会互相覆盖。
+- 验证：相关13个测试文件 235 passed（新增 test_today_predict 14项、Test3DByBetType 9项）；repair 脚本 --apply 后复跑只读计划修正均为0；12-17 auto_today_20261217.json 实测 done success=4；CR-20261219-01 通过筛选（4剔除2通过）并闭环合规；待全量 pytest 与 gate。
+- 坑：①判奖边界要先问“买的玩法”，否则同序不同玩法结果相反；②改定时任务要核对运行中进程启动时间，旧进程不会自动加载新任务；③测试模拟调度器写盘必须同步 mock safe_load_json，否则会读真实 predictions.json 污染断言；④无逗号三位串与补零逗号串是两种历史存储格式，匹配前要归一。
+- 有效方法：坏样本先红后绿；存量数据修复走只读演练→备份→apply→再只读确认；共享逻辑抽无GUI模块并让测试直接注入 now/state_dir/generate_fn；写盘统一锁内重读合并+去重。
+- 关联文件：utils/lottery_prize.py、utils/review_writeback.py、utils/number_utils.py、utils/today_predict.py、utils/locks.py、utils/crowd_ticket_store.py、gui/main_window.py、gui/data_store.py、core/infra/scheduler.py、config/scheduler.json、server/handlers/prediction.py、scripts/repair_prize_by_bet_type.py、scripts/backfill_prize_tier.py、scripts/backtest_lottery_honest.py、scripts/lottery_replay_study.py、tools/paper_test.py
+- 关联总索引：JS-20261219-01
+- 反事实对照：若不按投注类型判奖，直选票会被误报中奖（841 错报173）且单注票会被误报1040；若仍只靠 GUI tick，服务在跑但窗口未开时 19:30 仍零预测；若写盘不加跨进程锁，服务端自动补点的新记录会被 GUI 旧内存覆盖。
+- 置信度：高——坏样本与实际开奖号码逐条实测，存量脚本只读复核 0 差异；今晚 19:30 服务端真触发待 PC-20261219-01 复查（需重启服务端）。

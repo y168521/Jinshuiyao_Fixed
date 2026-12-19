@@ -50,8 +50,19 @@
       "due": "2026-12-17 21:05",
       "how": "读 auto_today_20261217.json 的 status/missing 与 auto_today.log 行；对照 predictions.json 当日记录",
       "js": "JS-20261216-02",
-      "status": "pending",
+      "status": "done",
       "created": "2026-12-16 22:29",
+      "result": "12-17 19:30:08 真实触发(auto_today_20261217.json status=done success=4 双色球/福彩3D/排列三/快乐8；log两行)；但12-18 19:30无记录(GUI未开，故本轮加服务端scheduler任务)",
+      "checked_at": "2026-12-19 08:11"
+    },
+    {
+      "id": "PC-20261219-01",
+      "what": "今晚19:30服务端(无GUI)自动补点真实触发：调度器auto_today任务产出12-19预测",
+      "due": "2026-12-19 21:10",
+      "how": "查 金水谣数据/log/auto_today_20261219.json status=done 与 auto_today.log；核对 predictions.json 中 2026-12-19 记录有新增",
+      "js": "JS-20261219-01",
+      "status": "pending",
+      "created": "2026-12-19 08:11",
       "result": "",
       "checked_at": ""
     }

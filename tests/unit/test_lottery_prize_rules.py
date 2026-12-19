@@ -149,12 +149,12 @@ class TestOfficialPrizeJudge(unittest.TestCase):
         self.assertEqual(r["tier"], "直选")
 
     def test_3d_group3_when_draw_has_pair(self):
-        """开奖号含对子 → 组三（官方按开奖形态定，不按投注方式）"""
-        r = judge_prize("福彩3D", "00,09,09", "09,09,00")
+        """组选票（组三）+ 开奖号含对子且多重集相同 → 组三"""
+        r = judge_prize("福彩3D", "00,09,09", "09,09,00", pred_type="组三")
         self.assertEqual(r["tier"], "组三")
 
     def test_3d_group6_when_draw_all_distinct(self):
-        r = judge_prize("排列三", "01,02,03", "03,02,01")
+        r = judge_prize("排列三", "01,02,03", "03,02,01", pred_type="组六")
         self.assertEqual(r["tier"], "组六")
 
     def test_3d_complex_bet_not_applicable(self):

@@ -217,7 +217,7 @@ def review(path=LEDGER):
                 continue
             ntickets += 1
             try:
-                r = judge_prize(p["lot"], t, actual)
+                r = judge_prize(p["lot"], t, actual, pred_type=p.get("type"))
             except Exception:
                 r = None
             if isinstance(r, dict) and r.get("status") == "win":

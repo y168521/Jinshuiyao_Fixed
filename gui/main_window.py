@@ -264,56 +264,12 @@ def coverage_display(p):
     return (len(front) + len(back)) / total
 
 
-def _crowd_text(p):
-    """给一行预测算撞号风险文字（只读，不改号码）。失败降级为"-"。"""
-    try:
-        from engines.crowd_avoid import check_crowd
-        rep = check_crowd(p.get("lot", ""), p.get("nums", ""))
-        return rep.get("风险", "-")
-    except Exception:
-        return "-"
-
-
-def stamp_crowd_on_entry(entry):
-    """生成时给一条预测打撞号风险标记（只读，不改号码、不影响选号）。
-
-    放在生成时而非复盘时：check_crowd 只需要彩种+号码，不需要开奖结果；
-    历史数据不回填，新数据从今天起就有这个字段。
-    """
-    if not isinstance(entry, dict):
-        return entry
-    entry["crowd_risk"] = _crowd_text(entry)
-    # JS-20261209-10：给新预测补单注成本（只补能确定的票型；估不出的不写，绝不编数）。
-    # 放在这个唯一落点，单彩种生成和今日预测两条路径都会带上。
-    if entry.get("cost") is None:
-        try:
-            from engines.prediction_service import estimate_ticket_cost
-            _c = estimate_ticket_cost(entry)
-            if _c is not None:
-                entry["cost"] = _c
-        except Exception as e:
-            logger.debug("[成本] 估算失败(不影响生成): %s", e)
-    return entry
-
-
-def build_today_crowd_rows(lots):
-    """今日附赠：给今日每个开奖彩种各出一注避撞号（JS-20261127-09）。
-
-    为什么单独做：用户点「今日预测」期望连避撞单注一起出来，但之前两个按钮
-    各干各的。这里做成不依赖界面的纯函数：好测、不写 predictions.json、
-    不提高中奖率（铁律），失败就如实写失败，绝不编号码。
-    """
-    from engines.crowd_avoid import gen_single
-    rows = []
-    for lot in lots or []:
-        try:
-            nums, rep = gen_single(lot)
-            rows.append({"彩种": lot, "号码": nums,
-                         "风险": str(rep.get("风险", "-")),
-                         "报告": rep or {}})  # JS-20261128-02：留完整报告供弹窗显示提示
-        except Exception:
-            rows.append({"彩种": lot, "号码": "", "风险": "生成失败", "报告": {}})
-    return rows
+# JS-20261219-01：今日附赠/撞号标记抽到无 GUI 共享模块 utils/today_predict.py，
+# 服务端自动补点（GUI 没开时）与 GUI 两条路径共用同一份实现；这里保留同名导出兼容旧引用。
+from utils.today_predict import (  # noqa: E402
+    _crowd_text, stamp_crowd_on_entry, build_today_crowd_rows,
+    build_entries as _build_entries,
+)
 
 
 def filter_crowd_rows(rows, sel):
@@ -614,14 +570,14 @@ def format_prize_brief(lot, rec, rules=None):
     return "\n".join(lines)
 
 
-def judge_my_ticket(lot, my_nums, actual_nums, rules=None):
+def judge_my_ticket(lot, my_nums, actual_nums, rules=None, ticket_type=None):
     """拿自己的号码对某一期开奖，按官方奖级判定（复用 judge_prize，不重造）。"""
     if not str(my_nums or "").strip():
         return None
     try:
         from utils.lottery_prize import judge_prize
         r = judge_prize(lot, str(my_nums).strip(), str(actual_nums or "").strip(),
-                        rules=rules)
+                        rules=rules, pred_type=ticket_type)
     except Exception as e:
         return {"status": "error", "msg": str(e)[:80]}
     if r.get("status") == "win":
@@ -906,21 +862,13 @@ class ModernTheme:
 
 # ==================== 命中率统计（纯函数，GUI 与测试共用） ====================
 def determine_hit_type(lot, ptype, pn, ac, hits):
-    """复盘命中类型判定（直选/组选/未中），与彩票看板口径一致（纯函数，GUI 与测试共用）。
+    """复盘命中类型判定（直选/组选/未中），委托单一真源。
 
-    JS-20261106-03 修正：此前对 福彩3D/排列三 不分预测类型，只要 pn!=ac 且 hits>=3
-    就标"组选"。但「直选类」预测（type∈直选/直选推荐）是位置精确投注，三码全中却
-    顺序错(pn!=ac 且 hits>=3)对它而言是「未中」而非「组选」，误标会污染命中类型语义。
-    现按预测类型分判：
-      - 直选类：位置精确匹配(pn==ac)才中直选；否则一律未中（即便 hits>=3）。
-      - 其余（组三/组六/组六复式/单注/胆拖/复式）：三码多重集全中(hits>=3)=组选。
-      - 其他彩种（多球种）：任意奖级命中(hits>0)近似组选。
+    JS-20261219-01：逻辑迁至 utils/review_writeback.determine_hit_type，
+    GUI 与调度器自动复盘共用；这里保留同名函数兼容既有调用与测试。
     """
-    if lot in ("福彩3D", "排列三"):
-        if ptype in ("直选", "直选推荐"):
-            return "直选" if pn == ac else "未中"
-        return "组选" if hits >= 3 else "未中"
-    return "组选" if hits > 0 else "未中"
+    from utils.review_writeback import determine_hit_type as _impl
+    return _impl(lot, ptype, pn, ac, hits)
 
 
 def build_lot_prize_stats(reviewed):
@@ -3935,11 +3883,13 @@ class App:
                                    fg=ModernTheme.COPPER)
             logger.warning("[对奖台] 查询失败: %s", e)
 
-    def _pq_judge(self):
+    def _pq_judge(self, pred_type=None):
         """拿"我的号码"对最近查询的那期开奖，按官方奖级判定。
 
         JS-20261209-06：结果不再只写一行小字——大字判定 + 命中明细 + 奖级行高亮，
         让用户不用在 6 行规则表里自己找"我中了哪档"。
+        JS-20261219-01：从预测表带入的号码保留原投注类型（直选/组选），
+        手动输入的未知类型按直选严格口径判，不再把顺序错误判成组六。
         """
         try:
             lot, arr, rules = self._pq_load()
@@ -3953,8 +3903,11 @@ class App:
                 self._pq_verdict.config(text="请先输入你的号码", fg=ModernTheme.COPPER)
                 self._pq_result.config(text="")
                 return
+            if pred_type is None and getattr(self, "_pq_last_my", None) == my:
+                pred_type = getattr(self, "_pq_last_type", None)
             from utils.lottery_prize import judge_prize
-            r = judge_prize(lot, my, rec.get("nums", ""), rules=rules)
+            r = judge_prize(lot, my, rec.get("nums", ""), rules=rules,
+                            pred_type=pred_type)
             self._pq_set_context(lot, rec)
             self._pq_fill_tiers(rules, lot)
             status = r.get("status")
@@ -4039,13 +3992,26 @@ class App:
             self._pq_lot_var.set(lot)
             self._pq_period_var.set(period)
             self._pq_my_var.set(nums)
+            # JS-20261219-01：带上该预测的投注类型（直选用直选口径、组选类用组选口径）
+            _ptype = ""
+            try:
+                for _p in reversed(self.preds):
+                    if (str(_p.get("lot") or "") == lot
+                            and str(_p.get("period") or "") == period
+                            and str(_p.get("nums") or "") == nums):
+                        _ptype = str(_p.get("type") or "")
+                        break
+            except Exception as e:
+                logger.debug("[对奖台] 查预测类型失败(按未知类型判): %s", e)
+            self._pq_last_my = nums
+            self._pq_last_type = _ptype
             # 对奖台在第一页签：如果用户正停在「方案对照」，先切回来
             try:
                 self._bottom_nb.select(self._bottom_nb.tabs()[0])
             except Exception as e:
                 logger.debug("[对奖台] 切回第一页签失败: %s", e)
             self._pq_query()
-            self._pq_judge()
+            self._pq_judge(_ptype or None)
             self.log("🎯 已把 %s 第%s期「%s」送去对奖台" % (lot, period, nums))
         except Exception as e:
             logger.warning("[对奖台] 从预测带入失败: %s", e)
@@ -4625,58 +4591,23 @@ class App:
                 )
 
                 if result["success"]:
-                    # 添加到 preds 和 tree（按玩法类型分列）
                     now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
                     per = result.get("period", "")
-                    tickets = result.get("tickets", {})
-                    is_3d = lot in ("福彩3D", "排列三")
                     # SQI 信号质量指数档位（诚实：仅反映信号清晰度，非中奖概率）
-                    sqi = result.get("confidence", {})
+                    sqi = result.get("confidence", {}) or {}
                     sqi_level = sqi.get("level", "unknown")
                     sqi_score = sqi.get("score")
                     _SQI_LABEL = {"strong": "强", "medium": "中", "weak": "弱", "unknown": "-"}
-                    sqi_label = _SQI_LABEL.get(sqi_level, "-")
-                    sqi_display = f"{sqi_label}" if sqi_score is None else f"{sqi_label}{sqi_score}"
-                    total_count = 0
-                    for play_type in ("单注", "复式", "胆拖", "直选推荐", "合并单注", "补位单注"):
-                        for nums in tickets.get(play_type, []):
-                            if not nums:
-                                continue
-                            display_type = self._detect_3d_type(nums, play_type) if is_3d else play_type
-                            entry = {
-                                "scheme": scheme,
-                                "lot": lot,
-                                "period": per,
-                                "nums": str(nums),
-                                "type": display_type,
-                                "confidence": sqi_display,
-                                "date": now_str,
-                                "time": now_str,
-                                "reviewed": False,
-                                "hits": 0
-                            }
-                            with self._lock:
-                                self.preds.append(stamp_crowd_on_entry(entry))
-                            total_count += 1
-                    # 兜底
-                    if total_count == 0:
-                        for nums in result.get("all_nums", []):
-                            display_type = self._detect_3d_type(nums, "单注") if is_3d else "单注"
-                            entry = {
-                                "scheme": scheme,
-                                "lot": lot,
-                                "period": per,
-                                "nums": str(nums),
-                                "type": display_type,
-                                "confidence": sqi_display,
-                                "date": now_str,
-                                "time": now_str,
-                                "reviewed": False,
-                                "hits": 0
-                            }
-                            with self._lock:
-                                self.preds.append(stamp_crowd_on_entry(entry))
-                            total_count += 1
+                    sqi_display = _SQI_LABEL.get(sqi_level, "-") if sqi_score is None \
+                        else f"{_SQI_LABEL.get(sqi_level, '-')}{sqi_score}"
+                    # 按玩法类型分别记录，界面可区分单注/复式/胆拖
+                    # JS-20261219-01：与自动补点/服务端共用 build_entries（含 3D 类型细化、
+                    # 撞号/成本标记、5 元组去重）
+                    new_entries, _dup = _build_entries(
+                        result, scheme, existing=self.preds, now_str=now_str)
+                    with self._lock:
+                        self.preds.extend(new_entries)
+                    total_count = len(new_entries)
 
                     self.save_preds()
                     self.refresh_pred_panel()
@@ -5876,10 +5807,7 @@ class App:
             if result["success"]:
                 now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
                 per = result.get("period", "")
-                tickets = result.get("tickets", {})
-                total_count = 0
                 added_nums = []
-                is_3d = lot in ("福彩3D", "排列三")
                 # SQI 信号质量指数档位
                 sqi = result.get("confidence", {})
                 sqi_level = sqi.get("level", "unknown")
@@ -5917,40 +5845,13 @@ class App:
                                      % (_batch_no - 1))
                     except Exception as e:
                         logger.warning("[选号档案] 批次对照失败（不影响选号）: %s", e)
-                for play_type in ("单注", "复式", "胆拖", "直选推荐", "合并单注", "补位单注"):
-                    for nums in tickets.get(play_type, []):
-                        if not nums:
-                            continue
-                        # 3D/排列三：细化类型标签（组六/组三/豹子/组六复式）
-                        display_type = play_type
-                        if is_3d:
-                            display_type = self._detect_3d_type(nums, play_type)
-                        entry = {"scheme": scheme, "lot": lot, "period": per,
-                                 "nums": str(nums), "type": display_type,
-                                 "confidence": sqi_display,
-                                 "date": now_str, "time": now_str, "reviewed": False, "hits": 0}
-                        if self._pred_entry_exists(entry):
-                            dup_skipped += 1   # 同一期同号同方案已生成过，不重复入库
-                            continue
-                        stamped = stamp_crowd_on_entry(entry)
-                        self.preds.append(stamped)
-                        added_nums.append(str(stamped.get("nums") or nums))
-                        total_count += 1
-                # 兜底：如果tickets为空但all_nums有值
-                if total_count == 0:
-                    for nums in result.get("all_nums", []):
-                        display_type = self._detect_3d_type(nums, "单注") if is_3d else "单注"
-                        entry = {"scheme": scheme, "lot": lot, "period": per,
-                                 "nums": str(nums), "type": display_type,
-                                 "confidence": sqi_display,
-                                 "date": now_str, "time": now_str, "reviewed": False, "hits": 0}
-                        if self._pred_entry_exists(entry):
-                            dup_skipped += 1
-                            continue
-                        stamped = stamp_crowd_on_entry(entry)
-                        self.preds.append(stamped)
-                        added_nums.append(str(stamped.get("nums") or nums))
-                        total_count += 1
+                # JS-20261219-01：统一走共享 build_entries（细化类型 + 撞号/成本 + 去重）
+                new_entries, dup_skipped = _build_entries(
+                    result, scheme, existing=self.preds, now_str=now_str)
+                for stamped in new_entries:
+                    self.preds.append(stamped)
+                    added_nums.append(str(stamped.get("nums") or stamped.get("nums") or ""))
+                total_count = len(new_entries)
                 self.save_preds()
                 self.root.after(0, self.refresh_pred_panel)
                 self.log(f"{lot} 预测完成，共 {total_count} 注 | SQI={sqi_display}"
