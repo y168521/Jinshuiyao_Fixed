@@ -2586,3 +2586,17 @@
 - 关联总索引：JS-20261220-01
 - 反事实对照：若无该账本，用户只能凭「感觉中奖率蛮高」判断；若把NA/成本未知算进分母或按0计成本，会得出假中奖率/假净收益；若乱套随机基线，会把6%随机水平误当系统实力。
 - 置信度：高（实测数据、全量测试、GUI实启、CR闭环）；⚠️只读统计，不代表预测下一期能力。
+
+
+### 2026-12-20 票型账本新增数据完整度列（JS-20261220-02）
+
+- 属主：opencode（会话 2026-12-20）
+- 做了什么：engines/prediction_service.py 新增 _LEDGER_COMPLETENESS_FIELDS/_ledger_field_blank/_ledger_missing_fields，_summarize_ledger_records 返回 field_missing/field_total/field_complete_n（只算可判记录，NA 不进分母、0/False 有效、空值算缺）；gui/main_window.py 票型账本 13→14 列新增「数据完整度」列（完整 X/N），明细逐窗口展示逐字段缺口与四项全有数，并提示缺口只影响置信度/避撞/覆盖/命中类型分析；tests/unit/test_z_ticket_type_ledger.py 15→18 项。
+- 为什么根因：用户问数据利用率，实盘 5580 条中四项关键字段全有仅 888/5250(16.9%)、crowd_risk 缺 83.1%；账本此前只看成本/中奖却没暴露字段缺口，用户无法判断一行数据可信度，容易把缺失字段当 0 或把 NA 混进分母。
+- 验证：定向 18 项 + UI 布局 16 项全绿；实盘 38 行、四项全有 888/5250，confidence 缺 1103、crowd_risk 缺 4362、coverage 缺 1057、hit_type 缺 1063；GUI 实建 14 列/38 行且选中明细含「数据完整度」；坏样本覆盖 NA 不进字段分母、0 有效、空串/空容器/None 算缺、旧行无统计显示「—」、无样本不伪造；CR-20261220-02 3 条有效意见（2 证伪、1 部分采纳原则）闭环合规；全量 pytest 由提交后收工门禁复跑确认。
+- 坑：字段缺失当 0 会伪造完整度；NA 混进字段分母会稀释缺口；旧行没有 field_total 时默认显示「完整 0/N」是假数；字段缺口不等于中奖率或成本口径问题。
+- 有效方法：字段清单单一常量 + 纯统计函数；四类坏样本先测；GUI 实建面板验证列数与明细；集思广益逐条对源码核实（模型臆测的 estimate_ticket_cos 拼写错误与 get_probabilitybaseline 均已证伪）。
+- 关联文件：engines/prediction_service.py、gui/main_window.py、tests/unit/test_z_ticket_type_ledger.py、docs/集思广益记录/CR-20261220-02.json、docs/彩票系统地图.md、docs/金水谣系统地图.md
+- 关联总索引：JS-20261220-02
+- 反事实对照：若把缺失字段当 0 或把 NA 算进分母，用户会看到假「完整」和假中奖率；若不展示完整度，账面 76% 的置信度/覆盖度等字段有值率会被误以为 100%，crowd_risk 83.1% 缺口被隐藏。
+- 置信度：高（实盘全量统计、纯函数坏样本、GUI 实建、CR 闭环）；⚠️只读展示，不改出号/成本/判奖，需重启 GUI 加载新列。

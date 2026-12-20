@@ -212,13 +212,45 @@ def _period_sort_key(per):
         return (1, 0, s)
 
 
+# 数据完整度只看这 4 个复盘/分析字段；0/False 是有效值，空串/空容器/None 才算缺。
+_LEDGER_COMPLETENESS_FIELDS = (
+    ("confidence", "置信度"),
+    ("crowd_risk", "避撞风险"),
+    ("coverage", "覆盖度"),
+    ("hit_type", "命中类型"),
+)
+
+
+def _ledger_field_blank(val):
+    """字段是否为空：None/空白字符串/空容器算缺；0、0.0、False 是有效值。"""
+    if val is None:
+        return True
+    if isinstance(val, str):
+        return not val.strip()
+    if isinstance(val, (list, tuple, dict, set)):
+        return len(val) == 0
+    return False
+
+
+def _ledger_missing_fields(rec):
+    """返回该记录缺失的关键字段名集合（只用于可判记录，NA 由调用方排除）。"""
+    return {name for name, _label in _LEDGER_COMPLETENESS_FIELDS
+            if _ledger_field_blank(rec.get(name))}
+
+
 def _summarize_ledger_records(records):
-    """汇总一组已复盘记录。返回中奖率/成本/奖金/净收益/回报率/保本线等。"""
+    """汇总一组已复盘记录。返回中奖率/成本/奖金/净收益/回报率/保本线等。
+
+    额外统计关键字段完整度（confidence/crowd_risk/coverage/hit_type）：
+    只数可判记录，not_applicable 不进分母；0/False 不算缺，空值才算缺。
+    """
     n = na = wins = cost_unknown = 0
     cost_known_n = 0
     cost = 0.0
     prize = 0.0
     periods = set()
+    field_missing = {name: 0 for name, _label in _LEDGER_COMPLETENESS_FIELDS}
+    field_complete_n = 0
     for rec in records or []:
         per = _period_text(rec)
         if per:
@@ -227,6 +259,12 @@ def _summarize_ledger_records(records):
             na += 1
             continue
         n += 1
+        missing = _ledger_missing_fields(rec)
+        if missing:
+            for name in missing:
+                field_missing[name] += 1
+        else:
+            field_complete_n += 1
         if _ledger_is_win(rec):
             wins += 1
             try:
@@ -270,6 +308,9 @@ def _summarize_ledger_records(records):
         "cost_known_n": cost_known_n,
         "cost_unknown": cost_unknown,
         "periods": len(periods),
+        "field_missing": field_missing,
+        "field_total": n,
+        "field_complete_n": field_complete_n,
     }
 
 

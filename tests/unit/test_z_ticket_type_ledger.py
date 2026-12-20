@@ -114,6 +114,71 @@ def test_na_excluded_from_denominator_and_cost_unknown_not_zero():
     assert row["baseline"] is None, "七星彩复式没有理论基线，必须留空不编"
 
 
+def test_field_completeness_counts_only_judged_and_zero_is_valid():
+    preds = [
+        # 四项齐全；0/0.0 是有效值，不能算缺失
+        _rec("福彩3D", "单注", 2026001, "lose",
+             confidence=0, crowd_risk=0, coverage=0, hit_type="未中"),
+        # 只有 confidence 有值，其余空值算缺
+        _rec("福彩3D", "单注", 2026002, "lose",
+             confidence=0.8, crowd_risk="", coverage=[], hit_type=None),
+        # 判不了：不进字段完整度分母，哪怕字段全空
+        _rec("福彩3D", "单注", 2026003, "not_applicable",
+             confidence=None, crowd_risk=None, coverage=None, hit_type=None),
+    ]
+    st = _row(build_ticket_type_ledger(preds), "福彩3D", "单注")["all"]
+    assert (st["n"], st["na"], st["field_total"]) == (2, 1, 2)
+    assert st["field_complete_n"] == 1
+    assert st["field_missing"] == {
+        "confidence": 0, "crowd_risk": 1, "coverage": 1, "hit_type": 1}
+
+
+def test_completeness_row_and_detail_show_field_gaps():
+    from gui import main_window as mw
+
+    preds = [
+        _rec("福彩3D", "单注", 2026001, "lose",
+             confidence=0.8, crowd_risk=0.2, coverage=0.9, hit_type="未中"),
+        _rec("福彩3D", "单注", 2026002, "lose", confidence=0.7),
+    ]
+    row = _row(build_ticket_type_ledger(preds), "福彩3D", "单注")
+    cells = mw.format_ticket_ledger_row(row)
+    assert cells[10] == "完整 1/2", cells
+    detail = mw.format_ticket_ledger_detail(row)
+    assert "数据完整度：四项全有 1/2" in detail
+    assert "避撞风险缺1/2" in detail
+    assert "覆盖度缺1/2" in detail
+    assert "命中类型缺1/2" in detail
+    assert "关键字段未全的 1 注" in detail
+
+
+def test_completeness_legacy_row_and_no_sample_never_fake_zero():
+    from gui import main_window as mw
+
+    # 旧行没有 field_total：显示「—」，不能按 0 冒充完整
+    legacy = {"lot": "福彩3D", "type": "单注", "baseline": None,
+              "all": {"n": 1, "na": 0, "wins": 0, "rate": 0.0,
+                      "cost": 2.0, "prize": 0.0, "net": -2.0, "roi": 0.0,
+                      "breakeven": None, "cost_known_n": 1,
+                      "cost_unknown": 0, "periods": 1}}
+    cells = mw.format_ticket_ledger_row(legacy)
+    assert cells[10] == "—"
+    assert "数据完整度：—（旧记录无统计）" in mw.format_ticket_ledger_detail(legacy)
+
+    # 全判不了/无样本：数据完整度显示「—」，明细写明无样本
+    no_sample = {"lot": "七星彩", "type": "胆拖", "baseline": None,
+                 "all": {"n": 0, "na": 2, "wins": 0, "rate": None,
+                         "cost": 0.0, "prize": 0.0, "net": None, "roi": None,
+                         "breakeven": None, "cost_known_n": 0,
+                         "cost_unknown": 0, "periods": 2,
+                         "field_total": 0, "field_complete_n": 0,
+                         "field_missing": {}},
+                 "recent10": {"n": 0, "na": 0, "periods": 0, "field_total": 0},
+                 "recent50": {"n": 0, "na": 0, "periods": 0, "field_total": 0}}
+    assert mw.format_ticket_ledger_row(no_sample)[10] == "—"
+    assert "数据完整度：无样本" in mw.format_ticket_ledger_detail(no_sample)
+
+
 def test_all_cost_unknown_never_fabricates_zero_profit():
     preds = [_rec("七星彩", "复式", 2026001, "win", cost=None,
                   prize_amount=50, nums="01,02,03,04,05,06,07+08")]
@@ -250,17 +315,25 @@ def test_row_and_detail_formatting_never_show_fake_zero():
         "all": {"n": 123, "na": 0, "wins": 8, "rate": 8 / 123, "cost": 2460.0,
                 "prize": 1384.0, "net": -1076.0, "roi": 1384 / 2460,
                 "breakeven": 20 / 173, "cost_known_n": 123, "cost_unknown": 0,
-                "periods": 115},
+                "periods": 115, "field_total": 123, "field_complete_n": 123,
+                "field_missing": {"confidence": 0, "crowd_risk": 0,
+                                  "coverage": 0, "hit_type": 0}},
         "recent10": {"n": 12, "na": 0, "wins": 2, "rate": 2 / 12,
                      "cost": 240.0, "prize": 346.0, "net": 106.0,
                      "roi": 346 / 240, "breakeven": 10 / 173,
-                     "cost_known_n": 12, "cost_unknown": 0, "periods": 10},
+                     "cost_known_n": 12, "cost_unknown": 0, "periods": 10,
+                     "field_total": 12, "field_complete_n": 12,
+                     "field_missing": {"confidence": 0, "crowd_risk": 0,
+                                       "coverage": 0, "hit_type": 0}},
         "recent50": {"n": 0, "na": 3, "wins": 0, "rate": None, "cost": 0.0,
                      "prize": 0.0, "net": None, "roi": None, "breakeven": None,
-                     "cost_known_n": 0, "cost_unknown": 0, "periods": 0},
+                     "cost_known_n": 0, "cost_unknown": 0, "periods": 0,
+                     "field_total": 0, "field_complete_n": 0,
+                     "field_missing": {"confidence": 0, "crowd_risk": 0,
+                                       "coverage": 0, "hit_type": 0}},
     }
     cells = mw.format_ticket_ledger_row(row)
-    assert len(cells) == 13, cells
+    assert len(cells) == 14, cells
     assert cells[2] == "123注/115期"
     assert cells[3] == "6.5% (8/123)"
     assert cells[4] == "6.0%"
@@ -269,17 +342,24 @@ def test_row_and_detail_formatting_never_show_fake_zero():
     assert cells[7] == "-¥1076"
     assert cells[8] == "56.3%"
     assert cells[9] == "11.6%"
-    assert cells[10] == "16.7% (2/12)"
-    assert cells[11] == "判不了3"
+    assert cells[10] == "完整 123/123"
+    assert cells[11] == "16.7% (2/12)"
+    assert cells[12] == "判不了3"
+    assert cells[13] == ""
 
     # 成本未知 + 全判不了：成本/净/回报/保本必须显示「—」，不是 ¥0
     bad = {
         "lot": "七星彩", "type": "胆拖", "baseline": None,
         "all": {"n": 0, "na": 86, "wins": 0, "rate": None, "cost": 0.0,
                 "prize": 0.0, "net": None, "roi": None, "breakeven": None,
-                "cost_known_n": 0, "cost_unknown": 0, "periods": 41},
-        "recent10": {"n": 0, "na": 0, "periods": 0},
-        "recent50": {"n": 0, "na": 0, "periods": 0},
+                "cost_known_n": 0, "cost_unknown": 0, "periods": 41,
+                "field_total": 0, "field_complete_n": 0,
+                "field_missing": {"confidence": 0, "crowd_risk": 0,
+                                  "coverage": 0, "hit_type": 0}},
+        "recent10": {"n": 0, "na": 0, "periods": 0, "field_total": 0,
+                     "field_complete_n": 0, "field_missing": {}},
+        "recent50": {"n": 0, "na": 0, "periods": 0, "field_total": 0,
+                     "field_complete_n": 0, "field_missing": {}},
     }
     cells = mw.format_ticket_ledger_row(bad)
     assert cells[3] == "判不了86"
@@ -289,12 +369,15 @@ def test_row_and_detail_formatting_never_show_fake_zero():
     assert cells[7] == "—"
     assert cells[8] == "—"
     assert cells[9] == "—"
-    assert cells[10] == "无样本"
-    assert cells[12] == "判不了86"
+    assert cells[10] == "—"
+    assert cells[11] == "无样本"
+    assert cells[12] == "无样本"
+    assert cells[13] == "判不了86"
 
     detail = mw.format_ticket_ledger_detail(bad)
     assert "已选：七星彩 · 胆拖" in detail
     assert "判不了 86 注不计入中奖率分母" in detail
+    assert "数据完整度：无样本" in detail
     assert "小样本提醒" in detail
     assert "保本线=平均每票成本÷平均中奖奖金" in detail
     idle = mw.format_ticket_ledger_detail(None)
@@ -316,7 +399,7 @@ def test_gui_tab_wired_and_methods_exist():
     assert "tree.bind('<<TreeviewSelect>>', self._on_ledger_select)" in src
 
 
-def test_real_panel_builds_13_columns_and_renders_rows():
+def test_real_panel_builds_14_columns_and_renders_rows():
     import tkinter as tk
     from gui import main_window as mw
 
@@ -329,11 +412,11 @@ def test_real_panel_builds_13_columns_and_renders_rows():
                           cost=20.0, prize_amount=173)]
         mw.App._build_ticket_ledger_panel(app, frame)
         tree = app._ledger_tree
-        assert len(tree["columns"]) == 13
+        assert len(tree["columns"]) == 14
         iids = tree.get_children()
         assert len(iids) == 1
         vals = tree.item(iids[0], "values")
-        assert len(vals) == 13, vals
+        assert len(vals) == 14, vals
         assert vals[0] == "福彩3D" and vals[2] == "1注/1期"
         body = app._ledger_detail.get("1.0", "end")
         assert "共 1 行" in body and "口径：" in body

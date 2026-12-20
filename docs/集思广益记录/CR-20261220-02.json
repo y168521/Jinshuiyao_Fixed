@@ -1,0 +1,267 @@
+{
+  "id": "CR-20261220-02",
+  "topic": "票型账本新增数据完整度列：如何统计可判/判不了/成本未知/关键字段缺口（confidence/crowd_risk/coverage/hit_type），避免把缺失字段当0或误判数据可用性；需覆盖旧记录缺字段、NA、成本未知与GUI展示",
+  "kind": "code",
+  "schema": 4,
+  "context_files": [
+    "engines/prediction_service.py",
+    "gui/main_window.py",
+    "tests/unit/test_z_ticket_type_ledger.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-20T13:03:12",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-20T13:03:12",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-20T13:04:13",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-20T13:05:13",
+      "opinion": "{}",
+      "error": null,
+      "chars": 2
+    },
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-20T13:05:14",
+      "opinion": "{\"/engines/prediction_service.py\": [\n    \"在 `estimate_ticket_cost` 函数中，最后一行 `return estimate_ticket_cos` 应该是 `return estimate_ticket_cost`，否则会导致返回 `None`。判断依据是代码行 `return estimate_ticket_cos`，建议改为 `return estimate_ticket_cost`。\"\n], \n\"/gui/main_window.py\": [\n    \"在 `allocate_pred_column_widths` 函数中，`PRED_COL_CONTENT` 字典定义了每列的最小内容宽度，但没有检查 `nums` 列是否超过 `780px` 的硬上限。建议增加检查逻辑，确保 `nums` 列不超过 `780px`。具体可以在 `allocate_pred_column_widths` 函数的 `if widths[\"]",
+      "error": null,
+      "chars": 450
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "tencent/Hunyuan-MT-7B",
+      "provider": "siliconflow",
+      "at": "2026-12-20T13:05:38",
+      "opinion": "{\n    \"判断1\": \"函数 `get_probabilitybaseline` 在处理输入 `lot` 时，没有检查输入是否有效。如果输入的 `lot` 不是一个有效的彩票类型，函数可能会返回错误的结果。\",\n    \"依据事实或检查点\": \"函数没有使用任何条件来验证输入的 `lot` 是否是一个有效的彩票类型。如果输入的 `lot` 不是一个有效的彩票类型，它可能会返回错误的结果，导致程序行为不可预测。\",\n    \"建议改\": \"在函数 `get_probabilitybaseline` 中添加一个条件来验证输入的 `lot` 是否是一个有效的彩票类型。例如，可以使用 `lot in LOTTERY_RULES` 来检查输入的 `lot` 是否在 `LOTTERY_RULES` 的定义范围内。\"\n}",
+      "error": null,
+      "chars": 360
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-20T13:05:47",
+      "opinion": "{  \n  \"判断\": \"代码中存在统计缺失字段时误判为0或成本未知的问题\",  \n  \"依据\": \"在 engines/prediction_service.py 中，_ledger_cost 函数中 return estimate_ticket_cos（明显拼写错误）未正确处理成本缺失情况，导致成本未知的记录可能被误判为0。\",  \n  \"建议\": \"修正拼写错误为 estimate_ticket_cost，并确保在 cost 缺失时调用该函数，返回 None 表示成本未知，避免误判。\"  \n}",
+      "error": null,
+      "chars": 252
+    }
+  ],
+  "screening": {
+    "2": {
+      "result": "剔除",
+      "reason": "仅2字空对象，无具体判断与依据，属空话凑数",
+      "metrics": {
+        "chars": 2,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.0,
+        "sim_with": null,
+        "topic_overlap": 0.0,
+        "has_anchor": false,
+        "flags": [
+          "字数不足（2<40）",
+          "空话套话/无具体依据（无数字、无代码标识、无文件引用）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "未见议题词",
+        "具体性": "空话套话",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T13:09:00"
+    },
+    "3": {
+      "result": "通过",
+      "reason": "450字，引用真实文件与具体函数，可逐条核实",
+      "metrics": {
+        "chars": 450,
+        "refs": [
+          "engines/prediction_service.py",
+          "gui/main_window.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.215,
+        "sim_with": 5,
+        "topic_overlap": 0.095,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T13:09:00"
+    },
+    "4": {
+      "result": "通过",
+      "reason": "360字，点名函数并给出依据与改法，可核实",
+      "metrics": {
+        "chars": 360,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.084,
+        "sim_with": 3,
+        "topic_overlap": 0.063,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T13:09:00"
+    },
+    "5": {
+      "result": "通过",
+      "reason": "252字，点名文件与具体风险，可核实",
+      "metrics": {
+        "chars": 252,
+        "refs": [
+          "engines/prediction_service.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.215,
+        "sim_with": 3,
+        "topic_overlap": 0.179,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T13:09:01"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 3,
+      "verdict": "证伪",
+      "evidence": "engines/prediction_service.py:187#return estimate_ticket_cost(rec); engines/prediction_service.py:108#return None; gui/main_window.py:143#NUMS_CAP = 780",
+      "verify": "逐行核对 estimate_ticket_cost 函数体与 allocate_pred_column_widths 的号码列封顶逻辑",
+      "result": "函数末尾是 return None，账本调用处是 estimate_ticket_cost，不存在 estimate_ticket_cos 拼写；allocate_pred_column_widths 已有 NUMS_CAP=780 并做超限回拨，故两条具体判断均不成立",
+      "note": "属模型臆测，不采纳",
+      "at": "2026-12-20T13:09:08"
+    },
+    {
+      "idx": 4,
+      "verdict": "证伪",
+      "evidence": "engines/prediction_service.py:152#def ticket_random_baseline(lot, typ):; engines/prediction_service.py:174#return None",
+      "verify": "全仓检索 get_probabilitybaseline 并核对 ticket_random_baseline 的未知彩种分支",
+      "result": "仓库无 get_probabilitybaseline；实际函数 ticket_random_baseline 对未登记彩种/票型返回 None，界面显示「—」，不会伪造基线",
+      "note": "函数名与行为均不符，不采纳",
+      "at": "2026-12-20T13:09:08"
+    },
+    {
+      "idx": 5,
+      "verdict": "部分采纳",
+      "evidence": "engines/prediction_service.py:277#c = _ledger_cost(rec); engines/prediction_service.py:278#if c is None:; engines/prediction_service.py:224#def _ledger_field_blank(val):; engines/prediction_service.py:252#field_missing = {name: 0 for name, _label in _LEDGER_COMPLETENESS_FIELDS}",
+      "verify": "核对成本未知分支，并新增字段空值判定与坏样本测试（0 算有效、空串/空容器/None 算缺、NA 不进分母）",
+      "result": "成本未知原本就返回 None 不按 0；采纳其「缺失字段不能当0」的原则，新增数据完整度统计与定向测试；证伪其 estimate_ticket_cos 拼写错误的具体依据",
+      "note": "原则采纳、具体证据证伪",
+      "at": "2026-12-20T13:09:08"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "空列表/None/非dict返回空账本；None/空串/空容器算字段缺，0/False算有效值；18项定向测试覆盖",
+      "at": "2026-12-20T13:09:33"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "字段读取与成本估算异常只计缺或成本未知，不崩溃；GUI渲染失败在明细区写明原因并留日志",
+      "at": "2026-12-20T13:09:33"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "纯只读统计不写盘、不改输入、按彩种×票型聚合；同一输入结果幂等，无并发写副作用",
+      "at": "2026-12-20T13:09:33"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "旧记录无field_total显示「—」；缺关键字段只计缺，不按0伪造；缺cost走票面估算，算不出标未知",
+      "at": "2026-12-20T13:09:33"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "判不了/成本未知/字段缺口分别在备注、列与明细中显示；GUI渲染失败走日志和明细区错误提示",
+      "at": "2026-12-20T13:09:33"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "测试覆盖NA不进字段分母、0算有效、空串/空容器/None计缺、旧行无统计、无样本、14列GUI实建",
+      "at": "2026-12-20T13:09:33"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "实测5580条已复盘，可判5250条中四项全有仅888条(16.9%)，crowd_risk缺83.1%、confidence/coverage/hit_type各缺约20%，确有展示必要",
+      "at": "2026-12-20T13:09:33"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "纯函数单测18项通过；实盘38行账本与GUI实建14列、选中明细均显示数据完整度",
+      "at": "2026-12-20T13:09:33"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "build_ticket_type_ledger → format_ticket_ledger_row/detail → 票型账本页签；未新增外部接口或写盘路径",
+      "at": "2026-12-20T13:09:33"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "字段清单统一为_LEDGER_COMPLETENESS_FIELDS常量；测试锁口径与14列；地图重新生成",
+      "at": "2026-12-20T13:09:33"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "临时脚本已删除；本轮只改只读统计展示，不改出号算法、成本口径、判奖规则或实盘数据",
+      "at": "2026-12-20T13:09:33"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "重启GUI后可在票型账本查看新列；后续观察新记录关键字段补齐是否让完整度上升，无需额外定时任务",
+      "at": "2026-12-20T13:09:34"
+    }
+  },
+  "js": "JS-20261220-02",
+  "asked_at": "2026-12-20T13:05:56",
+  "closed_at": "2026-12-20T13:09:34"
+}

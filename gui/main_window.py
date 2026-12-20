@@ -749,7 +749,7 @@ from engines.evolve import Evolve
 from controllers.scheme_manager import SchemeManager
 from engines.prediction_service import (
     PredictionService, scheme_recent_stats, build_today_report, estimate_ticket_cost,
-    build_ticket_type_ledger,
+    build_ticket_type_ledger, _LEDGER_COMPLETENESS_FIELDS,
 )
 from engines.format_gen import FormatGen
 from utils.safe_json import safe_load_json, safe_write_json
@@ -1059,7 +1059,8 @@ def build_playtype_stats_text(reviewed):
 _LEDGER_IDLE_TEXT = (
     "口径：只统计已复盘记录；中奖/判不了按官方 prize_status（缺字段才退回旧字段）；"
     "not_applicable 与 win/lose 分开、不进分母；成本优先用记录 cost，缺失按票面算，"
-    "算不出标「成本未知」不编 0。\n"
+    "算不出标「成本未知」不编 0；数据完整度只看置信度/避撞风险/覆盖度/命中类型四项，"
+    "空值算缺、0 不算缺。\n"
     "说明：随机基线是公平随机模型下的理论/历史水平，不代表本系统预测力；"
     "彩票是负期望，中奖率不等于赚钱；点选一行看全历史/近10期/近50期明细。"
 )
@@ -1104,6 +1105,41 @@ def _ledger_rate_cell(st, empty="无样本"):
                            int(st.get("wins") or 0), n)
 
 
+def _ledger_completeness_cell(st):
+    """数据完整度单元格：四项关键字段全有的记录数/可判记录数。
+
+    旧行/无样本没有 field_total 时显示「—」，不拿 0 冒充「完整」。
+    """
+    st = st or {}
+    if "field_total" not in st:
+        return "—"
+    total = int(st.get("field_total") or 0)
+    if total <= 0:
+        return "—"
+    return "完整 %d/%d" % (int(st.get("field_complete_n") or 0), total)
+
+
+def _ledger_completeness_line(st):
+    """明细区一行：逐字段缺口数量 + 四项全有记录数。"""
+    st = st or {}
+    if "field_total" not in st:
+        return "数据完整度：—（旧记录无统计）"
+    total = int(st.get("field_total") or 0)
+    if total <= 0:
+        return "数据完整度：无样本（判不了记录不计入）"
+    complete = int(st.get("field_complete_n") or 0)
+    missing = st.get("field_missing") or {}
+    gaps = []
+    for name, label in _LEDGER_COMPLETENESS_FIELDS:
+        cnt = int(missing.get(name) or 0)
+        if cnt:
+            gaps.append("%s缺%d/%d" % (label, cnt, total))
+    if gaps:
+        return "数据完整度：四项全有 %d/%d；%s" % (
+            complete, total, "、".join(gaps))
+    return "数据完整度：四项全有 %d/%d（无缺口）" % (complete, total)
+
+
 def format_ticket_ledger_row(row):
     """票型账本一行 → Treeview values（顺序与列定义一致）。"""
     a = row.get("all") or {}
@@ -1127,6 +1163,7 @@ def format_ticket_ledger_row(row):
         _ledger_money(a.get("net"), signed=True),
         _ledger_pct(a.get("roi")),
         _ledger_pct(a.get("breakeven")),
+        _ledger_completeness_cell(a),
         _ledger_rate_cell(row.get("recent10")),
         _ledger_rate_cell(row.get("recent50")),
         "；".join(notes),
@@ -1168,19 +1205,26 @@ def format_ticket_ledger_detail(row):
             row.get("lot") or "—", row.get("type") or "—",
             _ledger_pct(row.get("baseline"))),
         _ledger_window_line("全历史", a),
+        _ledger_completeness_line(a),
         _ledger_window_line("近10期", row.get("recent10") or {}),
+        _ledger_completeness_line(row.get("recent10") or {}),
         _ledger_window_line("近50期", row.get("recent50") or {}),
+        _ledger_completeness_line(row.get("recent50") or {}),
     ]
     na = int(a.get("na") or 0)
     cunk = int(a.get("cost_unknown") or 0)
     n = int(a.get("n") or 0)
-    if na or cunk:
+    complete = int(a.get("field_complete_n") or 0)
+    if na or cunk or (n and complete < n):
         tips = []
         if na:
             tips.append("判不了 %d 注不计入中奖率分母" % na)
         if cunk:
             tips.append("成本未知 %d 注未计入成本/净收益/回报率/保本线（净收益可能偏高）"
                         % cunk)
+        if n and complete < n:
+            tips.append("关键字段未全的 %d 注只影响置信度/避撞/覆盖/命中类型分析，"
+                        "不影响中奖率与成本口径" % (n - complete))
         lines.append("注意：" + "；".join(tips))
     if n < 30:
         lines.append("小样本提醒：该票型可判 %d 注，波动大，不能据此说「最近变准」。" % n)
@@ -3608,7 +3652,7 @@ class App:
         head.pack(fill=tk.X, padx=10, pady=(6, 2))
         tk.Label(head, text="票型账本", font=(T.FONT_FAMILY, 10, 'bold'),
                  fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
-        tk.Label(head, text="仅已复盘 · 官方中奖/判不了口径 · 成本未知不编0 · 点选一行看窗口明细",
+        tk.Label(head, text="仅已复盘 · 官方中奖/判不了口径 · 成本未知不编0 · 数据完整度看字段缺口",
                  bg=T.BG_CARD, fg=T.TEXT_MUTED,
                  font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=10)
         tk.Button(head, text="刷新", font=(T.FONT_FAMILY, 9),
@@ -3633,7 +3677,8 @@ class App:
         box = tk.Frame(parent, bg=T.BG_CARD)
         box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
         cols = ("lot", "type", "sample", "rate", "baseline", "cost", "prize",
-                "net", "roi", "breakeven", "recent10", "recent50", "note")
+                "net", "roi", "breakeven", "complete", "recent10", "recent50",
+                "note")
         tree = ttk.Treeview(box, columns=cols, show='headings', height=6)
         for cid, title, w, stretch, anchor in (
                 ("lot", "彩种", 68, False, tk.CENTER),
@@ -3646,6 +3691,7 @@ class App:
                 ("net", "净收益", 84, False, tk.E),
                 ("roi", "回报率", 72, False, tk.E),
                 ("breakeven", "保本线", 72, False, tk.E),
+                ("complete", "数据完整度", 92, False, tk.CENTER),
                 ("recent10", "近10期", 116, False, tk.CENTER),
                 ("recent50", "近50期", 116, False, tk.CENTER),
                 ("note", "备注", 140, True, tk.W)):
