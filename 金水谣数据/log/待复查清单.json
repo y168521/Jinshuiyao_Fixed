@@ -61,10 +61,10 @@
       "due": "2026-12-19 21:10",
       "how": "查 金水谣数据/log/auto_today_20261219.json status=done 与 auto_today.log；核对 predictions.json 中 2026-12-19 记录有新增",
       "js": "JS-20261219-01",
-      "status": "pending",
+      "status": "done",
       "created": "2026-12-19 08:11",
-      "result": "",
-      "checked_at": ""
+      "result": "2026-12-19 19:30:15 服务端auto_today真实触发：auto_today_20261219.json status=skipped reason=今日预测已齐全无需自动补点，auto_today.log 有对应检查记录；predictions.json 当日已有30条记录（大乐透/福彩3D/排列三/快乐8等，均已reviewed），无缺失故跳过属正确行为，调度器任务已生效",
+      "checked_at": "2026-12-20 09:20"
     }
   ]
 }
