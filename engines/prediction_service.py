@@ -18,6 +18,7 @@ from config import LOTTERY_RULES, EXCLUDED_LOTS
 from models.lottery_data import Data, suggest_fresh_threshold
 from utils.number_utils import parse_reds, fmt_period, sanitize_prediction
 from utils.ticket_validator import is_valid_period
+from utils.list_query import is_prize_not_applicable
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,231 @@ def estimate_ticket_cost(rec):
         # 但要留下可追的日志（代码体检会把裸 pass 判为静默吞异常）。
         logger.debug("成本估算失败(lot=%s,type=%s): %s", rec.get("lot"), t, e)
     return None
+
+
+# ==================== 票型投入产出表（JS-20261220-01） ====================
+# 只做统计展示，不改出号算法、不改成本口径。口径全部来自单一真源：
+#   · 成本：记录 cost 优先，缺失才用 estimate_ticket_cost（底层 utils/ticket_cost.py）
+#   · 中奖/判不了：官方 prize_status 权威（缺字段才退回 judge_status；判不了走
+#     utils.list_query.is_prize_not_applicable 同一优先级）
+#   · 仅统计 reviewed=True 的已复盘记录；not_applicable 不进分母，单独计数
+#   · 成本算不出计 cost_unknown，不按 0 元混算
+
+_TICKET_TYPE_ALIASES = {
+    "直选推荐": "直选",
+    "豹子": "直选",
+}
+
+_LOT_DISPLAY_ORDER = ("双色球", "大乐透", "福彩3D", "排列三",
+                      "七乐彩", "七星彩", "快乐8")
+
+# 3D/排列三单票理论随机中奖率（公平随机模型，不是预测力）：
+#   直选 1/1000、组三 3/1000、组六单注 6/1000、
+#   组六复式5码 C(5,3)*6/1000=6%、6码 C(6,3)*6/1000=12%。
+# 其余票型（含复式混合码数、胆拖等）不在此表，统一返回 None 显示「—」，
+# 宁可不显示也不编一个对不上的基线。
+_TICKET_BASELINES = {}
+for _lot in ("福彩3D", "排列三"):
+    _TICKET_BASELINES.update({
+        (_lot, "直选"): 0.001,
+        (_lot, "组三"): 0.003,
+        (_lot, "组六"): 0.006,
+        (_lot, "单注"): 0.006,
+        (_lot, "组六复式(5码)"): 0.06,
+        (_lot, "组六复式(6码)"): 0.12,
+    })
+
+
+def normalize_ticket_type(typ):
+    """票型归一：直选推荐/豹子并入直选，其余保留原名（空值给占位）。"""
+    t = str(typ or "").strip()
+    if not t:
+        return "未知票型"
+    return _TICKET_TYPE_ALIASES.get(t, t)
+
+
+def ticket_random_baseline(lot, typ):
+    """按（彩种, 归一票型）返回单票理论随机中奖率（0~1）；无登记返回 None。
+
+    · 3D/排列三各玩法：见 _TICKET_BASELINES
+    · 双色球/大乐透单注：复用 engines.lottery_probability.ProbabilityEngine
+      的 win_any_prize_prob()（读取 config/lottery_prize_rules.json 单一真源）
+    · 其余票型无现成理论口径 → None（界面显示「—」，不编数）
+    """
+    lot_s = str(lot or "").strip()
+    typ_s = normalize_ticket_type(typ)
+    if (lot_s, typ_s) in _TICKET_BASELINES:
+        return _TICKET_BASELINES[(lot_s, typ_s)]
+    if lot_s in ("双色球", "大乐透") and typ_s == "单注":
+        try:
+            from engines.lottery_probability import ProbabilityEngine
+            res = ProbabilityEngine(lot_s).win_any_prize_prob()
+            if res.get("ok"):
+                total = float(res.get("total") or 0.0)
+                if 0.0 < total < 1.0:
+                    return total
+        except Exception as e:
+            logger.debug("[票型账本] 理论基线读取失败(lot=%s): %s", lot_s, e)
+    return None
+
+
+def _ledger_cost(rec):
+    """单条记录成本：记录 cost 优先，缺失/非法才走 estimate_ticket_cost；算不出 None。"""
+    raw = rec.get("cost")
+    if raw is not None and not isinstance(raw, bool):
+        try:
+            val = float(raw)
+            if math.isfinite(val) and val >= 0:
+                return val
+        except (TypeError, ValueError):
+            logger.debug("[票型账本] cost 字段非数字，改走成本估算: %r", raw)
+    return estimate_ticket_cost(rec)
+
+
+def _ledger_is_win(rec):
+    """官方中奖口径：prize_status 有值以它为准，缺字段才退回旧 judge_status/奖级。"""
+    ps = str(rec.get("prize_status") or "").strip().lower()
+    if ps:
+        return ps == "win"
+    if str(rec.get("prize_tier") or "").strip():
+        return True
+    return str(rec.get("judge_status") or "").strip().lower() == "win"
+
+
+def _period_text(rec):
+    per = rec.get("period")
+    if per is None:
+        return ""
+    return str(per).strip()
+
+
+def _period_sort_key(per):
+    s = str(per).strip()
+    try:
+        return (0, int(s), s)
+    except (TypeError, ValueError):
+        return (1, 0, s)
+
+
+def _summarize_ledger_records(records):
+    """汇总一组已复盘记录。返回中奖率/成本/奖金/净收益/回报率/保本线等。"""
+    n = na = wins = cost_unknown = 0
+    cost_known_n = 0
+    cost = 0.0
+    prize = 0.0
+    periods = set()
+    for rec in records or []:
+        per = _period_text(rec)
+        if per:
+            periods.add(per)
+        if is_prize_not_applicable(rec):
+            na += 1
+            continue
+        n += 1
+        if _ledger_is_win(rec):
+            wins += 1
+            try:
+                amt = float(rec.get("prize_amount") or 0)
+                if math.isfinite(amt) and amt > 0:
+                    prize += amt
+            except (TypeError, ValueError):
+                logger.debug("[票型账本] 中奖记录奖金非数字，按0计: %r",
+                             rec.get("prize_amount"))
+        c = _ledger_cost(rec)
+        if c is None:
+            cost_unknown += 1
+        else:
+            cost += c
+            cost_known_n += 1
+
+    rate = (wins / n) if n else None
+    # 回报率=奖金÷可核成本；无成本或成本全未知 → None（不除零、不拿奖金当利润）
+    roi = (prize / cost) if (cost > 0 and cost_known_n) else None
+    net = round(prize - cost, 2) if cost_known_n else None
+    avg_cost = (cost / cost_known_n) if cost_known_n else None
+    avg_prize = (prize / wins) if wins else None
+    # 保本线：按本样本平均中奖奖金估算，需要中奖率达到多少才回本
+    breakeven = (avg_cost / avg_prize
+                 if (avg_cost is not None and avg_cost > 0
+                     and avg_prize is not None and avg_prize > 0)
+                 else None)
+    return {
+        "n": n,
+        "na": na,
+        "wins": wins,
+        "rate": rate,
+        "baseline": None,  # 由 build_ticket_type_ledger 按（彩种, 票型）填充
+        "cost": round(cost, 2),
+        "prize": round(prize, 2),
+        "net": net,
+        "roi": roi,
+        "breakeven": breakeven,
+        "avg_cost": round(avg_cost, 2) if avg_cost is not None else None,
+        "avg_prize": round(avg_prize, 2) if avg_prize is not None else None,
+        "cost_known_n": cost_known_n,
+        "cost_unknown": cost_unknown,
+        "periods": len(periods),
+    }
+
+
+def build_ticket_type_ledger(preds):
+    """票型投入产出表（纯计算、只读、不写盘）。
+
+    输入 predictions 全量列表；只取 reviewed=True 的已复盘记录，按
+    （彩种, 归一票型）聚合。每条返回：
+        lot / type / baseline / all / recent10 / recent50
+    其中 all/recent10/recent50 结构见 _summarize_ledger_records；
+    recent10/50 按「该彩种最近 N 个不同期号」筛记录后再汇总（按期窗口，
+    不是按该票型最后 N 条记录，避免样本偏差）。
+
+    诚实约束：中奖率≠盈利，净/回报率只算成本可核部分；成本未知与 not_applicable
+    分别计数、不编 0、不混入中奖率分母；小样本只做描述，不能证明「变准」。
+    """
+    reviewed = [p for p in (preds or [])
+                if isinstance(p, dict) and p.get("reviewed")]
+    if not reviewed:
+        return []
+
+    lot_periods = {}
+    buckets = {}
+    for rec in reviewed:
+        lot = str(rec.get("lot") or "").strip() or "未知彩种"
+        typ = normalize_ticket_type(rec.get("type"))
+        per = _period_text(rec)
+        if per:
+            lot_periods.setdefault(lot, set()).add(per)
+        buckets.setdefault((lot, typ), []).append(rec)
+
+    recent_sets = {}
+    for lot, per_set in lot_periods.items():
+        ordered = sorted(per_set, key=_period_sort_key)
+        recent_sets[lot] = {
+            10: set(ordered[-10:]),
+            50: set(ordered[-50:]),
+        }
+
+    out = []
+    for (lot, typ), records in buckets.items():
+        baseline = ticket_random_baseline(lot, typ)
+        row = {
+            "lot": lot,
+            "type": typ,
+            "baseline": baseline,
+            "all": _summarize_ledger_records(records),
+        }
+        row["all"]["baseline"] = baseline
+        for window in (10, 50):
+            allow = (recent_sets.get(lot) or {}).get(window) or set()
+            sub = [r for r in records if _period_text(r) in allow]
+            st = _summarize_ledger_records(sub)
+            st["baseline"] = baseline
+            row["recent%d" % window] = st
+        out.append(row)
+
+    order = {lot: i for i, lot in enumerate(_LOT_DISPLAY_ORDER)}
+    out.sort(key=lambda r: (order.get(r["lot"], len(order)), r["lot"],
+                            -r["all"]["n"], r["type"]))
+    return out
 
 
 def build_today_report(preds, today=None):

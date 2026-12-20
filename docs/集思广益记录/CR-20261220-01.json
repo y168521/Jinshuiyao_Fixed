@@ -1,0 +1,223 @@
+{
+  "id": "CR-20261220-01",
+  "topic": "票型投入产出表设计评审（JS-20261220-01，kind=code）：需求是按彩种×票型统计成本/奖金/净收益/回报率/保本线/随机基线/近10期/近50期/全历史/样本量，不改出号算法与成本。拟在 engines/prediction_service.py 新增纯函数 build_ticket_type_ledger(preds)：只取 reviewed=true；按(lot, 规范化票型)分组（直选推荐/豹子并入直选，组六复式5码/6码保留，单注/合并单注/补位单注保留，复式/胆拖保留）；权威口径用 prize_status（缺字段才退回旧字段），not_applicable 不进分母、单独计数；成本优先取记录 cost，缺失则走 estimate_ticket_cost（单一真源 utils/ticket_cost.py 按票面注数算），算不出计 cost_unknown，不按0元处理；奖金取 prize_amount，中奖=官方 win；中奖率=wins/可判票数；回报率=奖金/可核成本；净收益=奖金-成本；保本线=平均每票成本/平均每次中奖奖金（无中奖显示—，注明按本样本平均奖金）；近10/50期按该彩种最近N个期号聚合，按期不是按条；随机基线：3D/排列三直选0.1%、组三0.3%、组六单注0.6%、组六复式5码6%、6码12%，双色球/大乐透单注用 ProbabilityEngine.win_any_prize_prob()，其余显示—。GUI 在底部 Notebook 新增「票型账本」页签，用 Treeview 展示行（彩种/票型/样本/中奖率/成本/奖金/净/回报率/保本线/基线/近10期/近50期），双击或底部说明口径，刷新按钮；只读不写盘。请挑刺：数据口径/口径混淆、历史数据成本未知7码七星彩、NA与成本、随机基线与复式口径、保本线含义、UI误导与小样本、测试坏样本缺口；给出具体可落地修改建议（100-300字内）。",
+  "kind": "code",
+  "schema": 4,
+  "context_files": [
+    "utils/ticket_cost.py",
+    "engines/prediction_service.py",
+    "config/expected_hits.py"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-20T08:42:01",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-20T08:42:03",
+      "opinion": "{\"判断\": \"代码存在数据口径混淆、保本线定义模糊、随机基线计算错误、UI误导风险、小样本问题及成本计算缺失\"}",
+      "error": null,
+      "chars": 57
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-20T08:42:26",
+      "opinion": "（1）判断依据：\n1. build_ticket_type_ledger未过滤reviewed字段（依据需求\"只取reviewed=true\"）\n2. estimate_ticket_cost在七星彩复式时硬编码20.0/40.0（依据utils/ticket_cost.py第318-331行）\n3. 随机基线引用错误（依据config/expected_hits.py中福彩3D直选0.9而非需求0.1%）\n4. 保本线计算未处理cost_unknown（依据需求\"保本线=平均每票成本/平均每次中奖奖金\"）\n\n（2）具体问题：\n① build_ticket_type_ledger函数缺失reviewed过滤（行号未标注因代码未提供）\n② estimate_ticket_cost在七星彩复式时返回固定值20.0/40.0（utils/ticket_cost.py第318-331行）\n③ ProbabilityEngine win_any_prize_prob()未与需求中的随机基线对照（engines/prediction_service.py第285行）\n④ cost_unknown样本未参与保本线计算（engines/prediction_service.py第364-367行）\n\n（3）修改建议：\n① 新增\"if not p.get('reviewed'): continue\"过滤逻辑（需定位build_ticket_type_ledger函数）\n② 修正七星彩复式成本计算（utils/ticket_cost.py第318-331行需改用组合数计算）\n③ 在get_probability_baseline中增加随机基线对照（engines/prediction_service.py第285行）\n④ 保本线计算需排除cost_unknown（engines/prediction_service.py第364行后添加条件判断）\n\n（4）关键证据：\n- 需求明确\"只取reviewed=true\"（议题第1段）\n- utils/ticket_cost.py第318-331行硬编码七星彩复式成本（与需求\"随机基线\"冲突）\n- config/expected_hits.py中福彩3D直选基线0.9（与需求0.1%矛盾）\n- build_today_report第364-367行未处理cost_unknown（导致保本线计算偏差）\n\n（5）测试用例：\n1. 七星彩复式5码测试成本是否为C(5,3)*C(2,2)*2=20元（需修正utils/ticket_cost.py）\n2. 保本线计算需跳过cost_unknown样本（engines/prediction_service.py第367行后添加）\n3. 随机基线显示需与ProbabilityEngine返回值一致（engines/prediction_service.py第285行）\n\n（6）风险提示：\n① 硬编码成本可能导致财务统计错误（如七星彩7+3复式实际成本应为126元）\n② 保本线计算忽略未知成本会导致误导性财务分析\n③ 基线概率配置错误可能引发合规风险（如福彩3D直选基线应为0.1%）\n\n建议优先修复七星彩成本计算硬编码问题（utils/ticket_cost.py第318-331行），并补充reviewed过滤逻辑（build_ticket_type_ledger函数）。保本线计算需在cost_known>{}",
+      "error": null,
+      "chars": 1460
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-20T08:43:31",
+      "opinion": "{\n    \"判断\": [\n        {\n            \"问题\": \"数据口径混淆：随机基线与复式口径\",\n            \"依据\": \"七星彩的随机基线计算与复式票型的成本计算逻辑不一致，七星彩随机基线为0.1%，而复式票型的随机基线为5%或12%，存在口径混淆。\",\n            \"建议\": \"统一随机基线的计算口径，建议七星彩的随机基线也采用5%或12%的计算方式，以保持一致性。\"\n        },\n        {\n            \"问题\": \"保本线含义不明确\",\n            \"依据\": \"保本线的计算公式为平均每票成本/平均每次中奖奖金，但未明确说明平均是按样本还是全部历史数据计算，可能导致理解上的偏差。\",\n            \"建议\": \"明确保本线的计算是按样本还是全部历史数据计算，并在文档中详细说明。\"\n        },\n        {\n            \"问题\": \"UI误导与小样本\",\n            \"依据\": \"GUI在展示数据时未明确说明数据的统计范围（如样本量），可能导致用户对数据的理解产生误导。\",\n            \"建议\": \"在GUI中增加数据统计范围的说明，如样本量是按最近10期、50期还是全部历史数据统计。\"\n        },\n        {\n            \"问题\": \"测试坏样本缺口\",\n            \"依据\": \"代码中未看到对坏样本（如成本计算失败、数据缺失等）的处理逻辑，可能导致测试时出现缺口。\",\n            \"建议\": \"增加对坏样本的处理逻辑，如成本计算失败时应有默认值或标记，数据缺失时应有相应的提示或处理机制。\"\n        }\n    ]\n}",
+      "error": null,
+      "chars": 781
+    }
+  ],
+  "screening": {
+    "0": {
+      "result": "通过",
+      "reason": "意见虽简短但列出数据口径/保本线/基线/UI误导/小样本/成本六项具体风险，与票型账本设计直接相关且自动复核无假引用",
+      "metrics": {
+        "chars": 57,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.087,
+        "sim_with": 2,
+        "topic_overlap": 0.035,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T08:52:38"
+    },
+    "1": {
+      "result": "剔除",
+      "reason": "自动复核判引用不存在的文件：意见中依据utils/ticket_cost.py等写法被识别为不存在路径；且其称ticket_cost.py第318-331行硬编码20/40与实测文件仅130行不符，但其中reviewed过滤、成本未知与基线对照提醒已吸收",
+      "metrics": {
+        "chars": 1460,
+        "refs": [
+          "utils/ticket_cost.py",
+          "engines/prediction_service.py:285",
+          "engines/prediction_service.py",
+          "utils/ticket_cost.py",
+          "engines/prediction_service.py:285",
+          "engines/prediction_service.py:364",
+          "utils/ticket_cost.py",
+          "config/expected_hits.py",
+          "engines/prediction_service.py:367",
+          "engines/prediction_service.py:285",
+          "utils/ticket_cost.py"
+        ],
+        "missing_refs": [
+          "依据utils/ticket_cost.py",
+          "依据config/expected_hits.py",
+          "需修正utils/ticket_cost.py"
+        ],
+        "bad_lines": [
+          "engines/prediction_service.py:285（越界或空行）",
+          "engines/prediction_service.py:285（越界或空行）",
+          "engines/prediction_service.py:285（越界或空行）"
+        ],
+        "max_sim": 0.075,
+        "sim_with": 2,
+        "topic_overlap": 0.292,
+        "has_anchor": true,
+        "flags": [
+          "引用不存在的文件：依据utils/ticket_cost.py、依据config/expected_hits.py、需修正utils/ticket_cost.py",
+          "引用的行号无效：engines/prediction_service.py:285（越界或空行）、engines/prediction_service.py:285（越界或空行）、engines/prediction_service.py:285（越界或空行）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（依据utils/ticket_cost.py、依据config/expected_hits.py）",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T08:52:38"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "意见具体给出四类问题（随机基线口径、保本线含义、UI统计范围与小样本、坏样本测试），与议题对应且自动复核无假引用",
+      "metrics": {
+        "chars": 781,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.087,
+        "sim_with": 0,
+        "topic_overlap": 0.131,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-20T08:52:38"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 0,
+      "verdict": "采纳",
+      "evidence": "engines/prediction_service.py:152#def ticket_random_baseline(lot, typ):; engines/prediction_service.py:241#cost_unknown += 1; engines/prediction_service.py:253#breakeven = (avg_cost / avg_prize; gui/main_window.py:1059#_LEDGER_IDLE_TEXT = (; gui/main_window.py:1161#def format_ticket_ledger_detail(row):; tests/unit/test_z_ticket_type_ledger.py:84#def test_na_excluded_from_denominator_and_cost_unknown_not_zero():",
+      "verify": "对照新增纯函数与15项坏样本/GUI测试，逐项核对基线、成本未知、保本线口径、UI样本范围与小样本提示",
+      "result": "六类风险均在实现中落地：随机基线按票型映射无口径则显示—；成本未知/NA分列不编0；保本线写明按本样本平均奖金；GUI列样本/期数与近10/50期且明细含小样本提醒；新增测试覆盖成本未知/NA/缺字段/缺reviewed过滤",
+      "note": "",
+      "at": "2026-12-20T09:02:00"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "engines/prediction_service.py:132#_TICKET_BASELINES = {}; engines/prediction_service.py:152#def ticket_random_baseline(lot, typ):; engines/prediction_service.py:253#breakeven = (avg_cost / avg_prize; gui/main_window.py:1059#_LEDGER_IDLE_TEXT = (; tests/unit/test_z_ticket_type_ledger.py:189#def test_random_baselines_only_where_grounded():; tests/unit/test_z_ticket_type_ledger.py:117#def test_all_cost_unknown_never_fabricates_zero_profit():",
+      "verify": "逐条核对四类意见：保本线口径、UI样本范围、坏样本测试予以采纳；七星彩基线改用5%/12%的建议经核对属把3D/排列三组六复式基线错套到七星彩，实测七星彩单注/复式无理论基线且返回None",
+      "result": "采纳3项：保本线明确按本样本平均奖金、明细区说明全历史/近10/50窗口及小样本、补成本未知/NA/缺字段坏样本测试；证伪1项：七星彩基线不套6%/12%，统一显示—并由测试锁定，避免口径混淆",
+      "note": "",
+      "at": "2026-12-20T09:02:00"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "无样本/None/非dict/缺period缺type均有兜底，测试test_empty_bad_input_and_missing_fields_degrade与全NA行保留",
+      "at": "2026-12-20T09:04:12"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "成本无效/负数退回估算，全未知净收益None不编0，坏nums标cost_unknown，渲染异常在明细区写明原因",
+      "at": "2026-12-20T09:04:12"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "纯函数只读统计不写盘、不修改输入(测试断言前后JSON一致)，与出号/写入链路无共享状态",
+      "at": "2026-12-20T09:04:12"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "缺prize_status回退judge_status；旧票型别名直选推荐/豹子归并直选；缺cost走估算；旧混合码数复式不硬套基线",
+      "at": "2026-12-20T09:04:12"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "渲染失败logger.warning并在明细区显示生成失败原因，不留白；按钮刷新可重试",
+      "at": "2026-12-20T09:04:12"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "新增tests/unit/test_z_ticket_type_ledger.py 15项覆盖NA分母、成本未知、权威状态、基线留空、排序、GUI渲染与报错可见",
+      "at": "2026-12-20T09:04:12"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "以实盘predictions.json 5580条实测产出38行账本，如排列三组六复式5码123注8中/回报56.3%等，非估算",
+      "at": "2026-12-20T09:04:18"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "正向：复式5码账本数字与人工独立统计核对一致；反向：构造未复盘、NA、成本未知、旧state冲突样本确认被正确排除或标未知",
+      "at": "2026-12-20T09:04:18"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "GUI按钮入口与底部页签切换自动渲染，异常写logger.warning且明细区可见",
+      "at": "2026-12-20T09:04:18"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "基线以单测钉死且无口径返回None；官方状态优先级沿用is_prize_not_applicable；后续新增票型需同步基线表与测试",
+      "at": "2026-12-20T09:04:18"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "CR意见已逐条甄别闭环，代码/测试/地图均已更新；无临时脚本残留",
+      "at": "2026-12-20T09:04:18"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "属只读统计页，不改出号与成本；后续复盘写入后页签刷新自动重算，若渲染失败可见提示",
+      "at": "2026-12-20T09:04:18"
+    }
+  },
+  "js": "JS-20261220-01",
+  "asked_at": "2026-12-20T08:43:37",
+  "closed_at": "2026-12-20T09:04:29"
+}

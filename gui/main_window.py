@@ -749,6 +749,7 @@ from engines.evolve import Evolve
 from controllers.scheme_manager import SchemeManager
 from engines.prediction_service import (
     PredictionService, scheme_recent_stats, build_today_report, estimate_ticket_cost,
+    build_ticket_type_ledger,
 )
 from engines.format_gen import FormatGen
 from utils.safe_json import safe_load_json, safe_write_json
@@ -1052,6 +1053,140 @@ def build_playtype_stats_text(reviewed):
         parts.append(f"{label} 真实中奖率 {rate:.1f}% ({hit}/{total})" if rate is not None
                      else f"{label} 暂无数据")
     return "  |  ".join(parts)
+
+
+# ==================== 票型账本展示格式（JS-20261220-01） ====================
+_LEDGER_IDLE_TEXT = (
+    "口径：只统计已复盘记录；中奖/判不了按官方 prize_status（缺字段才退回旧字段）；"
+    "not_applicable 与 win/lose 分开、不进分母；成本优先用记录 cost，缺失按票面算，"
+    "算不出标「成本未知」不编 0。\n"
+    "说明：随机基线是公平随机模型下的理论/历史水平，不代表本系统预测力；"
+    "彩票是负期望，中奖率不等于赚钱；点选一行看全历史/近10期/近50期明细。"
+)
+
+
+def _ledger_money(val, signed=False):
+    """金额显示：未知(None)显示「—」，不显示 0。"""
+    if val is None:
+        return "—"
+    try:
+        v = float(val)
+    except (TypeError, ValueError):
+        return "—"
+    if signed:
+        if v > 0:
+            return "+¥%.0f" % v
+        if v < 0:
+            return "-¥%.0f" % abs(v)
+        return "¥0"
+    return "¥%.0f" % v
+
+
+def _ledger_pct(val):
+    """比例（0~1）→ 百分比文本；None → 「—」。"""
+    if val is None:
+        return "—"
+    try:
+        v = float(val)
+    except (TypeError, ValueError):
+        return "—"
+    return "%.1f%%" % (v * 100.0)
+
+
+def _ledger_rate_cell(st, empty="无样本"):
+    """中奖率单元格：有样本「8.9% (10/112)」，全是判不了显示「判不了N」。"""
+    st = st or {}
+    n = int(st.get("n") or 0)
+    if n <= 0:
+        na = int(st.get("na") or 0)
+        return ("判不了%d" % na) if na else empty
+    return "%s (%d/%d)" % (_ledger_pct(st.get("rate")),
+                           int(st.get("wins") or 0), n)
+
+
+def format_ticket_ledger_row(row):
+    """票型账本一行 → Treeview values（顺序与列定义一致）。"""
+    a = row.get("all") or {}
+    n = int(a.get("n") or 0)
+    na = int(a.get("na") or 0)
+    cunk = int(a.get("cost_unknown") or 0)
+    known_n = int(a.get("cost_known_n") or 0)
+    notes = []
+    if na:
+        notes.append("判不了%d" % na)
+    if cunk:
+        notes.append("成本未知%d" % cunk)
+    return (
+        str(row.get("lot") or ""),
+        str(row.get("type") or ""),
+        "%d注/%d期" % (n, int(a.get("periods") or 0)),
+        _ledger_rate_cell(a, empty="—"),
+        _ledger_pct(row.get("baseline")),
+        _ledger_money(a.get("cost")) if known_n else "—",
+        _ledger_money(a.get("prize")) if n else "—",
+        _ledger_money(a.get("net"), signed=True),
+        _ledger_pct(a.get("roi")),
+        _ledger_pct(a.get("breakeven")),
+        _ledger_rate_cell(row.get("recent10")),
+        _ledger_rate_cell(row.get("recent50")),
+        "；".join(notes),
+    )
+
+
+def _ledger_window_line(label, st):
+    st = st or {}
+    n = int(st.get("n") or 0)
+    na = int(st.get("na") or 0)
+    if not n and not na:
+        return "%s：无样本" % label
+    if not n:
+        return "%s：判不了 %d 注（不进分母）" % (label, na)
+    parts = [
+        "%s：%s" % (label, _ledger_rate_cell(st)),
+        "可核成本 %s" % (_ledger_money(st.get("cost"))
+                         if int(st.get("cost_known_n") or 0) else "成本未知"),
+        "奖金 %s" % _ledger_money(st.get("prize")),
+        "净 %s" % _ledger_money(st.get("net"), signed=True),
+        "回报率 %s" % _ledger_pct(st.get("roi")),
+        "保本线 %s" % _ledger_pct(st.get("breakeven")),
+        "覆盖 %d 期" % int(st.get("periods") or 0),
+    ]
+    if na:
+        parts.append("另有判不了 %d 注" % na)
+    if int(st.get("cost_unknown") or 0):
+        parts.append("成本未知 %d 注未计入" % int(st["cost_unknown"]))
+    return " ｜ ".join(parts)
+
+
+def format_ticket_ledger_detail(row):
+    """选中票型的口径明细；row=None 显示固定口径说明。"""
+    if not row:
+        return _LEDGER_IDLE_TEXT
+    a = row.get("all") or {}
+    lines = [
+        "已选：%s · %s ｜ 随机基线 %s（理论/历史口径，不代表预测力）" % (
+            row.get("lot") or "—", row.get("type") or "—",
+            _ledger_pct(row.get("baseline"))),
+        _ledger_window_line("全历史", a),
+        _ledger_window_line("近10期", row.get("recent10") or {}),
+        _ledger_window_line("近50期", row.get("recent50") or {}),
+    ]
+    na = int(a.get("na") or 0)
+    cunk = int(a.get("cost_unknown") or 0)
+    n = int(a.get("n") or 0)
+    if na or cunk:
+        tips = []
+        if na:
+            tips.append("判不了 %d 注不计入中奖率分母" % na)
+        if cunk:
+            tips.append("成本未知 %d 注未计入成本/净收益/回报率/保本线（净收益可能偏高）"
+                        % cunk)
+        lines.append("注意：" + "；".join(tips))
+    if n < 30:
+        lines.append("小样本提醒：该票型可判 %d 注，波动大，不能据此说「最近变准」。" % n)
+    lines.append("口径：保本线=平均每票成本÷平均中奖奖金（按本样本平均，仅供参考）；"
+                 "回报率=奖金÷可核成本；只统计 reviewed=True 已复盘记录。")
+    return "\n".join(lines)
 
 
 # ==================== 主应用窗口 ====================
@@ -2831,6 +2966,7 @@ class App:
                      ("足彩", self._launch_football), ("模型看板", self._show_model_board),
                      ("保存", lambda: (self.save_settings(), self.save_preds())),
                      ("今日战报", self._show_today_report),
+                     ("票型账本", self._show_ticket_ledger),
                      ("清空日志", self.clr_log)]
         for text, cmd in primary:
             self._mk_button(btn_frame, text, cmd, primary=True)
@@ -3138,6 +3274,10 @@ class App:
         self._report_tab = tk.Frame(self._bottom_nb, bg=T.BG_CARD)
         self._bottom_nb.add(self._report_tab, text="今日战报")
         self._build_today_report_panel(self._report_tab)
+        # JS-20261220-01：票型账本——按彩种×票型算投入产出（只读统计，不改出号/成本）
+        self._ledger_tab = tk.Frame(self._bottom_nb, bg=T.BG_CARD)
+        self._bottom_nb.add(self._ledger_tab, text="票型账本")
+        self._build_ticket_ledger_panel(self._ledger_tab)
 
         log_inner = tk.Frame(bottom_row, bg=T.BG_CARD, width=560)
         log_inner.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
@@ -3374,16 +3514,23 @@ class App:
                              self._on_bottom_tab_changed, add="+")
 
     def _on_bottom_tab_changed(self, _event=None):
-        """切到底部页签时，如果切到「今日战报」就自动重算一次。"""
+        """切到底部页签时，切到「今日战报」/「票型账本」就自动重算一次。"""
         try:
             nb = getattr(self, "_bottom_nb", None)
-            tab = getattr(self, "_report_tab", None)
-            if nb is None or tab is None:
+            if nb is None:
                 return
-            if nb.index(nb.select()) == nb.index(tab):
+            sel = nb.select()
+            if not sel:
+                return
+            report_tab = getattr(self, "_report_tab", None)
+            if report_tab is not None and nb.index(sel) == nb.index(report_tab):
                 self._render_today_report()
+                return
+            ledger_tab = getattr(self, "_ledger_tab", None)
+            if ledger_tab is not None and nb.index(sel) == nb.index(ledger_tab):
+                self._render_ticket_ledger()
         except Exception as e:
-            logger.warning("[今日战报] 页签切换刷新失败: %s", e)
+            logger.warning("[底部页签] 页签切换刷新失败: %s", e)
 
     def _render_today_report(self):
         """重算并渲染今日战报；失败只留痕，不弹错。"""
@@ -3453,6 +3600,137 @@ class App:
             self._bottom_nb.select(self._report_tab)
         except Exception as e:
             logger.warning("[今日战报] 打开失败: %s", e)
+
+    def _build_ticket_ledger_panel(self, parent):
+        """票型账本页签：按彩种×票型展示投入产出，只读，不改出号/成本（JS-20261220-01）。"""
+        T = ModernTheme
+        head = tk.Frame(parent, bg=T.BG_CARD)
+        head.pack(fill=tk.X, padx=10, pady=(6, 2))
+        tk.Label(head, text="票型账本", font=(T.FONT_FAMILY, 10, 'bold'),
+                 fg=T.GOLD, bg=T.BG_CARD).pack(side=tk.LEFT)
+        tk.Label(head, text="仅已复盘 · 官方中奖/判不了口径 · 成本未知不编0 · 点选一行看窗口明细",
+                 bg=T.BG_CARD, fg=T.TEXT_MUTED,
+                 font=(T.FONT_FAMILY, 9)).pack(side=tk.LEFT, padx=10)
+        tk.Button(head, text="刷新", font=(T.FONT_FAMILY, 9),
+                  fg=T.TEXT_SECONDARY, bg=T.BG_HOVER, bd=0, padx=10, pady=2,
+                  cursor='hand2',
+                  command=self._render_ticket_ledger).pack(side=tk.RIGHT)
+
+        # 明细/口径区放底部，先 pack 占位，避免表格把说明区挤没
+        detail_box = tk.Frame(parent, bg=T.BG_CARD)
+        detail_box.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=(0, 8))
+        self._ledger_detail = tk.Text(
+            detail_box, height=5, font=(T.FONT_FAMILY, 9), bg=T.BG_INPUT,
+            fg=T.TEXT_PRIMARY, bd=0, wrap='word', padx=10, pady=6,
+            insertbackground=T.TEXT_PRIMARY)
+        dsb = ttk.Scrollbar(detail_box, orient=tk.VERTICAL,
+                            command=self._ledger_detail.yview)
+        self._ledger_detail.configure(yscrollcommand=dsb.set)
+        self._ledger_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        dsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._ledger_detail.configure(state='disabled')
+
+        box = tk.Frame(parent, bg=T.BG_CARD)
+        box.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
+        cols = ("lot", "type", "sample", "rate", "baseline", "cost", "prize",
+                "net", "roi", "breakeven", "recent10", "recent50", "note")
+        tree = ttk.Treeview(box, columns=cols, show='headings', height=6)
+        for cid, title, w, stretch, anchor in (
+                ("lot", "彩种", 68, False, tk.CENTER),
+                ("type", "票型", 126, False, tk.W),
+                ("sample", "已判注数/期数", 104, False, tk.CENTER),
+                ("rate", "中奖率 (中/判)", 112, False, tk.CENTER),
+                ("baseline", "随机基线", 74, False, tk.CENTER),
+                ("cost", "可核成本", 84, False, tk.E),
+                ("prize", "奖金", 76, False, tk.E),
+                ("net", "净收益", 84, False, tk.E),
+                ("roi", "回报率", 72, False, tk.E),
+                ("breakeven", "保本线", 72, False, tk.E),
+                ("recent10", "近10期", 116, False, tk.CENTER),
+                ("recent50", "近50期", 116, False, tk.CENTER),
+                ("note", "备注", 140, True, tk.W)):
+            tree.heading(cid, text=title)
+            tree.column(cid, width=w, minwidth=56, anchor=anchor, stretch=stretch)
+        self._ledger_tree = tree
+        xsb = ttk.Scrollbar(box, orient=tk.HORIZONTAL, command=tree.xview)
+        tree.configure(xscrollcommand=xsb.set)
+        ysb = ttk.Scrollbar(box, orient=tk.VERTICAL, command=tree.yview)
+        tree.configure(yscrollcommand=ysb.set)
+        ysb.pack(side=tk.RIGHT, fill=tk.Y)
+        xsb.pack(side=tk.BOTTOM, fill=tk.X)
+        tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        tree.bind('<<TreeviewSelect>>', self._on_ledger_select)
+        self._ledger_rows_by_iid = {}
+        self._render_ticket_ledger()
+
+    def _render_ticket_ledger(self):
+        """重算并渲染票型账本；失败只留痕并在明细区写明原因，不留白。"""
+        tree = getattr(self, "_ledger_tree", None)
+        detail = getattr(self, "_ledger_detail", None)
+        if tree is None or not tree.winfo_exists():
+            return
+        try:
+            rows = build_ticket_type_ledger(getattr(self, "preds", None) or [])
+            for iid in tree.get_children():
+                tree.delete(iid)
+            by_iid = {}
+            for idx, row in enumerate(rows):
+                iid = "ledger-%d" % idx
+                by_iid[iid] = row
+                tree.insert("", tk.END, iid=iid,
+                            values=format_ticket_ledger_row(row))
+            self._ledger_rows_by_iid = by_iid
+            if detail is not None and detail.winfo_exists():
+                if rows:
+                    text = ("共 %d 行（彩种×票型），按可判注数排序；"
+                            "点选一行看全历史/近10期/近50期明细。\n" % len(rows))
+                else:
+                    text = "暂无已复盘记录可统计（只统计 reviewed=True）。\n"
+                text += _LEDGER_IDLE_TEXT
+                detail.configure(state='normal')
+                detail.delete('1.0', tk.END)
+                detail.insert('1.0', text)
+                detail.configure(state='disabled')
+        except Exception as e:
+            logger.warning("[票型账本] 渲染失败(不影响使用): %s", e)
+            try:
+                for iid in tree.get_children():
+                    tree.delete(iid)
+                self._ledger_rows_by_iid = {}
+                if detail is not None and detail.winfo_exists():
+                    detail.configure(state='normal')
+                    detail.delete('1.0', tk.END)
+                    detail.insert('1.0', "生成失败：%s\n\n原因已写入运行日志；"
+                                          "点右上角「刷新」可重试。" % e)
+                    detail.configure(state='disabled')
+            except Exception as e2:
+                logger.warning("[票型账本] 错误提示也写不进: %s", e2)
+
+    def _on_ledger_select(self, _event=None):
+        """点选票型行 → 底部明细区显示全历史/近10期/近50期拆解与口径提醒。"""
+        tree = getattr(self, "_ledger_tree", None)
+        detail = getattr(self, "_ledger_detail", None)
+        if tree is None or detail is None or not detail.winfo_exists():
+            return
+        try:
+            sel = tree.selection()
+            rows = getattr(self, "_ledger_rows_by_iid", {}) or {}
+            row = rows.get(sel[0]) if sel else None
+            text = format_ticket_ledger_detail(row)
+            detail.configure(state='normal')
+            detail.delete('1.0', tk.END)
+            detail.insert('1.0', text)
+            detail.configure(state='disabled')
+        except Exception as e:
+            logger.debug("[票型账本] 选中明细更新失败: %s", e)
+
+    def _show_ticket_ledger(self):
+        """按钮入口：切到票型账本页签并刷新。"""
+        try:
+            self._render_ticket_ledger()
+            self._bottom_nb.select(self._ledger_tab)
+        except Exception as e:
+            logger.warning("[票型账本] 打开失败: %s", e)
 
     def _build_draw_overview(self):
         """底部右侧「最新开奖速览」——真实数据表格，占掉日志旁空白。"""
