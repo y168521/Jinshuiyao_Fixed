@@ -119,9 +119,12 @@ class SmartFilter:
             elif s < 75 or s > 155:
                 return 10
         elif self.lottery_name == "快乐8":
-            if s < 180 or s > 470:
+            # JS-20261225-01：旧阈值 180/470 是按小盘彩口径误套到选十（10/80）——
+            # 理论均值 405、sd≈68.7，旧上限 470 会把约 17% 的正常高和值号当“偏离”，
+            # 把分布压扁（实测 sd≈50 触发自然形态回归红线）。改为 ±2.1sd / ±1.55sd。
+            if s < 260 or s > 550:
                 return 20
-            elif s < 210 or s > 440:
+            elif s < 300 or s > 510:
                 return 10
         return 0
 

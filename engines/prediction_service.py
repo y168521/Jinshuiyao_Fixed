@@ -480,6 +480,77 @@ def scheme_recent_stats(preds, days=30):
     return out
 
 
+def ensure_3d_single_mix(tickets, lot, fg, max_total=3):
+    """3D/排列三单注补位（JS-20261225-01）：计划3注内保证 1注组三 + 2注组六。
+
+    旧代码只补总数到3注，而 fg._generate_single() 有25%概率出组三，
+    实测出现3注全是组三（没有一注组六）。这里不扩注、不改成本：
+    缺组三先补组三，再补组六；名额已满时只替换多余的组三，不动组三防守首注。
+    """
+    if lot not in ("福彩3D", "排列三") or fg is None:
+        return
+    lst = tickets.setdefault("单注", [])
+
+    def _digits3(t):
+        return [int(x) for x in str(t).split(",") if x.strip().isdigit()]
+
+    def _is_zu3(t):
+        d = _digits3(t)
+        return len(d) == 3 and len(set(d)) == 2
+
+    def _is_zu6(t):
+        d = _digits3(t)
+        return len(d) == 3 and len(set(d)) == 3
+
+    def _gen(prefer):
+        for _ in range(30):
+            cleaned = sanitize_prediction(lot, fg._generate_single(), "单注")
+            if not cleaned or cleaned in lst:
+                continue
+            if prefer == "zu3" and _is_zu3(cleaned):
+                return cleaned
+            if prefer == "zu6" and _is_zu6(cleaned):
+                return cleaned
+        return None
+
+    if not any(_is_zu3(t) for t in lst):
+        t = _gen("zu3")
+        if t:
+            if len(lst) < max_total:
+                lst.append(t)
+            elif lst:
+                lst[-1] = t
+    # 先补到2注组六；若名额已满，则把“首注之后的组三”换成组六（保留组三防守首注）
+    for _ in range(4):
+        if sum(1 for t in lst if _is_zu6(t)) >= 2:
+            break
+        t = _gen("zu6")
+        if not t:
+            break
+        if len(lst) < max_total:
+            lst.append(t)
+            continue
+        zu3_idx = [i for i, x in enumerate(lst) if _is_zu3(x)]
+        replace_idx = None
+        if len(zu3_idx) > 1:
+            replace_idx = zu3_idx[-1]
+        else:
+            for i, x in enumerate(lst):
+                if not _is_zu3(x) and not _is_zu6(x):
+                    replace_idx = i
+                    break
+        if replace_idx is None:
+            break
+        lst[replace_idx] = t
+    # 兜底：仍不足3注才补任意合法单注
+    attempts = 0
+    while len(lst) < max_total and attempts < 60:
+        attempts += 1
+        cleaned = sanitize_prediction(lot, fg._generate_single(), "单注")
+        if cleaned and cleaned not in lst:
+            lst.append(cleaned)
+
+
 class PredictionService:
     """彩票预测服务
 
@@ -1087,32 +1158,8 @@ class PredictionService:
                         break
                 if dan_tuo:
                     tickets["胆拖"] = [dan_tuo]
-                # 智能补位：确保至少1注组三 + 2注组六
-                def _is_zu3(t):
-                    digits = [int(x) for x in str(t).split(",") if x.strip().isdigit()]
-                    return len(digits) == 3 and len(set(digits)) == 2
-
-                zu3_count = sum(1 for t in tickets["单注"] if _is_zu3(t))
-                # 注意（JS-20261020）：剩余部分是「非组三」而非「组六」——
-                # 豹子号（3同）也不满足 _is_zu3，旧代码把它计进 zu6_count 属命名误导；
-                # 该值未被使用，直接删掉以免后人当成组六数引用。
-                # 先补组三（至少1注）
-                attempts = 0
-                while zu3_count < 1 and attempts < 10:
-                    extra = fg._generate_single()
-                    cleaned = sanitize_prediction(lot, extra, "单注")
-                    attempts += 1
-                    if cleaned and _is_zu3(cleaned):
-                        tickets["单注"].append(cleaned)
-                        zu3_count += 1
-                # 再补组六到总共3注
-                attempts = 0
-                while len(tickets["单注"]) < 3 and attempts < 15:
-                    extra = fg._generate_single()
-                    cleaned = sanitize_prediction(lot, extra, "单注")
-                    attempts += 1
-                    if cleaned and cleaned not in tickets["单注"]:
-                        tickets["单注"].append(cleaned)
+                # 智能补位（JS-20261225-01）：3注计划内保证 1注组三 + 2注组六。
+                ensure_3d_single_mix(tickets, lot, fg, max_total=3)
             else:
                 fg = FormatGen(lot, kill, hot, play=play, recent_stats=recent_stats, morph_data=morph_data,
                                kill_check=self.engine_states.get("killcheck", False), history=arr,
@@ -1121,16 +1168,21 @@ class PredictionService:
                                hot_window=hw, miss_data=(miss_data if omission_ok else None), extra_hot=ai_extra)
                 self._apply_brain_adjustments(lot, fg, uniform=_uniform_hot)
                 tickets = fg.gen()
+                if lot in ("福彩3D", "排列三"):
+                    ensure_3d_single_mix(tickets, lot, fg, max_total=3)
 
             # JS-20261211-04：可选的「合并单注」（第 4 注，+2 元）。
             # 只做共识号合并，不提高中奖率；默认关闭，由界面复选框决定。
             if merge_single and tickets.get("单注"):
                 try:
                     from engines.merge_ticket import merge_single as _merge
-                    merged = _merge(lot, tickets["单注"], hot)
-                    if merged:
+                    merged = _merge(lot, tickets["单注"], hot, validator=fg._smart_check)
+                    if merged and fg._ticket_passes_filter(merged, "单注"):
                         tickets.setdefault("合并单注", []).append(merged)
                         self.log("🧩 %s 额外合并单注（+1 注/2 元，不提高中奖率）: %s"
+                                 % (lot, merged))
+                    elif merged:
+                        self.log("🧩 %s 合并单注被筛选拒绝（形态不达标，不发出）: %s"
                                  % (lot, merged))
                     else:
                         self.log("🧩 %s 该彩种无合并单注（固定奖/按位玩法不适用）" % lot)
@@ -1142,10 +1194,13 @@ class PredictionService:
             if coverage_single and tickets.get("单注"):
                 try:
                     from engines.merge_ticket import coverage_single as _cov
-                    cov = _cov(lot, tickets["单注"], hot)
-                    if cov:
+                    cov = _cov(lot, tickets["单注"], hot, validator=fg._smart_check)
+                    if cov and fg._ticket_passes_filter(cov, "单注"):
                         tickets.setdefault("补位单注", []).append(cov)
                         self.log("🧩 %s 额外补位单注（+1 注/2 元，不提高中奖率）: %s"
+                                 % (lot, cov))
+                    elif cov:
+                        self.log("🧩 %s 补位单注被筛选拒绝（形态不达标，不发出）: %s"
                                  % (lot, cov))
                     else:
                         self.log("🧩 %s 该彩种无补位单注（固定奖/按位玩法不适用）" % lot)

@@ -220,6 +220,35 @@ class FormatGen:
         # 最强/最弱比一旦超过 6 倍就向均值夹取（当前实测 1.6~4.9，不改任何号）。
         self.final_hot = clamp_weight_ratio(self.final_hot)
 
+    def _ticket_passes_filter(self, ticket, kind="单注"):
+        """统一筛选硬闸（JS-20261225-01）：单注/复式/胆拖/合并/补位同口径。
+
+        选号型彩种把复式/胆拖整票展开成单注逐注过 `_smart_check`——
+        旧实现里复式/胆拖只要格式合法就直接放行，SmartFilter 判拒的票也能发出。
+        展开不了（组合数过大）则退回主区号码整体检查，不因算力放弃闸门。
+        """
+        if not ticket:
+            return False
+        if kind == "单注":
+            return self._smart_check(ticket)
+        if self.lot not in ("双色球", "大乐透", "七乐彩", "快乐8", "福彩3D", "排列三"):
+            return True
+        try:
+            from utils.ticket_expand import expand_ticket
+            singles = expand_ticket(self.lot, ticket)
+        except Exception as e:
+            logger.debug("[%s] 展开复式/胆拖筛选失败: %s", self.lot, e)
+            singles = None
+        if singles:
+            return all(self._smart_check(s) for s in singles)
+        try:
+            front = re.findall(r"\d+", str(ticket).split("+")[0])
+            if len(front) >= 3:
+                return self._smart_check(",".join(front))
+        except Exception as e:
+            logger.debug("[%s] 回退主区筛选失败: %s", self.lot, e)
+        return False
+
     def gen(self):
         results = {"单注": [], "复式": [], "胆拖": []}
         generated = set()
@@ -245,18 +274,26 @@ class FormatGen:
                         break
         for plan in self.play_plan:
             if plan['type'] == '复式':
-                t = self._make_fushi(plan.get('config', {}))
-                if t:
+                for _retry in range(30):
+                    t = self._make_fushi(plan.get('config', {}))
+                    if not t:
+                        continue
                     cleaned = normalize_ticket(self.lot, t, keep_structure=True)
-                    if cleaned and cleaned not in generated and validate_prediction(self.lot, cleaned):
+                    if (cleaned and cleaned not in generated
+                            and validate_prediction(self.lot, cleaned)
+                            and self._ticket_passes_filter(cleaned, "复式")):
                         generated.add(cleaned)
                         results["复式"].append(cleaned)
+                        break
         for plan in self.play_plan:
             if plan['type'] == '胆拖':
-                t = self._make_dantuo(plan.get('config', {}))
-                if t and t not in generated and validate_prediction(self.lot, t):
-                    generated.add(t)
-                    results["胆拖"].append(t)
+                for _retry in range(30):
+                    t = self._make_dantuo(plan.get('config', {}))
+                    if (t and t not in generated and validate_prediction(self.lot, t)
+                            and self._ticket_passes_filter(t, "胆拖")):
+                        generated.add(t)
+                        results["胆拖"].append(t)
+                        break
         attempts = 0
         while len(results["单注"]) < 3 and attempts < 50:
             t = self._generate_single()
@@ -310,7 +347,8 @@ class FormatGen:
             if not t:
                 continue
             cleaned = normalize_ticket(self.lot, t, keep_structure=False)
-            if not cleaned or not validate_prediction(self.lot, cleaned) or cleaned in best:
+            if (not cleaned or not validate_prediction(self.lot, cleaned)
+                    or cleaned in best or not self._smart_check(cleaned)):
                 continue
             cand = list(best)
             cand[best_idx] = cleaned
@@ -613,27 +651,30 @@ class FormatGen:
             if count <= 0:
                 continue
             for _ in range(count):
-                if type_key == '单注':
-                    t = self._make_single(plan.get('config', {}))
-                elif type_key == '复式':
-                    t = self._make_fushi(plan.get('config', {}))
-                elif type_key == '胆拖':
-                    t = self._make_dantuo(plan.get('config', {}))
-                else:
-                    continue
-                if not t:
-                    continue
-                if type_key == '胆拖':
-                    cleaned = t
-                elif type_key == '复式':
-                    cleaned = normalize_ticket(self.lot, t, keep_structure=True)
-                elif type_key == '单注' and self.lot in ["福彩3D", "排列三"]:
-                    cleaned = t
-                else:
-                    cleaned = normalize_ticket(self.lot, t, keep_structure=False)
-                if cleaned and cleaned not in generated and validate_prediction(self.lot, cleaned):
-                    generated.add(cleaned)
-                    results[type_key].append(cleaned)
+                for _retry in range(30):
+                    if type_key == '单注':
+                        t = self._make_single(plan.get('config', {}))
+                    elif type_key == '复式':
+                        t = self._make_fushi(plan.get('config', {}))
+                    elif type_key == '胆拖':
+                        t = self._make_dantuo(plan.get('config', {}))
+                    else:
+                        t = None
+                    if not t:
+                        continue
+                    if type_key == '胆拖':
+                        cleaned = t
+                    elif type_key == '复式':
+                        cleaned = normalize_ticket(self.lot, t, keep_structure=True)
+                    elif type_key == '单注' and self.lot in ["福彩3D", "排列三"]:
+                        cleaned = t
+                    else:
+                        cleaned = normalize_ticket(self.lot, t, keep_structure=False)
+                    if (cleaned and cleaned not in generated and validate_prediction(self.lot, cleaned)
+                            and self._ticket_passes_filter(cleaned, type_key)):
+                        generated.add(cleaned)
+                        results[type_key].append(cleaned)
+                        break
         attempts = 0
         while len(results["单注"]) < 3 and attempts < 50:
             t = self._generate_single()
@@ -802,18 +843,41 @@ class FormatGen:
         return self._generate_single()
 
     def _smart_check(self, nums_str):
-        """评分制过滤：只对格式错误硬拦截，统计形态改为扣分。
-        总分阈值 40，超过则拒绝。每条规则独立评估，降低误杀率。"""
+        """评分制过滤：各彩种统一走同一道闸，总分 > 40 拒绝（严格口径）。
+
+        旧缺陷（JS-20261225-01）：
+        - 非双色球/大乐透直接 return True，七乐彩/快乐8/3D/排列三/七星彩等于没筛；
+        - 复式/胆拖/合并单注/补位单注绕过本函数。
+        现在选号型（双色球/大乐透/七乐彩/快乐8）统一「本地形态分 + SmartFilter 扣分」；
+        3D/排列三拒豹子与和值极端；七星彩拒同一数字重复≥4次的退化形态。
+        """
         lot = self.lot
-        if lot not in ("双色球", "大乐透"):
-            return True
         try:
-            parts = nums_str.split("+")
+            parts = str(nums_str).split("+")
             reds = [int(n) for n in re.findall(r'\d+', parts[0])]
         except Exception as e:
             logger.debug("smart_check解析失败: %s", e)
             return True
         n = len(reds)
+        if n < 3:
+            return True
+        if lot == "七星彩":
+            if n < 6:
+                return True
+            # 整票（6位主区+特别号）里同一数字出现 ≥4 次：极端重复形态直接拒
+            all_digits = list(reds)
+            if len(parts) > 1:
+                all_digits += [int(x) for x in re.findall(r'\d+', parts[1])]
+            return max(Counter(all_digits).values()) < 4
+        if lot in ("福彩3D", "排列三"):
+            if n == 3 and len(set(reds)) == 1:
+                return False  # 豹子号（000/111…）直接拒
+            if self.smart_filter and n == 3:
+                if self.smart_filter.get_score(reds)["total"] > 40:
+                    return False
+            return True
+        if lot not in ("双色球", "大乐透", "七乐彩", "快乐8"):
+            return True
         if n < 5:
             return True
         score = 0
@@ -830,27 +894,38 @@ class FormatGen:
         if lot == "双色球":
             if s < 55 or s > 150:
                 score += 15
-        else:
+        elif lot == "大乐透":
             if s < 45 or s > 140:
                 score += 15
+        elif lot == "七乐彩":
+            if s < 65 or s > 170:
+                score += 15
+        elif lot == "快乐8":
+            # 选十理论均值 405、sd≈68.7：±2.5sd 才判极端（旧 180/470 会切掉正常高和值）
+            if s < 230 or s > 580:
+                score += 25
         # 3. 连号数：≥3连号历史覆盖率 ~85% → 扣分（轻度）
         sr = sorted(set(reds))
         conseq = 1
+        max_conseq = 1
         for i in range(1, len(sr)):
             if sr[i] == sr[i - 1] + 1:
                 conseq += 1
+                if conseq > max_conseq:
+                    max_conseq = conseq
             else:
                 conseq = 1
-        if conseq >= 3:
+        if max_conseq >= 3:
             score += 15
-        # 4. 同尾号：≥4同尾历史覆盖率 ~90% → 扣分
+        # 4. 同尾号：双色球/大乐透/七乐彩≥4同尾、快乐8≥5同尾扣分
         tail_counts = Counter(x % 10 for x in reds)
-        if max(tail_counts.values()) >= 4:
+        tail_cap = 5 if lot == "快乐8" else 4
+        if max(tail_counts.values()) >= tail_cap:
             score += 20
         # 5. 跨度极端：历史覆盖率 ~90% → 扣分
         if lot == "双色球" and max(reds) - min(reds) > 30:
             score += 10
-        # 6. 三区空号：每空一区扣20分
+        # 6. 三区空号：每空一区扣20分（仅双色球/大乐透）
         if lot == "双色球":
             z1 = sum(1 for n in reds if 1 <= n <= 11)
             z2 = sum(1 for n in reds if 12 <= n <= 22)
@@ -863,7 +938,7 @@ class FormatGen:
             z3 = sum(1 for n in reds if 25 <= n <= 35)
             empty_zones = sum(1 for z in (z1, z2, z3) if z == 0)
             score += empty_zones * 20
-        # 7. 智能过滤器：评分制（与外部 _smart_check 评分叠加）
+        # 7. 智能过滤器：评分制（与本地分叠加，比单独 SmartFilter 的60阈值更严）
         if self.smart_filter and len(reds) >= 5:
             sf_score = self.smart_filter.get_score(reds)
             score += sf_score["total"]

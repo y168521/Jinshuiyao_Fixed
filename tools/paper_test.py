@@ -97,6 +97,8 @@ def latest_reviews(events):
 def build_strategies(lot, service):
     """返回 {strategy: (tickets, cost)}；A 生成一次，B/C 复用 A。"""
     from engines.merge_ticket import coverage_single, merge_single
+    from engines.format_gen import FormatGen
+    from models.lottery_data import Data
     plans = PLAY_PLANS.get(lot) or []
     extra_fushi = next((p for p in plans if p.get("type") == "复式"), None)
     extra_dantuo = next((p for p in plans if p.get("type") == "胆拖"), None)
@@ -114,10 +116,12 @@ def build_strategies(lot, service):
             return None
         return float(sum(vals))
     out["A_3单注"] = (list(singles), _cost(singles))
-    m = merge_single(lot, singles)
+    # JS-20261225-01：B/C 第4注同样过统一筛选闸，避免绕开 SmartFilter 直接发出
+    _fg = FormatGen(lot, kill=set(), hot={}, history=Data.load(lot), hot_window=20)
+    m = merge_single(lot, singles, validator=_fg._smart_check)
     if m:
         out["B_+合并"] = (list(singles) + [m], _cost(list(singles) + [m]))
-    c = coverage_single(lot, singles)
+    c = coverage_single(lot, singles, validator=_fg._smart_check)
     if c:
         out["C_+补位"] = (list(singles) + [c], _cost(list(singles) + [c]))
     if extra_dantuo:

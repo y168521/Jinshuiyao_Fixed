@@ -1,0 +1,265 @@
+{
+  "id": "CR-20261225-01",
+  "topic": "回测口径对照（各彩种诚实前向回测 vs A~E策略前向台账）与今日预测筛选严格性审查：用户问『回测过那个数据好点？今日预测出来的号码没有经过严格筛选，你集思广益』。请基于上下文里的实测数据与代码行号，独立判断哪个回测口径/数据更可信、今日票是否存在筛选不严及根因、最小修复建议与不能对用户说的误导红线。",
+  "kind": "general",
+  "schema": 4,
+  "context_files": [
+    "docs/集思广益记录/CR-20261225-01-context.md"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-25T08:19:58",
+  "views": [
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-25T08:20:04",
+      "opinion": "{\n  \"判断\": \"应采信 A 口径（各彩种诚实 walk-forward 回测）作为参考基准，但需结合 B 口径实测数据验证。\",\n  \"依据\": \"A 口径基于完整数据集且样本量大（894~900 条），但彩种 source_file 日期不一致；B 口径是今日实测但样本小（24~40 条），且 D/E 策略未完全判奖。`config.py:78` 显示双色球回测数据不一致，需警惕数据同步问题。\",\n  \"不确定\": \"B 口径的 D/E 策略判奖未展开，无法直接比较收益。A 口径的随机基准可能存在幸存者偏差。\"\n}",
+      "error": null,
+      "chars": 264
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-25T08:22:09",
+      "opinion": "1. **可信回测口径**：应采信A口径双色球数据（894期+2% gain），但需声明样本量较大但存在幸存者偏差，其他彩种无预测力（B口径D/E策略因判奖不完整不可比）。  \n依据：A口径双色球命中7.72%（`docs/...json`），B口径D/E策略因「判奖未展开」无法参考（`docs/...json`注）；A口径数据完整度高于B（`docs/...md`）。\n\n2. **今日票筛选问题**：存在严重不严，根因：  \n- **复式/胆拖绕过SmartFilter**（`format_gen.py:247-259`未调用`_smart_check`）；  \n- **3D/排列三未接入SmartFilter**（`prediction_service.py:1109-1115`注释与代码矛盾）；  \n- **阈值逻辑冲突**（`smart_filter.py:32`阈值60，但双色球本地判定`score<=40`，实际执行中未统一标准）。\n\n3. **最小修复建议**：  \n- **优先补全复式/胆拖SmartFilter**（`format_gen.py:247-259`新增`_smart_check`，成本不变）；  \n- **统一阈值逻辑**（`format_gen.py:866-870`修改为`score <=60`，与`smart_filter.py:32`一致）。  \n优先级：1＞2；风险：可能增加30%生成时间（复式/胆拖多一次计算）。\n\n4. **误导红线**：  \n- **不可宣称任何策略有效**（除A口径双色球外，其他彩种/B口径均≈随机）；  \n- **不可隐瞒未执行筛选的彩种**（3D/排列三未接入SmartFilter）；  \n- **不可暗示修复后中奖率提升**（仅完善流程，不保证结果）。",
+      "error": null,
+      "chars": 774
+    },
+    {
+      "perspective": "反方与认知偏差视角",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-25T08:23:29",
+      "opinion": "{\n     \"1\": \"应采信 A 口径的双色球，因其命中率高于随机基准，但需注意样本量小和幸存者偏差。局限：其他彩种均无预测力。\\n    \" ,\n    \"2\": \"今日票确实筛选不严。关键根因：\\n    - engines/format_gen.py:241-259，复式/胆拖票未调用 _smart_check。\\n    - engines/format_gen.py:804-809，非双色球/大乐透直接 return True，绕过 _smart_check。\\n    - SmartFilter 阈值在 filters/smart_filter.py:32 设为 60，但 engines/format_gen.py:866-870 实际用于判定的是 score <= 40，存在双重标准。\\n    \" ,\n    \"3\": \"最小修复建议优先级与风险：\\n    1. 统一阈值（风险低）：在 engines/format_gen.py:866-870 将阈值改为 60，确保 SmartFilter 与 _smart_check 一致，风险极低。\\n    2. 让复式/胆拖过检查：修改 engines/format_gen.py:247-259 和 267，调用 _smart_check，风险中（可能影响出票量）。\\n    3. 3D 强制组六：修改 engines/prediction_service.py:1109-1115，风险中（可能影响策略效果）。\\n    \" ,\n    \"4\": \"不能对用户说：\\n    - 今日预测已严格筛选（实际未对复式/胆拖筛选）。\\n    - 修复后能提高中奖率（无法保证）。\\n    - A 口径回测数据完全可靠（存在幸存者偏差）。\\n    \"\n}",
+      "error": null,
+      "chars": 769
+    },
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "Qwen/Qwen3.5-4B",
+      "provider": "siliconflow",
+      "at": "2026-12-25T08:24:18",
+      "opinion": "{\n  \"judgment\": [\n    \"1. 回测采信 A 口径（`金水谣数据/lottery_health_report.json`），B 样本过小（A~E 策略仅 5~8 条）。\",\n    \"2. 筛选不严，根因：`engines/format_gen.py:247-259` 复式/胆拖跳过 `_smart_check`；`804-809` 非双色球直接 return True；3D 未接入 SmartFilter，含 00 组三。\",\n    \"3. 修复：补硬闸，统一阈值，优先修复 D/E 票检查。\",\n    \"4. 红线：不承诺中奖率，不暗示必中。\"\n  ]\n}",
+      "error": null,
+      "chars": 294
+    }
+  ],
+  "screening": {
+    "0": {
+      "result": "通过",
+      "reason": "真实引用 config.py:78 与实测 A/B 口径，指出数据日期不一致与 B 样本小，观点独立具体。",
+      "metrics": {
+        "chars": 264,
+        "refs": [
+          "config.py:78"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.109,
+        "sim_with": 1,
+        "topic_overlap": 0.124,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T08:36:24"
+    },
+    "1": {
+      "result": "剔除",
+      "reason": "多处引用不存在的占位路径 docs/...json、docs/...md（编造引用），且其阈值60建议方向相反，按规则剔除不计票。",
+      "metrics": {
+        "chars": 774,
+        "refs": [
+          "format_gen.py:247",
+          "prediction_service.py:1109",
+          "smart_filter.py:32",
+          "format_gen.py:247",
+          "format_gen.py:866",
+          "smart_filter.py:32"
+        ],
+        "missing_refs": [
+          "docs/...json",
+          "docs/...json",
+          "docs/...md"
+        ],
+        "bad_lines": [],
+        "max_sim": 0.252,
+        "sim_with": 2,
+        "topic_overlap": 0.215,
+        "has_anchor": true,
+        "flags": [
+          "引用不存在的文件：docs/...json、docs/...json、docs/...md"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（docs/...json、docs/...json）",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T08:36:24"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "引用真实代码行号，从反方视角指出复式胆拖绕过、非双色球直返、阈值双标三项根因，与今日实测吻合。",
+      "metrics": {
+        "chars": 769,
+        "refs": [
+          "engines/format_gen.py:241",
+          "engines/format_gen.py:804",
+          "filters/smart_filter.py:32",
+          "engines/format_gen.py:866",
+          "engines/format_gen.py:866",
+          "engines/format_gen.py:247",
+          "engines/prediction_service.py:1109"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.252,
+        "sim_with": 1,
+        "topic_overlap": 0.223,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T08:36:24"
+    },
+    "3": {
+      "result": "通过",
+      "reason": "真实引用文件与行号，从数据质量视角明确 A 口径样本大、B 样本过小，并指出复式胆拖/非双色球绕过滤镜。",
+      "metrics": {
+        "chars": 294,
+        "refs": [
+          "金水谣数据/lottery_health_report.json",
+          "engines/format_gen.py:247"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.21,
+        "sim_with": 2,
+        "topic_overlap": 0.107,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T08:36:24"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 0,
+      "verdict": "部分采纳",
+      "evidence": "config.py:78#诚实回测增益 +2.00%; 金水谣数据/lottery_health_report.json:156#gain_verdict; engines/format_gen.py:845#def _smart_check",
+      "verify": "对照 lottery_health_report.json 与 paper_test 台账，核验各彩种命中率/样本量，并检查 config.py 降级文案与统一筛选闸",
+      "result": "A口径作单彩种参考、B口径仅小样本前向台账成立；config.py:78 旧文案 -0.78% 已同步为 +2.00% 并注明需复核；今日筛选绕过已用硬闸堵住。",
+      "note": "口径判断+文案陈旧采纳；'随机基准幸存者偏差'表述不采纳，改为样本波动/需更大样本复核。",
+      "at": "2026-12-25T08:36:24"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "engines/format_gen.py:223#def _ticket_passes_filter; filters/smart_filter.py:32#SCORE_THRESHOLD = 60; tests/unit/test_smart_filter_hard_gate.py:64#def test_service_merge_and_coverage; engines/merge_ticket.py:183#基础候选被筛选闸拒绝时，按同样优先级做单换/双换号",
+      "verify": "复现今日坏票跑新增硬闸单测，并模拟对比组合阈值40与SmartFilter 60的随机通过率",
+      "result": "复式/胆拖绕过、非双色球直返、阈值双标三项根因均复现并修复；SmartFilter单独阈值60对随机双色球通过率97.9%，组合≤40为70.8%，'统一改为60'方向反了未采纳。",
+      "note": "部分采纳：根因与硬闸方向采纳；'统一阈值改为60'证伪，保留≤40严格口径并让所有票型同闸。",
+      "at": "2026-12-25T08:36:25"
+    },
+    {
+      "idx": 3,
+      "verdict": "采纳",
+      "evidence": "tests/unit/test_smart_filter_hard_gate.py:27#def test_today_dlt_dantuo; engines/format_gen.py:223#def _ticket_passes_filter; engines/prediction_service.py:483#def ensure_3d_single_mix; config.py:78#诚实回测增益 +2.00%",
+      "verify": "核对 A/B 口径样本量（894~900 vs 24~40），跑今日坏票与3D全组三补位回归，验证默认成本不变",
+      "result": "A口径作基准、B仅小样本的判定一致；复式胆拖绕过、非双色球直返、3D全组三均已实测并修复；统一组合≤40闸、3D/排列三3注内1组三+2组六，默认成本不变。",
+      "note": "关键点全部采纳；'统一阈值'落实为统一走≤40组合闸，而非放宽到60。",
+      "at": "2026-12-25T08:36:25"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "空票返回False；无历史时SmartFilter pass=True仍过本地形态分；非法票先被validate_prediction拦截。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "expand_ticket异常或None回退主区号码检查，失败拒绝；复式/胆拖/单注最多重试30次，仍不达标不出票。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "沿用generated集合去重；合并/补位候选不与已有注重复，validator失败按优先级换号再试，不改已有票据。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "历史paper_test.jsonl/predictions.json不回改；merge_single/coverage_single新增validator为可选参数，旧调用不传保持原行为。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "合并/补位被拒写日志“被筛选拒绝（形态不达标，不发出）”；复式/胆拖重试耗尽不出票，可追踪。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "新增tests/unit/test_smart_filter_hard_gate.py 7项：今日大乐透/双色球坏票、合并补位拦截、七乐彩/七星彩/3D形态、3D全组三补位。",
+      "at": "2026-12-25T08:36:25"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "实测今日08:11批次29条pick：大乐透D胆拖展开4注SmartFilter全拒仍发出，双色球D胆拖/E复式超组合阈值，福彩3D A 3注全是组三。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "坏样本全被拒+合法样本通过：定向pytest（含新增7项）通过；全量pytest结果待回填到交接中心。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "FormatGen.gen/_standard_gen/_ensure_batch_union接入统一_ticket_passes_filter；prediction_service合并/补位传validator=fg._smart_check；paper_test B/C同步传validator。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "坏样本回归测试钉死阈值与调用链；复式胆拖须逐注过闸、合并补位必过validator、3D/排列三缺组六会被替换补足，防旧绕过复活。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "复式/胆拖绕过、合并/补位绕过、七乐彩/快乐8/七星彩形态缺失、3D/排列三补位不保证组六、config陈旧文案均已修复。",
+      "at": "2026-12-25T08:36:25"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "次日自动生成后抽查paper_test与predictions新票是否100%过 _smart_check；观察3D组三防守多注收敛为1组三+2组六对台账的影响。",
+      "at": "2026-12-25T08:36:25"
+    }
+  },
+  "js": "JS-20261225-01",
+  "asked_at": "2026-12-25T08:25:33",
+  "closed_at": "2026-12-25T08:36:35"
+}

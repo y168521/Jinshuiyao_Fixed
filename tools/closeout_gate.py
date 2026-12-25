@@ -539,6 +539,10 @@ def _scan_orphan_checkers(root=None):
         for rel, txt in docs:
             if rel == c:
                 continue
+            # 性能预筛（JS-20261225-01）：执行语义判定必然要求整行/整文出现模块名或
+            # 文件名；整篇都不含二者时逐行正则必不命中，跳过可把全仓扫描从 ~179s 降到秒级。
+            if mod not in txt and base not in txt:
+                continue
             ext = os.path.splitext(rel)[1].lower()
             for line in txt.splitlines():
                 if _is_exec_reference(line, mod, base, ext):

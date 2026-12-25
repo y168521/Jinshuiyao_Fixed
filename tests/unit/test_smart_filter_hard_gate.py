@@ -1,0 +1,147 @@
+# -*- coding: utf-8 -*-
+"""统一筛选硬闸回归（JS-20261225-01）。
+
+用户 2026-12-25 质疑「今日预测出来的号码没有经过严格筛选」：
+  1) 复式/胆拖/合并单注/补位单注绕过 `_smart_check`，SmartFilter 判拒的票仍发出；
+  2) 非双色球/大乐透直接 return True，七乐彩/快乐8/3D/排列三/七星彩等于没筛；
+  3) 3D/排列三补位只凑总注数3，`_generate_single` 25% 出组三，实测3注全组三。
+
+这里钉死：坏样本必被拒、生成出的票必过统一闸、3D/排列三 3注内 1组三+2组六。
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from engines.format_gen import FormatGen
+from engines.merge_ticket import coverage_single, merge_single
+from models.lottery_data import Data
+
+
+def _fg(lot):
+    return FormatGen(lot, kill=set(), hot={}, history=Data.load(lot), hot_window=20)
+
+
+def test_today_dlt_dantuo_and_merged_bypass_rejected():
+    fg = _fg("大乐透")
+    # 今日 08:11 批次 D_+胆拖：展开后 4 单注 SmartFilter 全部不达标
+    bad_dantuo = "[前区胆:02,03 拖:05,07,11,19] [后区胆:06 拖:04]"
+    assert fg._ticket_passes_filter(bad_dantuo, "胆拖") is False
+    # 今日 B_+合并单注：和值偏低 + 25-35 空区，合并分=92>40
+    assert fg._smart_check("01,02,06,11,15+04,08") is False
+    # 正常但不极端的票仍应通过（防止闸门一刀切）
+    assert fg._smart_check("02,07,13,18,26+03,09") is True
+
+
+def test_today_ssq_dantuo_fushi_bypass_rejected():
+    fg = _fg("双色球")
+    bad_dantuo = "[胆:13,22]拖:02,04,07,08,10+12"
+    assert fg._ticket_passes_filter(bad_dantuo, "胆拖") is False
+    bad_fushi = "02,07,10,14,15,16,23+12"
+    assert fg._ticket_passes_filter(bad_fushi, "复式") is False
+    assert fg._smart_check("03,08,15,21,26,31+07") is True
+
+
+def test_gen_output_compound_and_dantuo_all_pass_filter():
+    for lot in ("双色球", "大乐透"):
+        fg = _fg(lot)
+        fg.play_plan = [{"type": "复式", "count": 1, "config": {}},
+                        {"type": "胆拖", "count": 1, "config": {}},
+                        {"type": "单注", "count": 3, "config": {}}]
+        res = fg.gen()
+        assert res.get("复式"), lot
+        assert res.get("胆拖"), lot
+        for t in res["复式"]:
+            assert fg._ticket_passes_filter(t, "复式"), (lot, t)
+        for t in res["胆拖"]:
+            assert fg._ticket_passes_filter(t, "胆拖"), (lot, t)
+        for t in res["单注"]:
+            assert fg._smart_check(t), (lot, t)
+
+
+def test_service_merge_and_coverage_bad_ticket_not_emitted(monkeypatch):
+    """服务层合并/补位单注必须过筛选闸；坏样本即使被返回也不能发出。"""
+    import engines.merge_ticket as mt
+    from engines.prediction_service import PredictionService
+    bad = "01,02,06,11,15+04,08"
+    monkeypatch.setattr(mt, "merge_single", lambda *a, **k: bad)
+    monkeypatch.setattr(mt, "coverage_single", lambda *a, **k: bad)
+    svc = PredictionService(evolve=None, brain=None)
+    res = svc.generate("大乐透", play_plan=[{"type": "单注", "count": 3, "config": {}}],
+                       merge_single=True, coverage_single=True)
+    assert res.get("success") is True
+    tickets = res.get("tickets") or {}
+    assert not tickets.get("合并单注"), "被拒合并单注仍被发出"
+    assert not tickets.get("补位单注"), "被拒补位单注仍被发出"
+
+
+def test_non_ssq_dlt_shape_rules_now_active():
+    qlc = _fg("七乐彩")
+    assert qlc._smart_check("03,07,11,17,21,25,29+01") is False   # 7码全奇
+    assert qlc._smart_check("02,05,10,11,12,13,25+01") is False   # 4连号
+    qxc = _fg("七星彩")
+    assert qxc._smart_check("07,05,04,00,04,04+04") is False      # 整票 4 个 04
+    assert qxc._smart_check("02,05,08,02,02,02+00") is False      # 主区 4 个 02
+    assert qxc._smart_check("09,04,09,07,06,09+04") is True       # 最多 3 个 09，不误杀
+    d3 = _fg("福彩3D")
+    assert d3._smart_check("00,00,00") is False                    # 豹子号
+    assert d3._smart_check("01,02,03") is True
+
+
+def test_3d_mix_guarantee_replaces_all_zu3():
+    from engines.prediction_service import ensure_3d_single_mix
+
+    class FakeFG:
+        def __init__(self):
+            self.seq = ["05,05,07", "01,03,08", "02,04,09", "03,03,06"]
+
+        def _generate_single(self):
+            return self.seq.pop(0) if self.seq else "06,07,08"
+
+    tickets = {"单注": ["01,01,00", "02,01,01", "06,06,03"]}  # 今日 3D A 的坏样本
+    ensure_3d_single_mix(tickets, "福彩3D", FakeFG(), max_total=3)
+    out = tickets["单注"]
+
+    def form(t):
+        d = [int(x) for x in t.split(",")]
+        return len(set(d))
+
+    assert len(out) == 3
+    assert sum(1 for t in out if form(t) == 2) >= 1
+    assert sum(1 for t in out if form(t) == 3) >= 2
+    assert len(set(out)) == 3
+
+
+def test_kl8_sum_threshold_matches_real_distribution():
+    """快乐8选十理论均值405/sd≈68.7：正常高和值不被误杀，极端高和值仍被拒。"""
+    kl8 = _fg("快乐8")
+    normal_high = "21,28,35,39,42,49,56,63,70,77"   # 和值 480
+    assert sum(int(x) for x in normal_high.split(",")) == 480
+    assert kl8._smart_check(normal_high) is True
+    extreme = "71,72,73,74,75,76,77,78,79,80"      # 和值 755，十连号
+    assert kl8._smart_check(extreme) is False
+
+
+def test_merge_single_fallback_finds_passing_candidate():
+    """JS-20261225-01 实测坏样本：3 注共识号多个不达标，旧换号只换1个会返回None。"""
+    ts = ["03,10,18,24,27,30+02", "05,08,11,14,17,25+04", "03,04,06,09,19,32+16"]
+    fg = _fg("双色球")
+    got = merge_single("双色球", ts, {}, validator=fg._smart_check)
+    assert got and got not in ts and fg._smart_check(got)
+
+
+def test_service_3d_single_mix_end_to_end():
+    from engines.prediction_service import PredictionService
+    svc = PredictionService(evolve=None, brain=None)
+    plan = [{"type": "单注", "count": 3, "config": {}}]
+    for _ in range(3):
+        res = svc.generate("福彩3D", play_plan=plan)
+        ts = (res.get("tickets") or {}).get("单注", [])
+        assert len(ts) == 3
+        forms = []
+        for t in ts:
+            d = [int(x) for x in t.split(",")]
+            forms.append(len(set(d)))
+        assert forms.count(2) >= 1 and forms.count(3) >= 2, ts

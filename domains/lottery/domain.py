@@ -267,7 +267,8 @@ class LotteryDomain(DomainBase):
         run_in_subsystem("lottery", _do_generate)
 
         # 大盘彩诚实降级（config.DEGRADED_LOTS）：预测条目与汇总强制附警示，前端必须展示。
-        # 依据：诚实回测+随机基准实测（七星彩 0/180、双色球 gain -0.78% 跑输随机）。
+        # 依据：诚实回测+随机基准实测（2026-12-25 体检：双色球 gain +2.00% 但需更大样本复核，
+        # 其余彩种≈随机；七星彩 0 命中）。
         honest_warnings = {}
         for lot in target_lots:
             if lot in DEGRADED_LOTS:
