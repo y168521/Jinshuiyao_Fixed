@@ -145,3 +145,40 @@ def test_service_3d_single_mix_end_to_end():
             d = [int(x) for x in t.split(",")]
             forms.append(len(set(d)))
         assert forms.count(2) >= 1 and forms.count(3) >= 2, ts
+
+
+def test_qxc_fushi_and_dantuo_compound_filtered():
+    """JS-20261225-02：七星彩复式/胆拖也要展开逐单注过闸，不再整体放行。"""
+    qxc = _fg("七星彩")
+    bad_fushi = "00,00,01,00/03,01/08,01+00"   # 展开含 00 出现 4 次的单注
+    assert qxc._ticket_passes_filter(bad_fushi, "复式") is False
+    good_fushi = "01/02,03,04,05,06,07+08"
+    assert qxc._ticket_passes_filter(good_fushi, "复式") is True
+    bad_dantuo = "[胆:09,02,02,02]拖:02/08,05/08+11"
+    assert qxc._ticket_passes_filter(bad_dantuo, "胆拖") is False
+    good_dantuo = "[胆:01,02,03,04]拖:05/06,07/08+09"
+    assert qxc._ticket_passes_filter(good_dantuo, "胆拖") is True
+
+
+def test_3d_direct_smart_check_and_hot_freq_direct_gated():
+    """JS-20261225-02：3D/排列三直选推荐与 _gen_3d_hot_freq 分支必须过同一道闸。"""
+    d3 = _fg("福彩3D")
+    assert d3._smart_check("000") is False              # 豹子直选拒
+    assert d3._smart_check("00,00,01") is False          # 和值极端尾部拒
+    assert d3._smart_check("358") is True               # 普通直选放行
+    assert d3._ticket_passes_filter("358", "直选") is True
+    assert d3._ticket_passes_filter("000", "直选") is False
+    assert d3._smart_check("12") is False               # 残缺输入 fail-closed
+    fg = FormatGen("福彩3D", kill=set(), hot={}, history=Data.load("福彩3D"), hot_window=20,
+                   play_plan=[{"type": "单注", "count": 3, "config": {}},
+                              {"type": "复式", "count": 1, "config": {"digit_count": 5}}],
+                   position_aware=True)
+    for _ in range(10):
+        res = fg._gen_3d_hot_freq()
+        for t in res.get("直选推荐", []):
+            assert fg._smart_check(t), t
+            assert len(set(t)) > 1, t
+        for t in res.get("单注", []):
+            assert fg._smart_check(t), t
+        for t in res.get("复式", []):
+            assert fg._ticket_passes_filter(t, "复式"), t

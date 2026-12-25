@@ -229,10 +229,12 @@ class FormatGen:
         """
         if not ticket:
             return False
-        if kind == "单注":
+        if kind in ("单注", "直选", "直选推荐"):
             return self._smart_check(ticket)
+        if self.lot == "七星彩":
+            return _qxc_ticket_passes_filter(self, ticket)
         if self.lot not in ("双色球", "大乐透", "七乐彩", "快乐8", "福彩3D", "排列三"):
-            return True
+            return False
         try:
             from utils.ticket_expand import expand_ticket
             singles = expand_ticket(self.lot, ticket)
@@ -607,7 +609,10 @@ class FormatGen:
                     group3_tickets.append(','.join(f"{x:02d}" for x in pattern))
 
         # 返回结果：复式为主(默认五码组六复式，见 DEFAULT_DIGIT_COUNT)，组三防守为辅
-        result = {"单注": group3_tickets, "复式": [fushi_str], "胆拖": []}
+        # JS-20261225-02：本分支直发单注/复式也必须过统一筛选闸，不能绕过 gen()
+        safe_singles = [t for t in group3_tickets if self._smart_check(t)]
+        safe_fushi = [fushi_str] if self._ticket_passes_filter(fushi_str, "复式") else []
+        result = {"单注": safe_singles, "复式": safe_fushi, "胆拖": []}
 
         # ===== V4.0 位置感知增强 =====
         if self.position_aware and self.history and len(self.history) >= 10:
@@ -626,7 +631,8 @@ class FormatGen:
                 direct_tickets = []
                 for rec in direct_recs:
                     ticket_str = RepositionEngine.format_direct_ticket(rec["nums"])
-                    direct_tickets.append(ticket_str)
+                    if self._smart_check(ticket_str):
+                        direct_tickets.append(ticket_str)
 
                 # 将直选推荐加入单注
                 result["直选推荐"] = direct_tickets
@@ -853,33 +859,42 @@ class FormatGen:
         """
         lot = self.lot
         try:
-            parts = str(nums_str).split("+")
-            reds = [int(n) for n in re.findall(r'\d+', parts[0])]
+            raw = str(nums_str).strip()
+            front = raw.split("+")[0].strip()
+            if lot in ("福彩3D", "排列三") and re.fullmatch(r"\d{3}", front):
+                # 直选推荐是三位串（如 358），按三位拆开才能查豹子/形态；兼容逗号格式
+                reds = [int(c) for c in front]
+            else:
+                reds = [int(n) for n in re.findall(r'\d+', front)]
         except Exception as e:
             logger.debug("smart_check解析失败: %s", e)
-            return True
+            return False
         n = len(reds)
         if n < 3:
-            return True
+            return False
         if lot == "七星彩":
-            if n < 6:
-                return True
+            if n != 6:
+                return False
             # 整票（6位主区+特别号）里同一数字出现 ≥4 次：极端重复形态直接拒
             all_digits = list(reds)
-            if len(parts) > 1:
-                all_digits += [int(x) for x in re.findall(r'\d+', parts[1])]
+            if len(raw.split("+")) > 1:
+                all_digits += [int(x) for x in re.findall(r'\d+', raw.split("+", 1)[1])]
+            if not all_digits:
+                return False
             return max(Counter(all_digits).values()) < 4
         if lot in ("福彩3D", "排列三"):
-            if n == 3 and len(set(reds)) == 1:
-                return False  # 豹子号（000/111…）直接拒
-            if self.smart_filter and n == 3:
-                if self.smart_filter.get_score(reds)["total"] > 40:
+            if n == 3:
+                if len(set(reds)) == 1:
+                    return False  # 豹子号（000/111…）直接拒
+                if sum(reds) <= 1 or sum(reds) >= 26:
+                    return False  # 和值极端尾部（000/001…/899/999 一类，约0.8%）
+                if self.smart_filter and self.smart_filter.get_score(reds)["total"] > 40:
                     return False
             return True
         if lot not in ("双色球", "大乐透", "七乐彩", "快乐8"):
-            return True
+            return False  # 未知彩种默认拒绝，不静默放行
         if n < 5:
-            return True
+            return False
         score = 0
         # 1. 奇偶极端：历史覆盖率 ~95% → 扣分
         odds = sum(1 for x in reds if x % 2 == 1)
@@ -1182,3 +1197,47 @@ class FormatGen:
                     except Exception as e:
                         logger.debug("蓝球权重选择失败: %s", e)
         return sorted(random.sample(pool, n))
+
+
+def _qxc_ticket_passes_filter(fg, ticket):
+    """七星彩复式/胆拖整票过闸：展开成单注逐注跑 `_smart_check`（JS-20261225-02）。
+
+    复式形如 `01/02,03,04,05,06,07+08`；胆拖形如 `[胆:01,02,03,04]拖:05/06,07/08+09`。
+    任一对位组合出现整票同号≥4次即整票拒绝；解析不了默认拒绝（fail-closed）。
+    """
+    from itertools import product
+
+    raw = str(ticket or "").strip()
+    if not raw:
+        return False
+    body, sep, back = raw.partition("+")
+    if not sep:
+        return False
+    back_nums = [int(x) for x in re.findall(r"\d+", back)]
+    if len(back_nums) != 1 or not (0 <= back_nums[0] <= 14):
+        return False
+    if "]拖:" in body:
+        m = re.match(r"^\[胆:(.*?)\]拖:(.*)$", body)
+        if not m:
+            return False
+        dan = [int(x) for x in re.findall(r"\d+", m.group(1))]
+        tuo_groups = [g for g in re.split(r"[,，]", m.group(2)) if g.strip()]
+        if len(dan) + len(tuo_groups) != 6:
+            return False
+        opts = [[int(x) for x in re.findall(r"\d+", g)] for g in tuo_groups]
+        combined = [dan + list(combo) for combo in product(*opts)]
+    else:
+        groups = [g for g in re.split(r"[,，]", body) if g.strip()]
+        if len(groups) != 6:
+            return False
+        opts = [[int(x) for x in re.findall(r"\d+", g)] for g in groups]
+        combined = [list(combo) for combo in product(*opts)]
+    if not combined or len(combined) > 256:
+        return False
+    for combo in combined:
+        if len(combo) != 6 or any(not (0 <= x <= 9) for x in combo):
+            return False
+        single = ",".join("%02d" % x for x in combo) + "+%02d" % back_nums[0]
+        if not fg._smart_check(single):
+            return False
+    return True

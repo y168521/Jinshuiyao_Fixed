@@ -129,6 +129,9 @@ def replay(lot, n_draws=20, seed=20261211):
             with override_lot(lot, hist):
                 svc = PredictionService(evolve=Evolve(), brain=None)
                 base_plan = [{"type": "单注", "count": 3, "config": {}}]
+                # JS-20261225-02：回放工具的合并/补位同样过统一筛选闸，避免回放口径比实盘宽
+                from engines.format_gen import FormatGen
+                _fg = FormatGen(lot, kill=set(), hot={}, history=hist, hot_window=20)
                 # 同一期固定种子：A 与 B/C/D/E 共用同一组基础 3 注，避免“换一组随机票”混入差异。
                 random.seed(int(seed) * 100000 + per)
                 # A 3 单注
@@ -142,7 +145,7 @@ def replay(lot, n_draws=20, seed=20261211):
                     # B 合并 / C 补位：复用 A 的 3 注
                     base_nums = [t for t, _n, _c in a_tickets]
                     for name, fn in (("B_+合并", merge_single), ("C_+补位", coverage_single)):
-                        extra = fn(lot, base_nums)
+                        extra = fn(lot, base_nums, validator=_fg._smart_check)
                         if not extra:
                             continue
                         ts = a_tickets + [("单注", extra, 2.0)]

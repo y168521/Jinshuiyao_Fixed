@@ -490,6 +490,9 @@ def ensure_3d_single_mix(tickets, lot, fg, max_total=3):
     if lot not in ("福彩3D", "排列三") or fg is None:
         return
     lst = tickets.setdefault("单注", [])
+    checker = getattr(fg, "_smart_check", None)
+    if checker is not None:
+        lst[:] = [t for t in lst if checker(t)]
 
     def _digits3(t):
         return [int(x) for x in str(t).split(",") if x.strip().isdigit()]
@@ -506,6 +509,8 @@ def ensure_3d_single_mix(tickets, lot, fg, max_total=3):
         for _ in range(30):
             cleaned = sanitize_prediction(lot, fg._generate_single(), "单注")
             if not cleaned or cleaned in lst:
+                continue
+            if checker is not None and not checker(cleaned):
                 continue
             if prefer == "zu3" and _is_zu3(cleaned):
                 return cleaned
@@ -547,7 +552,7 @@ def ensure_3d_single_mix(tickets, lot, fg, max_total=3):
     while len(lst) < max_total and attempts < 60:
         attempts += 1
         cleaned = sanitize_prediction(lot, fg._generate_single(), "单注")
-        if cleaned and cleaned not in lst:
+        if cleaned and cleaned not in lst and (checker is None or checker(cleaned)):
             lst.append(cleaned)
 
 
@@ -1154,7 +1159,12 @@ class PredictionService:
                 dan_tuo = None
                 for _p in play_plan:
                     if _p.get('type') == '胆拖':
-                        dan_tuo = fg._make_dantuo(_p.get('config', {}))
+                        # JS-20261225-02：3D/排列三胆拖分支直发也必须过筛选闸；不达标重摇不发出
+                        for _ in range(20):
+                            cand = fg._make_dantuo(_p.get('config', {}))
+                            if cand and fg._ticket_passes_filter(cand, "胆拖"):
+                                dan_tuo = cand
+                                break
                         break
                 if dan_tuo:
                     tickets["胆拖"] = [dan_tuo]

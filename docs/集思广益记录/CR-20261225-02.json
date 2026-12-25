@@ -1,0 +1,249 @@
+{
+  "id": "CR-20261225-02",
+  "topic": "重启后预测筛选硬闸查缺补漏：巡检发现七星彩复式/胆拖仍绕过、3D/排列三热频分支单注/复式/直选未过闸、3D和值极端规则不可达、补位兜底与回放工具未过闸、未知彩种/解析失败fail-open。请基于上下文实测数据与代码行号，独立判断哪些缺口成立、修复口径是否合理（尤其七星彩展开逐注、3D和值极端阈值、直选是否同闸、fail-closed兼容性），并指出可能误杀或遗漏的风险。",
+  "kind": "general",
+  "schema": 4,
+  "context_files": [
+    "docs/集思广益记录/CR-20261225-02-context.md"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-25T10:35:22",
+  "views": [
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-25T10:35:22",
+      "opinion": "{\n    \"query\": \"基于提供的上下文，我对重启后预测筛选硬闸查缺补漏议题的判断如下：\\n\\n1. **缺口判断**：\\n   - **七星彩复式/胆拖绕过**：成立（依据：`_ticket_passes_filter`白名单缺失，实测展开15注违规）。\\n   - **3D/排列三形态未过闸**：成立（依据：`_gen_3d_hot_freq`分支直接返回，直选未校验）。\\n   - **和值极端不可达**：成立（依据：评分阈值`>40`实际不可达，例`00,00,01`通过）。\\n   - **补位兜底未过闸**：成立（依据：`ensure_3d_single_mix`未调用`_smart_check`）。\\n   - **未知彩种fail-open**：成立（依据：`_ticket_passes_filter`未知彩种`return True`）。漏掉风险：胆拖重摇不达标不拒（未提及）。\\n\\n2. **七星彩展开逐注**：合理，但可优化。整票判据可能漏检组合违规，逐注更严谨但耗时。\\n\\n3. **和值极端阈值**：合理（约0.8%覆盖极端值），直选同闸建议采纳，因其形态无约束。\\n\\n4. **fail-closed风险**：兼容性风险低（历史数据无未知彩种），建议上线前跑批8小时测试解析失败场景。\\n\\n**风险提示**：直选未过闸可能产生豹子票，需权衡误杀率与业务需求。\"\n}",
+      "error": null,
+      "chars": 609
+    },
+    {
+      "perspective": "工程实现与成本视角",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-25T10:36:31",
+      "opinion": "1. 缺口成立：七星彩复式/胆拖绕过（行号`format_gen.py#L32-35`未处理七星彩）、3D直选未校验（`_gen_3d_hot_freq`分支）、和值极端规则失效（`smart_filter`阈值错误）、补位兜底未校验（`ensure_3d_single_mix`未调用`_smart_check`）。漏检风险：未知彩种/解析失败仍`fail-open`（行号`smart_filter.py#L89-91`未改）。\n\n2. 七星彩展开逐注合理但成本高：单轮复式200次展开1052注（实测），需权衡出票量与计算成本。建议保留逐注校验但增加整票快速拒判（如行号`_qxc_ticket_passes_filter`新增整票`len(reds) !=7`校验）。\n\n3. 3D和值极端阈值（<=1或>=26）合理但直选同闸存疑：直选推荐`tools/replay_extra_tickets.py#L45`未强制校验形态，可能导致残缺直选（如`0,0,0`）。建议统一`_smart_check`校验入口（行号`prediction_service.py#L132`新增直选分支）。\n\n4. Fail-closed风险：未知彩种/解析失败改为`False`（行号`smart_filter.py#L89-91`）需验证历史回放数据兼容性（如旧版`replay_extra_tickets.py`未传`validator`参数）。建议上线前用`paper_test.py`新增彩种异常测试用例（行号`tools/paper_test.py#L78`新增`test_invalid彩种`）。\n\n（字数：298）",
+      "error": null,
+      "chars": 710
+    },
+    {
+      "perspective": "反方与认知偏差视角",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-25T10:36:53",
+      "opinion": "{\n  \"判断\": {\n    \"七星彩复式/胆拖仍整体放行\": \"成立\",\n    \"3D/排列三热频分支单注/复式/直选未过闸\": \"成立\",\n    \"3D和值极端规则不可达\": \"成立\",\n    \"补位兜底与回放工具未过闸\": \"成立\",\n    \"未知彩种/解析失败fail-open\": \"成立\"\n  },\n  \"依据\": {\n    \"七星彩复式/胆拖仍整体放行\": \"依据 `engines/format_gen.py::_ticket_passes_filter` 白名单缺失七星彩且直接放行，逐单注复核发现违规。\",\n    \"3D/排列三热频分支单注/复式/直选未过闸\": \"依据 `validate_prediction` 未作用于 `直选推荐`，`ensure_3d_single_mix` 未用 `_smart_check`，`tools/replay_extra_tickets.py` 未传 `validator`。\",\n    \"3D和值极端规则不可达\": \"依据 `_smart_check` 阈值 `>40` 对3位数无意义，注释与实际不符。\",\n    \"补位兜底与回放工具未过闸\": \"依据 `ensure_3d_single_mix` 缺少 `_smart_check`，回放工具未传 `validator`。\",\n    \"未知彩种/解析失败fail-open\": \"依据 `_smart_check`/`_ticket_passes_filter` 对未知彩种/解析异常均返回 True。\"\n  },\n  \"修复口径合理性\": {\n    \"七星彩复式/胆拖\": \"合理，逐单注严于整票，但可能误杀（如全同号票），建议保留但优化阈值。\",\n    \"3D和值极端\": \"合理，覆盖约0.8%尾部，但需确认实际分布。\",\n    \"直选推荐同闸\": \"合理，与正式票标准一致，但需测试兼容性。\",\n    \"fail-closed\": \"合理，但需验证对旧工具/彩种的影响。\"\n  },\n  \"风险\": {\n    \"七星彩\": \"误杀（如全同号票）或遗漏（宽松阈值）。\",\n    \"3D和值极端\": \"阈值过严可能误杀正常票。\",\n    \"直选推荐\": \"与正式票标准差异可能引入新绕过。\",\n    \"fail-closed\": \"旧工具未适配可能失效，需全面测试。\"\n  }\n}",
+      "error": null,
+      "chars": 1018
+    },
+    {
+      "perspective": "数据质量与事实核查专家",
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "provider": "siliconflow",
+      "at": "2026-12-25T10:37:04",
+      "opinion": "{  \n  \t\"判断\": [\n     \t1.4  \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"依据\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"不确定\": [\n     \t1.1 \t, \t2.1 \t, \t3.1 \t, \t4.1\n \t]\n \t, \t\"说明\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"风险\": [\n     \t1.3 \t, \t2.3 \t, \t3.3 \t, \t4.3\n \t]\n \t, \t\"建议\": [\n     \t1.3 \t, \t2.3 \t, \t3.3 \t, \t4.3\n \t]\n \t, \t\"注释\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"原文引用\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"行号\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"文件\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"代码片段\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"数据\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"测试结果\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.2\n \t]\n \t, \t\"验证\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.3\n \t]\n \t, \t\"兼容性\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.3\n \t]\n \t, \t\"上线\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.3\n \t]\n \t, \t\"上线验证\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.3\n \t]\n \t, \t\"上线建议\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t, \t4.3\n \t]\n \t, \t\"上线验证建议\": [\n     \t1.4 \t, \t2.2 \t, \t3.2 \t,",
+      "error": null,
+      "chars": 978
+    }
+  ],
+  "screening": {
+    "0": {
+      "result": "通过",
+      "reason": "609字，逐项判断5个缺口均成立，引用实测数据（七星彩展开15注违规、和值极端不可达、补位兜底未过闸）并给出直选同闸与fail-closed建议，观点具体可核实",
+      "metrics": {
+        "chars": 609,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.221,
+        "sim_with": 2,
+        "topic_overlap": 0.514,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T10:44:31"
+    },
+    "1": {
+      "result": "通过",
+      "reason": "710字，确认全部缺口并论及逐注展开成本、直选同闸、fail-closed兼容性；部分行号引用不准确但核心判断可逐条核实，在verdict中纠正",
+      "metrics": {
+        "chars": 710,
+        "refs": [
+          "format_gen.py",
+          "smart_filter.py",
+          "prediction_service.py",
+          "smart_filter.py",
+          "replay_extra_tickets.py",
+          "tools/paper_test.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.247,
+        "sim_with": 2,
+        "topic_overlap": 0.392,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T10:44:31"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "1018字，逐项给出成立判断与依据，覆盖七星彩/3D热频分支/和值极端/补位回放/fail-closed，并列出误杀与兼容性风险，可核实",
+      "metrics": {
+        "chars": 1018,
+        "refs": [
+          "engines/format_gen.py",
+          "tools/replay_extra_tickets.py"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.247,
+        "sim_with": 1,
+        "topic_overlap": 0.541,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T10:44:31"
+    },
+    "3": {
+      "result": "剔除",
+      "reason": "回答退化为JSON键与1.4/2.2等数字占位，没有可读观点、依据或代码引用，无法核实不计票",
+      "metrics": {
+        "chars": 978,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.032,
+        "sim_with": 1,
+        "topic_overlap": 0.047,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-25T10:44:31"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 0,
+      "verdict": "部分采纳",
+      "evidence": "engines/format_gen.py:223#def _ticket_passes_filter; engines/format_gen.py:1202#def _qxc_ticket_passes_filter; engines/format_gen.py:889#if sum(reds) <= 1 or sum(reds) >= 26; tests/unit/test_smart_filter_hard_gate.py:163#def test_3d_direct_smart_check_and_hot_freq_direct_gated",
+      "verify": "对读 _ticket_passes_filter/_smart_check/_qxc_ticket_passes_filter/_gen_3d_hot_freq；跑7彩种x30轮gen、service 7彩种x5轮（含合并/补位）、七星彩复式/胆拖各200轮展开、3D/排列三position_aware 200轮；pytest 3152 passed/3 skipped",
+      "result": "五缺口判断、七星彩逐注、和值极端阈值（约0.8%尾部）、直选同闸、fail-closed均采纳。纠正两点：①说『胆拖重摇不达标不拒』不准确——实际最多重摇20次仍不达标就不发出，并非放行；②8小时跑批建议不采纳，改为全量pytest+定向回归+真实轮次审计",
+      "note": "主体采纳；纠正胆拖重摇表述与8小时跑批成本",
+      "at": "2026-12-25T10:44:32"
+    },
+    {
+      "idx": 1,
+      "verdict": "部分采纳",
+      "evidence": "engines/format_gen.py:232#if kind in (\"单注\", \"直选\", \"直选推荐\"):; engines/prediction_service.py:1165#fg._ticket_passes_filter(cand; tools/replay_extra_tickets.py:148#validator=_fg._smart_check",
+      "verify": "逐项核对文件行号：format_gen.py#L32-35、smart_filter.py#L89-91 等引用失准（实际改动在 format_gen.py:223/851/1202 与 replay_extra_tickets.py:148）；复查七星彩200轮展开与回放函数调用",
+      "result": "采纳：逐注展开校验保留、直选/回放/补位兜底补闸、解析失败fail-closed（已覆盖其整票快速拒判思路）。纠正：引用行号失准；新增测试落在 tests/unit/test_smart_filter_hard_gate.py 而非 paper_test.py",
+      "note": "方向与缺口判断采纳；行号引用与测试落点纠正",
+      "at": "2026-12-25T10:44:32"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "engines/format_gen.py:613#safe_singles =; engines/format_gen.py:634#if self._smart_check(ticket_str):; tests/unit/test_smart_filter_hard_gate.py:150#def test_qxc_fushi_and_dantuo_compound_filtered",
+      "verify": "复跑7彩种x30轮、service 7彩种x5轮、七星彩复式/胆拖200轮展开；3D和值极端仅覆盖 sum<=1 或 >=26（约0.8%）；检查直选与热频分支全过闸",
+      "result": "采纳：5项缺口判断、逐单注更严、直选同闸、和值阈值约0.8%尾部、fail-closed合理。纠正：『全同号票属误杀』不成立——七星彩整票同号≥4次是既定拒绝的退化极端形态，不是正常票误杀；3D生成时重试不会减少应有注数",
+      "note": "主体采纳；纠正全同号误杀说法",
+      "at": "2026-12-25T10:44:32"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "空票直接False；_smart_check 解析异常、位数不足、未知彩种均改返回False（fail-closed）；无历史时SmartFilter不扣分但仍走本地形态分",
+      "at": "2026-12-25T10:44:32"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "七星彩复式/胆拖解析失败或组合数>256返回False；展开任一单注不达标即整票拒；3D/排列三胆拖重摇20次仍不达标则不放入tickets",
+      "at": "2026-12-25T10:44:32"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "新增校验均为纯函数无全局状态；沿用generated去重；服务端重启后按新进程加载新代码，不改任何既有数据文件",
+      "at": "2026-12-25T10:44:32"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "历史predictions.json/paper_test.jsonl不回改；merge_single/coverage_single的validator仍可选；ensure_3d_single_mix对无_smart_check的FakeFG兼容",
+      "at": "2026-12-25T10:44:32"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "未通过筛选不进入tickets/all_nums；合并/补位被拒仍写日志；直选被过滤只减少该类型条数，不影响其他票型；无新增外部依赖",
+      "at": "2026-12-25T10:44:32"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "tests/unit/test_smart_filter_hard_gate.py 新增2项（共11项）：七星彩复式/胆拖坏好样本、3D直选/残缺/和值极端及_gen_3d_hot_freq 10轮全过闸；定向8文件111 passed；全量3152 passed/3 skipped",
+      "at": "2026-12-25T10:44:32"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "重启后巡检：七星彩200轮复式展开1084单注/胆拖800单注，改动前分别15/1052与15/800违反同号≥4；3D/排列三position_aware 200轮各出1000注直选全未过闸；00,00,01当前改前返回True",
+      "at": "2026-12-25T10:44:32"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "坏样本被拒+好样本放行：新增2项测试、定向111 passed；全量pytest 3152 passed/3 skipped（339.53s）；七星彩改动后复式/胆拖各200轮展开0违规；service 7彩种x5轮全票型0坏票、3D/排列三组三+组六配比达标",
+      "at": "2026-12-25T10:44:32"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "FormatGen._ticket_passes_filter（含_qxc_ticket_passes_filter）、_smart_check、_gen_3d_hot_freq直选、PredictionService.ensure_3d_single_mix/胆拖分支、tools/replay_extra_tickets.py全部接入同一闸",
+      "at": "2026-12-25T10:44:32"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "七星彩复式/胆拖改为fail-closed展开逐单注；3D直选支持三位直连解析；未知彩种/解析失败不再默认放行；新增坏样本回归测试钉死",
+      "at": "2026-12-25T10:44:32"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "历史数据不改；未改默认票型/成本；当前仅剩运行期生成物未提交；下一轮如需再收紧3D形态规则须重新评估分布",
+      "at": "2026-12-25T10:44:33"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "重启后服务端已加载新代码（当前进程启动10:22，本次再改需再重启一次）；predictions.json仍为12-24旧数据，待用户重新生成后按新闸出票；本CR闭环后提交并跑收工门禁",
+      "at": "2026-12-25T10:44:33"
+    }
+  },
+  "js": "JS-20261225-02",
+  "asked_at": "2026-12-25T10:38:12",
+  "closed_at": "2026-12-25T10:44:33"
+}
