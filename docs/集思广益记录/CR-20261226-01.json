@@ -1,0 +1,252 @@
+{
+  "id": "CR-20261226-01",
+  "topic": "预测筛选质量复核发现 3 个小问题是否值得修、怎么修（代码质量评审）：A) 3D/排列三直选 top_n=5 被_smart_check筛掉后不补位，致直选条数少于计划5条（12-26 20:21 仅2/4条），且同批3D单注只有1组三+1组六（应为1组三+2组六）；B) 大乐透默认6+2复式展开6注单注需全过闸，gen()仅重试30次，1000轮缺复式5次=0.5%；C) SmartFilter score_tail 同尾>4 对双色球/大乐透/七乐彩因每个尾数最多3~4个号永不可达，属冗余死规则。请基于只读复核数据与代码行号，判断哪些问题真实成立、是否值得修、修复口径与风险、优先级与应加坏样本测试；约束：不改默认票型成本、不回改历史数据、不承诺提高中奖率。",
+  "kind": "code",
+  "schema": 4,
+  "context_files": [
+    "docs/集思广益记录/CR-20261226-01-context.md"
+  ],
+  "status": "closed",
+  "created_at": "2026-12-26T21:41:45",
+  "views": [
+    {
+      "perspective": "代码正确性审查专家",
+      "model": "THUDM/GLM-Z1-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-26T21:41:45",
+      "opinion": "（1）问题真实性与优先级：\nA) 真实成立（依据12-26案例及代码逻辑），但压测200轮未复现，需补充边界测试；\nB) 真实成立（0.5%缺票率），影响出票完整度；\nC) 真实成立（规则永不可达），属于冗余死规则。\n\n（2）修复方案与风险：\nA) 补位逻辑需在`RepositionEngine`中增加`while len(direct_tickets) < 5: append(reposition)`（代码行627-635），但可能增加`_smart_check`失败率。建议优先级P2，需补充极端热号场景测试；\nB) 将复式重试次数从30提升至200（format_gen.py:279），同时添加缺票告警日志（如`print(f\"复式生成失败: {combo}\")`）。该方案不改变默认成本（200<历史压测上限），优先级P1；\nC) 在`score_tail`函数注释\"仅适用于快乐8（尾数范围1-80）\"，并移除其他彩种的`max_tail=4`参数。优先级P3，因已通过测试用例验证。\n\n（3）测试建议：\n- 问题A：补充极端热号（如全7个位）场景测试；\n- 问题B：增加200次重试的耗时监控（当前30次重试耗时约0.8s，200次预估3.2s）；\n- 问题C：已验证测试（test_smart_filter.py:45-58）可移除冗余规则。\n\n（4）风险控制：\n- A) 需监控`direct_tickets`补位失败率（当前压测200轮全成功）；\n- B) 增加日志后需验证不影响生产吞吐量（当前生成速度约120票/秒）；\n- C) 移除规则不会影响功能，但需更新文档说明。\n\n结论：优先处理B（影响出票率），再处理C（规则冗余），A视监控结果决定。",
+      "error": null,
+      "chars": 737
+    },
+    {
+      "perspective": "异常处理与健壮性专家",
+      "model": "THUDM/GLM-4-9B-0414",
+      "provider": "siliconflow",
+      "at": "2026-12-26T21:42:10",
+      "opinion": "{\n    \"A\": {\n        \"成立\": \"真实成立\",\n        \"值得修\": \"值得修，影响出票完整度\",\n        \"修复方案\": \"按 `top_n` 多取候选（如 5→10）逐条过 `_smart_check`，直到凑满 5 条或候选耗尽；同时查 20:21 单注少 1 组六的原因并加兜底\",\n        \"风险\": \"过度筛选可能增加成本\",\n        \"优先级\": \"中\",\n        \"坏样本测试\": \"测试极端情况下（如杀号多）直选是否仍不足 5 条\"\n    },\n    \"B\": {\n        \"成立\": \"真实成立\",\n        \"值得修\": \"值得修，影响出票完整度\",\n        \"修复方案\": \"大乐透复式重试从 30 提到更大（如 200）或改为‘构造式挑选’；加缺票可见告警/日志\",\n        \"风险\": \"重试次数增加可能影响性能\",\n        \"优先级\": \"中\",\n        \"坏样本测试\": \"测试极端随机情况下缺票概率是否显著降低\"\n    },\n    \"C\": {\n        \"成立\": \"真实成立\",\n        \"值得修\": \"不值得修，属冗余死规则\",\n        \"修复方案\": \"删除该规则或按彩种设置可触达上限阈值\",\n        \"风险\": \"无\",\n        \"优先级\": \"低\",\n        \"坏样本测试\": \"无\"\n    }\n}",
+      "error": null,
+      "chars": 655
+    },
+    {
+      "perspective": "可测试性与可维护性专家",
+      "model": "Qwen/Qwen3.5-4B",
+      "provider": "siliconflow",
+      "at": "2026-12-26T21:42:18",
+      "opinion": "{\n    \"content\": \"1. A 成立。`engines/format_gen.py:627-635` 仅取 top_n=5 且无补位，易致直选条数不足。建议：循环获取候选直至凑满 5 条。\\n2. B 成立。`engines/format_gen.py:279` 重试仅 30 次，0.5% 缺票概率需更高容错。建议：重试次数提升至 200 或改为构造式挑选。\\n3. C 成立。`filters/smart_filter.py:161-166` 同尾>4 对双色球/大乐透永不触发，属死规则。建议：按彩种最大同尾数调整阈值或移除。\\n风险：A/B 增加计算成本，C 需验证阈值逻辑。优先级：C 最高（维护性），A 次之，B 最低。C 属死规则，单测覆盖度低，维护成本高。A/B 缺兜底，边界测试难，需加坏样本测试。\"\n}",
+      "error": null,
+      "chars": 368
+    },
+    {
+      "perspective": "安全与口径单一真源专家",
+      "model": "tencent/Hunyuan-MT-7B",
+      "provider": "siliconflow",
+      "at": "2026-12-26T21:44:01",
+      "opinion": "",
+      "error": "ALL_FREE_DOWN+fallback_failed:PAID_FALLBACK_DISABLED",
+      "chars": 0
+    },
+    {
+      "perspective": "安全与口径单一真源专家",
+      "model": "Qwen/Qwen3-8B",
+      "provider": "siliconflow",
+      "at": "2026-12-26T21:46:01",
+      "opinion": "{\n\n}",
+      "error": null,
+      "chars": 4
+    }
+  ],
+  "screening": {
+    "0": {
+      "result": "剔除",
+      "reason": "意见引用了不存在的文件 test_smart_filter.py，并给出未实测的120票/秒、0.8s等数据；自动复核标记“引用不存在的文件”，虽判断方向正确但存在编造引用疑点，按schema4剔除不计票",
+      "metrics": {
+        "chars": 737,
+        "refs": [
+          "format_gen.py:279"
+        ],
+        "missing_refs": [
+          "test_smart_filter.py"
+        ],
+        "bad_lines": [],
+        "max_sim": 0.13,
+        "sim_with": 2,
+        "topic_overlap": 0.255,
+        "has_anchor": true,
+        "flags": [
+          "引用不存在的文件：test_smart_filter.py"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "疑点（test_smart_filter.py）",
+        "独立性": "ok"
+      },
+      "at": "2026-12-26T21:47:05"
+    },
+    "1": {
+      "result": "通过",
+      "reason": "655字逐项给出A/B/C是否成立、是否值得修、方案、风险、优先级与测试建议，引用engines/format_gen.py:627-635、279与filters/smart_filter.py:161-166真实存在，自动复核无疑点",
+      "metrics": {
+        "chars": 655,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.142,
+        "sim_with": 2,
+        "topic_overlap": 0.191,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-26T21:47:05"
+    },
+    "2": {
+      "result": "通过",
+      "reason": "368字逐项判断A/B/C成立并引用format_gen.py:627-635、279与smart_filter.py:161-166，给出修复方向和计算成本风险；与第1条相似度仅0.14，非复读，自动复核无疑点",
+      "metrics": {
+        "chars": 368,
+        "refs": [
+          "engines/format_gen.py:627",
+          "engines/format_gen.py:279",
+          "filters/smart_filter.py:161"
+        ],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.142,
+        "sim_with": 1,
+        "topic_overlap": 0.227,
+        "has_anchor": true,
+        "flags": [],
+        "suggested": "通过"
+      },
+      "checks": {
+        "相关性": "有议题词",
+        "具体性": "有依据",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-26T21:47:05"
+    },
+    "4": {
+      "result": "剔除",
+      "reason": "模型仅返回4字符空JSON“{}”，无实质观点、无引用、字数<40，自动复核判空话，不能计票",
+      "metrics": {
+        "chars": 4,
+        "refs": [],
+        "missing_refs": [],
+        "bad_lines": [],
+        "max_sim": 0.0,
+        "sim_with": null,
+        "topic_overlap": 0.0,
+        "has_anchor": false,
+        "flags": [
+          "字数不足（4<40）",
+          "空话套话/无具体依据（无数字、无代码标识、无文件引用）"
+        ],
+        "suggested": "剔除"
+      },
+      "checks": {
+        "相关性": "未见议题词",
+        "具体性": "空话套话",
+        "引用真实性": "ok",
+        "独立性": "ok"
+      },
+      "at": "2026-12-26T21:47:15"
+    }
+  },
+  "verdicts": [
+    {
+      "idx": 1,
+      "verdict": "部分采纳",
+      "evidence": "engines/format_gen.py:643#direct_recs = re_engine.reposition(top_n=max_candidates); engines/format_gen.py:649#if self._smart_check(ticket_str); engines/format_gen.py:285#retries = DLT_FUSHI_RETRIES if self.lot == \"大乐透\" else 30; filters/smart_filter.py:191#if max_tail >= min(self._tail_capacity, len(combo)); engines/prediction_service.py:527#itertools.combinations(range(10), 3)",
+      "verify": "逐行核对修复后代码并复跑只读审计：format_gen.py:643-654 直选取全部候选逐条_smart_check补满5条；format_gen.py:285-299 与 682-695 大乐透复式重试200次+warning；prediction_service.py:520-537 确定性枚举兜底组三/组六；smart_filter.py:41-58/182-195 按LOTTERY_RULES主区算同尾容量；定向10文件168 passed（含新增4项坏样本）；全量pytest 3154 passed/3 skipped（另2项test_z_model_acceptance失败为存量随机期望值对账七星彩胆拖告警，非本次改动）；压测：大乐透默认计划2000轮0缺票0坏票；3D/排列三主路径各300轮直选均5条、单注(1组三,2组六)300/300、0坏票",
+      "result": "A/B/C三项均已落地：A 扩大直选候选池并补满5条，同时给3D单注补位加确定性枚举兜底；B 大乐透复式重试30→200并加缺票warning（仍不发坏票、不改12元默认成本）；C score_tail 按主区可达容量判断，双色球/大乐透/七乐彩默认阈值不再假装生效，快乐8仍生效。不采纳“C不值得修/优先级最低”：C改动最小，消除维护误判。",
+      "note": "采纳A/B与C成立；不采纳C不修。已按CR结论落地并验证",
+      "at": "2026-12-26T21:58:05"
+    },
+    {
+      "idx": 2,
+      "verdict": "部分采纳",
+      "evidence": "engines/format_gen.py:643#direct_recs = re_engine.reposition(top_n=max_candidates); engines/format_gen.py:649#if self._smart_check(ticket_str); engines/format_gen.py:285#retries = DLT_FUSHI_RETRIES if self.lot == \"大乐透\" else 30; filters/smart_filter.py:191#if max_tail >= min(self._tail_capacity, len(combo)); engines/prediction_service.py:527#itertools.combinations(range(10), 3)",
+      "verify": "逐行核对修复后代码并复跑只读审计：format_gen.py:643-654 直选取全部候选逐条_smart_check补满5条；format_gen.py:285-299 与 682-695 大乐透复式重试200次+warning；prediction_service.py:520-537 确定性枚举兜底组三/组六；smart_filter.py:41-58/182-195 按LOTTERY_RULES主区算同尾容量；定向10文件168 passed（含新增4项坏样本）；全量pytest 3154 passed/3 skipped（另2项test_z_model_acceptance失败为存量随机期望值对账七星彩胆拖告警，非本次改动）；压测：大乐透默认计划2000轮0缺票0坏票；3D/排列三主路径各300轮直选均5条、单注(1组三,2组六)300/300、0坏票",
+      "result": "A/B/C三项均已落地：A 扩大直选候选池并补满5条，同时给3D单注补位加确定性枚举兜底；B 大乐透复式重试30→200并加缺票warning（仍不发坏票、不改12元默认成本）；C score_tail 按主区可达容量判断，双色球/大乐透/七乐彩默认阈值不再假装生效，快乐8仍生效。不采纳“C不值得修/优先级最低”：C改动最小，消除维护误判。",
+      "note": "采纳三项成立与方案方向；不采纳优先级C最高/B最低，已按A/B优先、C顺手清理落地",
+      "at": "2026-12-26T21:58:05"
+    }
+  ],
+  "boundary": {
+    "空值/空输入": {
+      "status": "已核实",
+      "note": "score_tail 空 combo 直接返回0；ensure_3d_single_mix 的 _gen 对 sanitize 返回空/重复/不过闸的候选 continue，不会把空票加入；_gen_3d_hot_freq 码池<3 时 RepositionEngine.reposition 返回[] 并 warning，不崩溃。",
+      "at": "2026-12-26T21:57:47"
+    },
+    "异常路径": {
+      "status": "已核实",
+      "note": "直选/单注补位全程仍过 _smart_check（fail-closed）；直选位置分析异常沿用原 try/except 写 warning；复式重试达上限仍未过闸只写 warning 且不发出复式，不会放行坏票。",
+      "at": "2026-12-26T21:57:47"
+    },
+    "重复/并发": {
+      "status": "已核实",
+      "note": "无新增全局可变状态；DLT_FUSHI_RETRIES/DIRECT_TOP_N 为只读常量；_tail_capacity 在 SmartFilter 实例内计算一次只读；ensure 兜底检查 cleaned in lst 去重；gen 仍用 generated 集合去重。",
+      "at": "2026-12-26T21:57:47"
+    },
+    "旧数据兼容": {
+      "status": "已核实",
+      "note": "不改 predictions.json/paper_test.jsonl 历史记录、默认票型/成本（大乐透仍6+2共12元，3D/排列三仍5直选）；score_tail 仅对原本永不触发的三个彩种返回0（行为不变），快乐8仍生效；随机1万过闸率与修复前同量级（双色球69.84%、大乐透61.66%、七乐彩86.80%、快乐896.26%）。",
+      "at": "2026-12-26T21:57:47"
+    },
+    "失败与告警出口": {
+      "status": "已核实",
+      "note": "大乐透复式重试200次仍无合格票写 logger.warning 并缺票可见；直选补位后<5条写 warning 带实际条数/候选数/码池；3D单注由确定性枚举兜底保证1组三+2组六，不再静默少票。",
+      "at": "2026-12-26T21:57:48"
+    },
+    "坏样本测试": {
+      "status": "已核实",
+      "note": "tests/unit/test_smart_filter_hard_gate.py 新增4项：前3直选候选999/899/989被拒后补满5条；_generate_single被偏置只出重复组三时仍补齐2组六；大乐透复式前30次全败第31次合格应发出；score_tail容量(双色球/大乐透4、七乐彩3、快乐8 8)与可达性。定向10文件168 passed；全量3154 passed/3 skipped（另2项test_z_model_acceptance失败为存量随机期望值对账七星彩胆拖告警，与本次改动无关，定向验收均通过）。",
+      "at": "2026-12-26T21:57:48"
+    }
+  },
+  "closure": {
+    "问题实证": {
+      "status": "已核实",
+      "note": "12-26 20:21 predictions.json：3D直选仅2条、3D单注仅1组三+1组六（1组三+2组六未满）；只读压测1000轮大乐透缺复式5次=0.5%；1万随机票 score_tail 对双色球/大乐透/七乐彩触发0次；对应引擎代码在 format_gen.py 旧 top_n=5 无补位、30次重试上限、smart_filter.py max_tail=4 不可达。",
+      "at": "2026-12-26T21:57:48"
+    },
+    "双向验证": {
+      "status": "已核实",
+      "note": "反向（坏样本必拒）：新增4项测试全部由改前会失败变为通过；定向10文件168 passed。正向（正常不受影响）：3D/排列三主路径各300轮均直选5条、单注(组三1,组六2)300/300、0坏票；大乐透默认计划2000轮0缺票0坏票；随机过闸率与原基线基本一致；全量pytest 3154 passed/3 skipped（仅存量期望值对账2项验收失败与本次无关）。",
+      "at": "2026-12-26T21:57:48"
+    },
+    "接入点/告警出口": {
+      "status": "已核实",
+      "note": "引擎统一入口：FormatGen.gen()/`_standard_gen`（复式重试+warning）、FormatGen._gen_3d_hot_freq（直选补位+warning）、PredictionService.ensure_3d_single_mix（单注确定性兜底）、SmartFilter.score_tail/_calc_tail_capacity（可达性判定）；测试文件 tests/unit/test_smart_filter_hard_gate.py。",
+      "at": "2026-12-26T21:57:48"
+    },
+    "防漂移/防复发": {
+      "status": "已核实",
+      "note": "常量 DLT_FUSHI_RETRIES=200、DIRECT_TOP_N=5 固定在 format_gen.py 顶部；_tail_capacity 从 LOTTERY_RULES 主区推导（单一真源），不写死彩种；4条回归测试钉死补位/兜底/重试/可达性；服务重启后新批次应复核直选5条、3D单注1组3+2组6、大乐透复式在列。",
+      "at": "2026-12-26T21:57:48"
+    },
+    "遗留归零": {
+      "status": "已核实",
+      "note": "3项问题均落地并有测试；未改默认票型成本与历史数据；20:21少1注组六的真实触发条件（生产热号/杀号偏置）未在空参压测复现，但已用确定性枚举兜底并测偏置场景，不再依赖随机30次；存量七星彩胆拖期望值对账告警与本次无关，已在上一轮报告并留待另案。",
+      "at": "2026-12-26T21:57:48"
+    },
+    "事后观察": {
+      "status": "已核实",
+      "note": "常驻服务仍是8:54启动的旧进程，代码改动需重启后生效；下次生成后核对：3D/排列三直选=5条、3D/排列三单注1组三+2组六、大乐透必含复式、20:21类缺条不再出现；若无重启则仅代码与测试生效，旧进程行为不变。",
+      "at": "2026-12-26T21:57:48"
+    }
+  },
+  "js": "JS-20261226-02",
+  "asked_at": "2026-12-26T21:46:25",
+  "closed_at": "2026-12-26T21:58:05"
+}

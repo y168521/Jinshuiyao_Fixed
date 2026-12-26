@@ -10,6 +10,7 @@
   3. 返回结果字典而非直接保存，让调用方决定如何持久化
   4. 与 App.gen_one 保持100%逻辑一致性
 """
+import itertools
 import logging
 import json
 import math
@@ -516,6 +517,22 @@ def ensure_3d_single_mix(tickets, lot, fg, max_total=3):
                 return cleaned
             if prefer == "zu6" and _is_zu6(cleaned):
                 return cleaned
+        # JS-20261226-01：_generate_single 受热号/杀号偏置时 30 次可能全是重复票或全组三，
+        # 旧逻辑在这里返回 None 后直接 break，20:21 福彩3D 就少补了 1 注组六。
+        # 改为确定性枚举兜底（仍逐条 sanitize + _smart_check + 去重），保证 1组三+2组六。
+        if prefer == "zu6":
+            cand_iter = (f"{a:02d},{b:02d},{c:02d}"
+                         for a, b, c in itertools.combinations(range(10), 3))
+        else:
+            cand_iter = (f"{p:02d},{d:02d},{p:02d}"
+                         for p in range(10) for d in range(10) if d != p)
+        for cand in cand_iter:
+            cleaned = sanitize_prediction(lot, cand, "单注")
+            if not cleaned or cleaned in lst:
+                continue
+            if checker is not None and not checker(cleaned):
+                continue
+            return cleaned
         return None
 
     if not any(_is_zu3(t) for t in lst):

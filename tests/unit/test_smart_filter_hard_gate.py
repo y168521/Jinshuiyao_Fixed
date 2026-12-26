@@ -182,3 +182,92 @@ def test_3d_direct_smart_check_and_hot_freq_direct_gated():
             assert fg._smart_check(t), t
         for t in res.get("复式", []):
             assert fg._ticket_passes_filter(t, "复式"), t
+
+
+def test_3d_direct_backfills_when_top_candidates_rejected(monkeypatch):
+    """JS-20261226-01：直选候选前几条被_smart_check拒后必须继续补位到5条。
+
+    复现 12-26 20:21：旧代码只取 top_n=5，若前3条是豹子/和值极端被拒就只剩2条。
+    """
+    import engines.reposition_engine as re_mod
+    orig = re_mod.RepositionEngine.reposition
+
+    def fake_reposition(self, top_n=5):
+        good = orig(self, top_n=20)
+        bad = [
+            {"nums": (9, 9, 9), "score": 100.0, "reason": "豹子(应拒)"},
+            {"nums": (8, 9, 9), "score": 99.0, "reason": "和值26(应拒)"},
+            {"nums": (9, 8, 9), "score": 98.0, "reason": "和值26(应拒)"},
+        ]
+        return bad + good
+
+    monkeypatch.setattr(re_mod.RepositionEngine, "reposition", fake_reposition)
+    fg = FormatGen("福彩3D", kill=set(), hot={}, history=Data.load("福彩3D"), hot_window=20,
+                   play_plan=[{"type": "单注", "count": 3, "config": {}}],
+                   position_aware=True)
+    res = fg._gen_3d_hot_freq()
+    directs = res.get("直选推荐", [])
+    assert len(directs) == 5, directs
+    assert all(fg._smart_check(t) for t in directs), directs
+
+
+def test_3d_single_mix_fallback_when_generator_biased():
+    """JS-20261226-01：_generate_single 被偏置到只出重复票时，仍须补齐2注组六。"""
+    from engines.prediction_service import ensure_3d_single_mix
+
+    fg = _fg("福彩3D")
+    fg._generate_single = lambda: "07,01,07"  # 永远重复已有组三 → 原 _gen("zu6") 30次全失败
+    tickets = {"单注": ["07,01,07", "02,03,05"]}
+    ensure_3d_single_mix(tickets, "福彩3D", fg, max_total=3)
+    out = tickets["单注"]
+
+    def form(t):
+        return len({int(x) for x in t.split(",")})
+
+    assert len(out) == 3, out
+    assert [form(t) for t in out].count(2) == 1 and [form(t) for t in out].count(3) == 2, out
+    assert all(fg._smart_check(t) for t in out), out
+    assert len(set(out)) == 3
+
+
+def test_dlt_fushi_succeeds_after_more_than_30_retries(monkeypatch):
+    """JS-20261226-01：大乐透6+2复式前30次全不达标时，第31次合格仍应发出。"""
+    fg = FormatGen("大乐透", kill=set(), hot={}, history=Data.load("大乐透"), hot_window=50)
+    bad = "01,02,03,04,05,06+01,02"
+    good = "02,14,17,26,29,31+01,09"
+    assert fg._ticket_passes_filter(bad, "复式") is False
+    assert fg._ticket_passes_filter(good, "复式") is True
+    calls = {"n": 0}
+
+    def fake_make_fushi(cfg):
+        calls["n"] += 1
+        return good if calls["n"] > 30 else bad
+
+    monkeypatch.setattr(fg, "_make_fushi", fake_make_fushi)
+    fg.play_plan = [{"type": "复式", "count": 1, "cost": 12,
+                     "config": {"red_extra": 1, "blue_extra": 0}}]
+    res = fg.gen()
+    assert res.get("复式") == [good], res.get("复式")
+    assert calls["n"] == 31
+
+
+def test_smart_filter_tail_rule_reachable_only_for_kl8():
+    """JS-20261226-01：同尾>4 对双色球/大乐透/七乐彩不可达（死规则），快乐8仍生效。"""
+    from filters.smart_filter import SmartFilter
+
+    ssq = SmartFilter(Data.load("双色球"), "双色球")
+    assert ssq._tail_capacity == 4
+    assert ssq.score_tail([1, 11, 21, 31, 2, 12]) == 0        # 4同尾，默认阈值4不触发
+    assert ssq.score_tail([1, 11, 21, 31, 2, 12], max_tail=3) == 15  # 阈值3时仍可达
+
+    dlt = SmartFilter(Data.load("大乐透"), "大乐透")
+    assert dlt._tail_capacity == 4
+    assert dlt.score_tail([5, 15, 25, 35, 1]) == 0
+
+    qlc = SmartFilter(Data.load("七乐彩"), "七乐彩")
+    assert qlc._tail_capacity == 3
+    assert qlc.score_tail([1, 11, 21, 2, 3, 4, 5]) == 0
+
+    kl8 = SmartFilter(Data.load("快乐8"), "快乐8")
+    assert kl8._tail_capacity == 8
+    assert kl8.score_tail([1, 11, 21, 31, 41, 2, 3, 4, 5, 6]) == 15  # 5同尾>4仍扣分

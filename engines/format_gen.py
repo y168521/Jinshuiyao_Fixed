@@ -29,6 +29,12 @@ FINAL_HOT_MAX_RATIO = 6.0
 # 但条数一多仍可能集体垄断；这里给总量再上一道闸。
 EXTRA_HOT_TOTAL_SHARE = 0.20
 
+# JS-20261226-01：大乐透默认 6+2 复式要展开成 6 注单注全过筛；30 次重试偶发全灭
+# （1000 轮缺复式 5 次=0.5%）。提高重试上限，仍不达标时写 warning 不发出坏票。
+DLT_FUSHI_RETRIES = 200
+# 3D/排列三默认直选 5 条（原 top_n=5 被筛掉后不补位导致条数不足）
+DIRECT_TOP_N = 5
+
 
 def scale_extra_share(hot, extra, max_share=EXTRA_HOT_TOTAL_SHARE):
     """把 extra 的总占比压到 max_share 以内（按比例缩，不改 hot 本身）。"""
@@ -276,7 +282,9 @@ class FormatGen:
                         break
         for plan in self.play_plan:
             if plan['type'] == '复式':
-                for _retry in range(30):
+                retries = DLT_FUSHI_RETRIES if self.lot == "大乐透" else 30
+                got_fushi = False
+                for _retry in range(retries):
                     t = self._make_fushi(plan.get('config', {}))
                     if not t:
                         continue
@@ -286,7 +294,11 @@ class FormatGen:
                             and self._ticket_passes_filter(cleaned, "复式")):
                         generated.add(cleaned)
                         results["复式"].append(cleaned)
+                        got_fushi = True
                         break
+                if plan.get('count', 0) > 0 and not got_fushi:
+                    logger.warning("[%s] 复式重试%d次仍无全过闸票，本次缺复式（不发出坏票）",
+                                   self.lot, retries)
         for plan in self.play_plan:
             if plan['type'] == '胆拖':
                 for _retry in range(30):
@@ -624,15 +636,24 @@ class FormatGen:
                 pa_result = pa.analyze()
 
                 # 摆位引擎：用当前码池（默认五码）做定位直选
+                # JS-20261226-01：多取候选按排序逐条过闸，补满 DIRECT_TOP_N(=5) 条为止；
+                # 旧写法只取 top_n=5，前面被筛掉后直接少票（12-26 20:21 仅剩 2 条）。
                 re_engine = RepositionEngine(pa_result, pool)
-                direct_recs = re_engine.reposition(top_n=5)
+                max_candidates = max(len(pool) ** 3, DIRECT_TOP_N)
+                direct_recs = re_engine.reposition(top_n=max_candidates)
 
-                # 格式化直选注
+                # 格式化直选注（逐条过闸，凑满 5 条或候选耗尽）
                 direct_tickets = []
                 for rec in direct_recs:
                     ticket_str = RepositionEngine.format_direct_ticket(rec["nums"])
                     if self._smart_check(ticket_str):
                         direct_tickets.append(ticket_str)
+                        if len(direct_tickets) >= DIRECT_TOP_N:
+                            break
+                if len(direct_tickets) < DIRECT_TOP_N:
+                    logger.warning("[%s] 直选补位后仍不足%d条（实际%d条，候选%d，码池%s）",
+                                   self.lot, DIRECT_TOP_N, len(direct_tickets),
+                                   len(direct_recs), pool)
 
                 # 将直选推荐加入单注
                 result["直选推荐"] = direct_tickets
@@ -657,7 +678,10 @@ class FormatGen:
             if count <= 0:
                 continue
             for _ in range(count):
-                for _retry in range(30):
+                retries = (DLT_FUSHI_RETRIES
+                           if (type_key == '复式' and self.lot == "大乐透") else 30)
+                got_ticket = False
+                for _retry in range(retries):
                     if type_key == '单注':
                         t = self._make_single(plan.get('config', {}))
                     elif type_key == '复式':
@@ -680,7 +704,11 @@ class FormatGen:
                             and self._ticket_passes_filter(cleaned, type_key)):
                         generated.add(cleaned)
                         results[type_key].append(cleaned)
+                        got_ticket = True
                         break
+                if type_key == '复式' and not got_ticket:
+                    logger.warning("[%s] 复式重试%d次仍无全过闸票，本次缺复式（不发出坏票）",
+                                   self.lot, retries)
         attempts = 0
         while len(results["单注"]) < 3 and attempts < 50:
             t = self._generate_single()
